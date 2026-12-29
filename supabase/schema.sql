@@ -30,6 +30,8 @@ create table if not exists public.rooms (
   turn_deadline_at timestamptz null,
   solo_active_hands integer not null default 0 check (solo_active_hands >= 0),
   finish_reason text null check (finish_reason is null or finish_reason in ('normal', 'forfeit_leave', 'forfeit_afk', 'all_inactive')),
+  lp_settled boolean not null default false,
+  lp_settled_at timestamptz null,
   version integer not null default 0 check (version >= 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -53,6 +55,9 @@ create table if not exists public.players (
   consecutive_timeouts integer not null default 0 check (consecutive_timeouts >= 0),
   is_sitting_out boolean not null default false,
   has_left boolean not null default false,
+  lp_before integer null check (lp_before is null or lp_before >= 0),
+  lp_delta integer null,
+  lp_after integer null check (lp_after is null or lp_after >= 0),
   joined_at timestamptz not null default now(),
   unique (room_id, seat_index),
   unique (room_id, user_id)
@@ -1111,7 +1116,9 @@ begin
     updated_at = now()
   where id = p_room_id;
 
-  if v_next_status = 'playing' then
+  if v_next_status = 'finished' and v_room.is_ranked then
+    perform public.settle_ranked_room_lp(p_room_id);
+  elsif v_next_status = 'playing' then
     perform public.check_and_finalize_forfeit_victory(p_room_id);
   end if;
 
@@ -1206,6 +1213,130 @@ as $$
 $$;
 
 grant execute on function public.get_server_time() to authenticated, anon;
+
+create or replace function public.settle_ranked_room_lp(
+  p_room_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_room public.rooms%rowtype;
+  v_lp_table integer[] := array[30, 15, 5, -5, -15, -30];
+  v_player record;
+  v_lp_before integer;
+  v_base_delta integer;
+  v_lp_after integer;
+  v_lp_delta integer;
+  v_settled_count integer := 0;
+begin
+  select * into v_room
+  from public.rooms
+  where id = p_room_id
+  for update;
+
+  if not found then
+    return jsonb_build_object('settled', false, 'reason', 'ROOM_NOT_FOUND');
+  end if;
+
+  if v_room.status <> 'finished' then
+    return jsonb_build_object('settled', false, 'reason', 'ROOM_NOT_FINISHED');
+  end if;
+
+  if v_room.is_ranked <> true or v_room.game_mode <> 'online' then
+    return jsonb_build_object('settled', false, 'reason', 'NOT_RANKED_ONLINE_ROOM');
+  end if;
+
+  if v_room.lp_settled = true then
+    return jsonb_build_object('settled', false, 'reason', 'ALREADY_SETTLED');
+  end if;
+
+  insert into public.player_profiles (user_id, nickname, lp)
+  select
+    p.user_id,
+    left(trim(coalesce(nullif(p.nickname, ''), 'Player')), 20),
+    1000
+  from public.players p
+  where p.room_id = p_room_id
+  on conflict (user_id) do nothing;
+
+  perform 1
+  from public.player_profiles pp
+  where pp.user_id in (
+    select p.user_id
+    from public.players p
+    where p.room_id = p_room_id
+  )
+  order by pp.user_id asc
+  for update;
+
+  for v_player in
+    select
+      p.id,
+      p.user_id,
+      row_number() over (
+        order by
+          p.finish_rank asc nulls last,
+          p.chips desc,
+          p.hand_start_chips desc,
+          p.seat_index asc
+      )::integer as resolved_rank
+    from public.players p
+    where p.room_id = p_room_id
+    order by resolved_rank asc
+  loop
+    select pp.lp
+    into v_lp_before
+    from public.player_profiles pp
+    where pp.user_id = v_player.user_id;
+
+    v_lp_before := coalesce(v_lp_before, 1000);
+    v_base_delta := v_lp_table[least(greatest(v_player.resolved_rank, 1), array_length(v_lp_table, 1))];
+    v_lp_after := greatest(0, v_lp_before + v_base_delta);
+    v_lp_delta := v_lp_after - v_lp_before;
+
+    update public.player_profiles
+    set
+      lp = v_lp_after,
+      games_played = games_played + 1,
+      first_place_count = first_place_count + case when v_player.resolved_rank = 1 then 1 else 0 end,
+      top3_count = top3_count + case when v_player.resolved_rank <= 3 then 1 else 0 end,
+      updated_at = now()
+    where user_id = v_player.user_id;
+
+    update public.players
+    set
+      finish_rank = v_player.resolved_rank,
+      lp_before = v_lp_before,
+      lp_delta = v_lp_delta,
+      lp_after = v_lp_after
+    where id = v_player.id;
+
+    v_settled_count := v_settled_count + 1;
+  end loop;
+
+  update public.rooms
+  set
+    lp_settled = true,
+    lp_settled_at = now(),
+    updated_at = now()
+  where id = p_room_id;
+
+  delete from public.ranked_queue
+  where matched_room_id = p_room_id
+    and status = 'matched';
+
+  return jsonb_build_object(
+    'settled', true,
+    'settled_players', v_settled_count
+  );
+end;
+$$;
+
+revoke all on function public.settle_ranked_room_lp(uuid) from public, anon, authenticated;
+grant execute on function public.settle_ranked_room_lp(uuid) to service_role;
 
 create or replace function public.check_and_finalize_forfeit_victory(
   p_room_id uuid
@@ -1373,6 +1504,10 @@ begin
       updated_at = now()
     where id = p_room_id;
 
+    if v_room.is_ranked then
+      perform public.settle_ranked_room_lp(p_room_id);
+    end if;
+
     return jsonb_build_object(
       'finished', true,
       'finish_reason', v_finish_reason,
@@ -1430,6 +1565,10 @@ begin
       version = version + 1,
       updated_at = now()
     where id = p_room_id;
+
+    if v_room.is_ranked then
+      perform public.settle_ranked_room_lp(p_room_id);
+    end if;
 
     return jsonb_build_object(
       'finished', true,

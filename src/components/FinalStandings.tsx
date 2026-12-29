@@ -1,5 +1,16 @@
-import { Crown, LogOut, RotateCcw, ShieldCheck, Trophy } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  Crown,
+  LogOut,
+  RotateCcw,
+  Shield,
+  ShieldCheck,
+  TrendingDown,
+  TrendingUp,
+  Trophy,
+} from 'lucide-react';
 import type { HandSettlementRecord, Player, Room } from '../types/game';
+import { isLpFloorProtectedSnapshot } from '../lib/rankedLp';
 import { loadDeckColorMode } from '../lib/uiPrefs';
 import { PlayingCard } from './PlayingCard';
 
@@ -12,6 +23,14 @@ interface FinalStandingsProps {
   isBusy: boolean;
   onRestartGame: () => Promise<void>;
   onLeaveRoom: () => Promise<void>;
+}
+
+const LP_ANIMATION_DURATION_MS = 900;
+
+function formatLpDelta(delta: number): string {
+  if (delta > 0) return `+${delta} LP`;
+  if (delta < 0) return `${delta} LP`;
+  return '±0 LP';
 }
 
 export function FinalStandings({
@@ -28,11 +47,59 @@ export function FinalStandings({
     const rankA = a.finish_rank ?? 999;
     const rankB = b.finish_rank ?? 999;
     if (rankA !== rankB) return rankA - rankB;
-    return b.chips - a.chips;
+    if (b.chips !== a.chips) return b.chips - a.chips;
+    return a.seat_index - b.seat_index;
   });
 
   const champion = ranked[0];
   const isOnlineMode = room.game_mode === 'online';
+  const isOfficialRanked = isOnlineMode && room.is_ranked;
+
+  const myLpBefore = isOfficialRanked ? (me?.lp_before ?? null) : null;
+  const myLpAfter = isOfficialRanked ? (me?.lp_after ?? null) : null;
+  const myLpDelta = isOfficialRanked ? (me?.lp_delta ?? null) : null;
+  const hasMyLpSnapshot =
+    isOfficialRanked && myLpBefore !== null && myLpAfter !== null && myLpDelta !== null;
+
+  const [displayedLp, setDisplayedLp] = useState<number>(() => myLpBefore ?? myLpAfter ?? 1000);
+
+  // Smooth ~0.9s ease-out count-up / count-down animation for official ranked LP changes
+  useEffect(() => {
+    if (!hasMyLpSnapshot || myLpBefore === null || myLpAfter === null) return;
+
+    if (myLpBefore === myLpAfter) {
+      setDisplayedLp(myLpAfter);
+      return;
+    }
+
+    let rafId = 0;
+    let startTs: number | null = null;
+    setDisplayedLp(myLpBefore);
+
+    const step = (ts: number) => {
+      if (startTs === null) startTs = ts;
+      const elapsed = ts - startTs;
+      const progress = Math.min(1, elapsed / LP_ANIMATION_DURATION_MS);
+      const eased = 1 - Math.pow(1 - progress, 3); // cubic ease-out
+      const currentValue = Math.round(myLpBefore + (myLpAfter - myLpBefore) * eased);
+      setDisplayedLp(currentValue);
+
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(step);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [hasMyLpSnapshot, myLpBefore, myLpAfter]);
+
+  const myRank = me?.finish_rank ?? null;
+  const isMyLpGain = hasMyLpSnapshot && (myLpDelta ?? 0) > 0;
+  const isMyFloorProtected =
+    hasMyLpSnapshot && isLpFloorProtectedSnapshot(myRank, myLpBefore, myLpAfter);
+
   const forfeitBadge =
     isOnlineMode && room.finish_reason === 'forfeit_leave'
       ? {
@@ -53,7 +120,7 @@ export function FinalStandings({
             }
           : null;
 
-  // Check if any rank is shared to display "공동 N위"
+  // Check if any rank is shared (relevant for friendly / offline simultaneous bust-outs)
   const rankCounts = new Map<number, number>();
   for (const p of ranked) {
     if (p.finish_rank !== null) {
@@ -62,27 +129,34 @@ export function FinalStandings({
   }
 
   return (
-    <div className="min-h-dvh flex flex-col max-w-md md:max-w-xl mx-auto px-4 pt-8 pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-8">
-      {/* Champion Banner */}
-      <div className="text-center mb-6">
-        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-500/20 border-2 border-amber-400 shadow-lg shadow-amber-950/60 mb-3">
-          <Trophy className="w-8 h-8 text-amber-300" />
+    <div className="h-screen-dynamic overflow-hidden flex flex-col max-w-md md:max-w-xl mx-auto px-3.5 pt-4 pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-6">
+      {/* Compact Champion Header (shrink-0) */}
+      <div className="shrink-0 text-center pb-3">
+        <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-amber-500/20 border-2 border-amber-400 shadow-lg shadow-amber-950/60 mb-2">
+          <Trophy className="w-6 h-6 text-amber-300" />
         </div>
-        <div className="flex items-center justify-center gap-1.5 text-xs font-bold uppercase tracking-widest text-emerald-400">
-          {room.is_ranked && (
+
+        <div className="flex items-center justify-center flex-wrap gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+          {isOfficialRanked ? (
             <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-400/50 text-amber-300 text-[10px]">
-              RANKED
+              RANKED · 6-MAX
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded-full bg-slate-800/95 border border-slate-700 text-slate-300 text-[10px] font-semibold normal-case tracking-normal">
+              친선전 · LP 미반영
             </span>
           )}
-          <span>GAME FINISHED · 총 {room.hand_number}핸드</span>
+          <span>총 {room.hand_number}핸드</span>
         </div>
-        <h1 className="text-2xl font-extrabold text-amber-300 mt-1">
+
+        <h1 className="text-xl sm:text-2xl font-extrabold text-amber-300 mt-1 leading-tight">
           {champion ? `${champion.nickname} 최종 우승!` : '게임 종료'}
         </h1>
+
         {forfeitBadge && (
-          <div className="mt-2.5 flex justify-center">
+          <div className="mt-1.5 flex justify-center">
             <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-extrabold ${forfeitBadge.className}`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold ${forfeitBadge.className}`}
             >
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
               <span>{forfeitBadge.label}</span>
@@ -91,113 +165,220 @@ export function FinalStandings({
         )}
       </div>
 
-      {/* Final Hand Summary (Online Mode) */}
-      {room.game_mode === 'online' && lastSettlement && (
-        <div className="mb-4 rounded-2xl bg-slate-900/90 border border-sky-500/35 p-3.5 space-y-2 text-xs">
-          <div className="font-bold text-sky-300">
-            마지막 핸드 (#{lastSettlement.hand_number}) 결과
-          </div>
-          <div className="text-slate-200">{lastSettlement.result_json.summaryText}</div>
-          {lastSettlement.result_json.contenders.length > 0 && (
-            <div className="space-y-1.5 pt-1.5 border-t border-slate-800">
-              {lastSettlement.result_json.contenders.map((c) => {
-                const deckMode = loadDeckColorMode();
-                return (
-                  <div key={c.userId} className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="flex items-center gap-1 shrink-0">
-                        {c.cards.map((code, idx) => (
-                          <PlayingCard
-                            key={`${c.userId}-${idx}-${code}`}
-                            code={code}
-                            size="xs"
-                            deckColorMode={deckMode}
-                          />
-                        ))}
-                      </div>
-                      <span className="font-semibold text-slate-200 truncate">{c.nickname}</span>
-                    </div>
-                    <span className="text-emerald-300 font-semibold shrink-0">{c.handName}</span>
-                  </div>
-                );
-              })}
+      {/* Scrollable Center Body (never collides with Safe-Zone on 375x667) */}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3 pr-0.5 pb-1">
+        {/* Official Ranked ONLY: Animated My LP Change Card */}
+        {isOfficialRanked && hasMyLpSnapshot && (
+          <div
+            className={`rounded-3xl border p-4 shadow-xl transition-all ${
+              isMyLpGain
+                ? 'bg-gradient-to-br from-emerald-950/85 via-slate-900 to-amber-950/55 border-amber-400/60 shadow-amber-950/40'
+                : 'bg-gradient-to-br from-rose-950/45 via-slate-900 to-slate-950 border-rose-500/40 shadow-black/50'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-200">
+                <Shield
+                  className={`w-4 h-4 shrink-0 ${
+                    isMyLpGain ? 'text-amber-300' : 'text-rose-400'
+                  }`}
+                />
+                <span>내 랭크 LP 변동</span>
+                {myRank !== null && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-lg bg-slate-950/75 border border-slate-700 text-slate-300">
+                    최종 {myRank}위
+                  </span>
+                )}
+              </div>
+
+              <span
+                className={`animate-lp-pop inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-mono font-black border ${
+                  isMyLpGain
+                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                    : 'bg-rose-500/15 border-rose-400/45 text-rose-300'
+                }`}
+              >
+                {isMyLpGain ? (
+                  <TrendingUp className="w-3.5 h-3.5" />
+                ) : (
+                  <TrendingDown className="w-3.5 h-3.5" />
+                )}
+                <span>{formatLpDelta(myLpDelta)}</span>
+              </span>
             </div>
-          )}
-        </div>
-      )}
 
-      {/* Standings List */}
-      <div className="flex-1 rounded-3xl bg-slate-900/85 border border-emerald-800/50 p-4 mb-6 space-y-2.5">
-        <div className="text-xs font-semibold text-slate-400 px-1 mb-1">최종 순위표</div>
-        {ranked.map((p) => {
-          const rank = p.finish_rank ?? ranked.length;
-          const isShared = (rankCounts.get(rank) ?? 0) > 1;
-          const isMe = me?.id === p.id;
-          const isFirst = rank === 1;
-
-          return (
-            <div
-              key={p.id}
-              className={`flex items-center justify-between px-4 py-3.5 rounded-2xl border ${
-                isFirst
-                  ? 'bg-gradient-to-r from-amber-500/20 to-emerald-950/60 border-amber-400/60'
-                  : isMe
-                    ? 'bg-emerald-950/45 border-emerald-700/50'
-                    : 'bg-slate-950/70 border-slate-800/80'
-              }`}
-            >
-              <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="flex items-baseline gap-1.5">
                 <span
-                  className={`min-w-[3.2rem] text-center px-2 py-1 rounded-xl text-xs font-extrabold ${
-                    isFirst
-                      ? 'bg-amber-400 text-slate-950'
-                      : rank === 2
-                        ? 'bg-slate-300 text-slate-950'
-                        : rank === 3
-                          ? 'bg-amber-700/80 text-amber-100'
-                          : 'bg-slate-800 text-slate-300'
+                  className={`text-3xl font-mono font-black tracking-tight tabular-nums ${
+                    isMyLpGain ? 'text-amber-300' : 'text-slate-100'
                   }`}
                 >
-                  {isShared ? `공동 ${rank}위` : `${rank}위`}
+                  {displayedLp.toLocaleString()}
                 </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-sm text-slate-100 truncate">{p.nickname}</span>
-                    {isFirst && <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
-                    {isMe && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
-                        나
-                      </span>
-                    )}
-                  </div>
-                  {!isFirst && (
-                    <div className="text-[11px] text-slate-400">
-                      {isOnlineMode && p.chips > 0 && p.has_left
-                        ? '상대 이탈 기권'
-                        : isOnlineMode && p.chips > 0 && p.is_sitting_out
-                          ? '자리비움 기권'
-                          : `탈락 직전 칩 ${p.hand_start_chips.toLocaleString()}`}
-                    </div>
-                  )}
-                </div>
+                <span className="text-xs font-bold text-slate-400">LP</span>
               </div>
 
-              <div className="text-right font-mono text-sm font-bold text-amber-300 shrink-0">
-                {p.chips.toLocaleString()} 칩
+              <div className="text-right">
+                <div className="text-[11px] font-mono text-slate-400">
+                  {myLpBefore.toLocaleString()} →{' '}
+                  <strong className={isMyLpGain ? 'text-emerald-300' : 'text-slate-200'}>
+                    {myLpAfter.toLocaleString()}
+                  </strong>
+                </div>
+                {isMyFloorProtected && (
+                  <div className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[10px] font-semibold text-sky-300">
+                    0 LP 하한 보호
+                  </div>
+                )}
               </div>
             </div>
-          );
-        })}
+          </div>
+        )}
+
+        {/* Final Hand Summary (Online Mode) */}
+        {isOnlineMode && lastSettlement && (
+          <div className="rounded-2xl bg-slate-900/90 border border-sky-500/35 p-3 space-y-1.5 text-xs">
+            <div className="font-bold text-sky-300">
+              마지막 핸드 (#{lastSettlement.hand_number}) 결과
+            </div>
+            <div className="text-slate-200 text-[11px]">{lastSettlement.result_json.summaryText}</div>
+            {lastSettlement.result_json.contenders.length > 0 && (
+              <div className="space-y-1 pt-1 border-t border-slate-800">
+                {lastSettlement.result_json.contenders.map((c) => {
+                  const deckMode = loadDeckColorMode();
+                  return (
+                    <div key={c.userId} className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-center gap-1 shrink-0">
+                          {c.cards.map((code, idx) => (
+                            <PlayingCard
+                              key={`${c.userId}-${idx}-${code}`}
+                              code={code}
+                              size="xs"
+                              deckColorMode={deckMode}
+                            />
+                          ))}
+                        </div>
+                        <span className="font-semibold text-slate-200 truncate">{c.nickname}</span>
+                      </div>
+                      <span className="text-emerald-300 font-semibold shrink-0">{c.handName}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Full Standings List (1~6 Rank Order + Per-Player LP Delta for Ranked Games) */}
+        <div className="rounded-3xl bg-slate-900/85 border border-emerald-800/50 p-3.5 space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-semibold text-slate-400">
+              {isOfficialRanked ? '최종 순위 및 LP 정산' : '최종 순위표'}
+            </span>
+            {isOfficialRanked && (
+              <span className="text-[10px] font-mono text-slate-500">
+                +30 / +15 / +5 / -5 / -15 / -30
+              </span>
+            )}
+          </div>
+
+          {ranked.map((p) => {
+            const rank = p.finish_rank ?? ranked.length;
+            const isShared = !isOfficialRanked && (rankCounts.get(rank) ?? 0) > 1;
+            const isMe = me?.id === p.id;
+            const isFirst = rank === 1;
+            const hasPlayerDelta = isOfficialRanked && p.lp_delta !== null;
+            const isPositiveDelta = (p.lp_delta ?? 0) > 0;
+
+            return (
+              <div
+                key={p.id}
+                className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl border ${
+                  isFirst
+                    ? 'bg-gradient-to-r from-amber-500/20 to-emerald-950/60 border-amber-400/60'
+                    : isMe
+                      ? 'bg-emerald-950/45 border-emerald-700/50'
+                      : 'bg-slate-950/70 border-slate-800/80'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`min-w-[2.9rem] text-center px-1.5 py-1 rounded-xl text-[11px] font-extrabold shrink-0 ${
+                      isFirst
+                        ? 'bg-amber-400 text-slate-950'
+                        : rank === 2
+                          ? 'bg-slate-300 text-slate-950'
+                          : rank === 3
+                            ? 'bg-amber-700/80 text-amber-100'
+                            : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {isShared ? `공동 ${rank}위` : `${rank}위`}
+                  </span>
+
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      <span className="font-bold text-xs sm:text-sm text-slate-100 truncate">
+                        {p.nickname}
+                      </span>
+                      {isFirst && <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                      {isMe && (
+                        <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
+                          나
+                        </span>
+                      )}
+                    </div>
+                    {!isFirst && (
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {isOnlineMode && p.chips > 0 && p.has_left
+                          ? '상대 이탈 기권'
+                          : isOnlineMode && p.chips > 0 && p.is_sitting_out
+                            ? '자리비움 기권'
+                            : `탈락 직전 칩 ${p.hand_start_chips.toLocaleString()}`}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Column: Official Ranked LP Delta Badge OR Friendly Chip Count */}
+                {hasPlayerDelta ? (
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded-lg text-[11px] font-mono font-extrabold border ${
+                        isPositiveDelta
+                          ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                          : 'bg-rose-500/10 border-rose-500/35 text-rose-300'
+                      }`}
+                    >
+                      {formatLpDelta(p.lp_delta!)}
+                    </span>
+                    {p.lp_after !== null && (
+                      <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                        {p.lp_after.toLocaleString()} LP
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-right font-mono text-xs sm:text-sm font-bold text-amber-300 shrink-0">
+                    {p.chips.toLocaleString()} 칩
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Actions */}
-      <div className="space-y-2.5">
+      {/* Pinned Bottom Action Buttons (Always above Safe-Zone pb-16) */}
+      <div className="shrink-0 pt-2.5 space-y-2">
         {isHost && !room.is_ranked && (
           <button
             type="button"
             disabled={isBusy}
             onClick={onRestartGame}
-            className="w-full py-4 rounded-2xl font-extrabold text-base flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg shadow-emerald-950/60 active:scale-[0.99] disabled:opacity-50"
+            className="w-full min-h-[48px] py-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg shadow-emerald-950/60 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition"
           >
             <RotateCcw className="w-4 h-4" />
             {isBusy ? '새 게임 준비 중...' : '같은 멤버로 새 게임 시작'}
@@ -207,10 +388,10 @@ export function FinalStandings({
         <button
           type="button"
           onClick={onLeaveRoom}
-          className="w-full py-3.5 rounded-2xl font-semibold text-sm flex items-center justify-center gap-2 bg-slate-900 border border-slate-700 text-slate-300 active:scale-[0.99]"
+          className="w-full min-h-[48px] py-3 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 active:scale-[0.99] touch-manipulation transition"
         >
           <LogOut className="w-4 h-4" />
-          로비로 나가기
+          로비로 돌아가기
         </button>
       </div>
     </div>

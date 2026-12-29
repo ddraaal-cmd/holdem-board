@@ -165,6 +165,19 @@ export function useHoldemRoom() {
     }
   }, []);
 
+  const refreshMyProfile = useCallback(async () => {
+    const uid = userIdRef.current;
+    if (!uid || !isSupabaseConfigured || !supabase) return;
+    try {
+      const latest = await fetchMyProfile(uid);
+      if (latest) {
+        setMyProfile(latest);
+      }
+    } catch {
+      // fail silently
+    }
+  }, []);
+
   const enterMatchedRankedRoom = useCallback(
     async (matchedRoomId: string) => {
       if (enteringMatchedRoomRef.current) return;
@@ -294,12 +307,20 @@ export function useHoldemRoom() {
     };
   }, []);
 
-  // Re-check server-side active ranked room whenever user returns to Lobby
+  // Re-check active ranked room & refresh LP/stats profile whenever user returns to Lobby
   useEffect(() => {
     if (!room && !isBootstrapping && userId) {
       void refreshActiveRankedRoom();
+      void refreshMyProfile();
     }
-  }, [room, isBootstrapping, userId, refreshActiveRankedRoom]);
+  }, [room, isBootstrapping, userId, refreshActiveRankedRoom, refreshMyProfile]);
+
+  // Immediately refresh LP/stats profile as soon as a ranked match finishes & settles LP
+  useEffect(() => {
+    if (room?.status === 'finished' && room.is_ranked && userId) {
+      void refreshMyProfile();
+    }
+  }, [room?.status, room?.is_ranked, room?.lp_settled, userId, refreshMyProfile]);
 
   // Realtime subscription + visibilitychange/online recovery & forced re-subscribe
   useEffect(() => {
@@ -1095,7 +1116,8 @@ export function useHoldemRoom() {
     setHoleCardsByUserId({});
     setCurrentSettlement(null);
     setSettlementLoadedKey(null);
-  }, [userId]);
+    void refreshMyProfile();
+  }, [userId, refreshMyProfile]);
 
   const me = players.find((p) => p.user_id === userId) ?? null;
 

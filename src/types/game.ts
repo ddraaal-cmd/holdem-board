@@ -31,6 +31,8 @@ export interface Room {
   turn_deadline_at: string | null;
   solo_active_hands: number;
   finish_reason: FinishReason | null;
+  lp_settled: boolean;
+  lp_settled_at: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -104,6 +106,9 @@ export interface Player {
   consecutive_timeouts: number;
   is_sitting_out: boolean;
   has_left: boolean;
+  lp_before: number | null;
+  lp_delta: number | null;
+  lp_after: number | null;
   joined_at: string;
 }
 

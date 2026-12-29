@@ -50,6 +50,8 @@ function normalizeRoom(raw: Room): Room {
         ? raw.solo_active_hands
         : 0,
     finish_reason: validFinishReason,
+    lp_settled: Boolean(raw.lp_settled),
+    lp_settled_at: typeof raw.lp_settled_at === 'string' ? raw.lp_settled_at : null,
   };
 }
 
@@ -60,6 +62,9 @@ function normalizePlayer(raw: Player): Player {
       typeof raw.consecutive_timeouts === 'number' ? raw.consecutive_timeouts : 0,
     is_sitting_out: Boolean(raw.is_sitting_out),
     has_left: Boolean(raw.has_left),
+    lp_before: typeof raw.lp_before === 'number' ? raw.lp_before : null,
+    lp_delta: typeof raw.lp_delta === 'number' ? raw.lp_delta : null,
+    lp_after: typeof raw.lp_after === 'number' ? raw.lp_after : null,
   };
 }
 

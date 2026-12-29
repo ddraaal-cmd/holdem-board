@@ -30,6 +30,8 @@ function makeRoom(overrides: Partial<Room> = {}): Room {
     turn_deadline_at: null,
     solo_active_hands: 0,
     finish_reason: null,
+    lp_settled: false,
+    lp_settled_at: null,
     version: 0,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -56,6 +58,9 @@ function makePlayers(count: number): Player[] {
     consecutive_timeouts: 0,
     is_sitting_out: false,
     has_left: false,
+    lp_before: null,
+    lp_delta: null,
+    lp_after: null,
     joined_at: new Date().toISOString(),
   }));
 }

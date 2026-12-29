@@ -123,7 +123,8 @@ export function EntryScreen({
                 {myProfile.nickname}
               </div>
               <div className="text-[11px] text-slate-400">
-                {myProfile.games_played}전 {myProfile.first_place_count}승
+                {myProfile.games_played}전 {myProfile.first_place_count}승 · Top3{' '}
+                {myProfile.top3_count}
               </div>
             </div>
           </div>

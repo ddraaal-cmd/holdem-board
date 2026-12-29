@@ -127,6 +127,25 @@ input[type='range'].poker-slider::-moz-range-thumb {
   transform-style: preserve-3d;
 }
 
+@keyframes lpBadgePopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) translateY(6px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.08) translateY(-1px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-lp-pop {
+  animation: lpBadgePopIn 520ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+
 /* Geometric diamond back pattern for face-down playing cards */
 .card-back-pattern {
   background-color: #0e2240;
