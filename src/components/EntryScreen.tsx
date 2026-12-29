@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
 import { AlertTriangle, Coins, LogIn, PlusCircle, Spade } from 'lucide-react';
 import type { GameMode } from '../types/game';
 import { loadLastNickname } from '../lib/storage';
@@ -24,12 +24,28 @@ export function EntryScreen({
   const [mode, setMode] = useState<'create' | 'join'>(initialRoomCode ? 'join' : 'create');
   const [gameMode, setGameMode] = useState<GameMode>('offline');
   const [nickname, setNickname] = useState(() => loadLastNickname());
-  const [roomCode, setRoomCode] = useState(() => initialRoomCode.toUpperCase());
+  const [roomCode, setRoomCode] = useState(() =>
+    initialRoomCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6),
+  );
+  const isComposingCodeRef = useRef(false);
+
+  const sanitizeRoomCode = (raw: string) =>
+    raw.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6);
+
+  const normalizedRoomCode = sanitizeRoomCode(roomCode);
+
+  const handleRoomCodePaste = (e: ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData('text');
+    if (!pasted) return;
+    e.preventDefault();
+    isComposingCodeRef.current = false;
+    setRoomCode(sanitizeRoomCode(pasted));
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const cleanNick = nickname.trim();
-    const cleanCode = roomCode.trim().replace(/\s+/g, '').toUpperCase();
+    const cleanCode = sanitizeRoomCode(roomCode);
     if (!cleanNick) return;
     if (mode === 'create') {
       await onCreateRoom(cleanNick, gameMode);
@@ -169,14 +185,32 @@ export function EntryScreen({
               </label>
               <input
                 type="text"
+                inputMode="text"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                autoComplete="off"
+                spellCheck={false}
                 value={roomCode}
-                onChange={(e) =>
-                  setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))
-                }
+                onCompositionStart={() => {
+                  isComposingCodeRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  isComposingCodeRef.current = false;
+                  setRoomCode(sanitizeRoomCode(e.currentTarget.value));
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (isComposingCodeRef.current) {
+                    setRoomCode(val);
+                  } else {
+                    setRoomCode(sanitizeRoomCode(val));
+                  }
+                }}
+                onPaste={handleRoomCodePaste}
                 maxLength={6}
                 placeholder="예: A7K9P2"
                 required
-                className="w-full rounded-2xl bg-slate-950/90 border border-slate-700/80 px-4 py-3.5 text-center text-xl font-mono font-bold tracking-[0.28em] text-amber-300 placeholder:text-slate-600 placeholder:tracking-normal placeholder:font-sans placeholder:text-sm focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25"
+                className="w-full rounded-2xl bg-slate-950/90 border border-slate-700/80 px-4 py-3.5 text-center text-xl font-mono font-bold uppercase tracking-[0.28em] text-amber-300 placeholder:text-slate-600 placeholder:normal-case placeholder:tracking-normal placeholder:font-sans placeholder:text-sm focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25"
               />
             </div>
           )}
@@ -193,7 +227,7 @@ export function EntryScreen({
               isBusy ||
               !isSupabaseConfigured ||
               !nickname.trim() ||
-              (mode === 'join' && roomCode.trim().length !== 6)
+              (mode === 'join' && normalizedRoomCode.length !== 6)
             }
             className="w-full py-4 rounded-2xl font-bold text-base bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 active:scale-[0.99] text-white shadow-lg shadow-emerald-950/70 disabled:opacity-45 disabled:pointer-events-none transition"
           >
