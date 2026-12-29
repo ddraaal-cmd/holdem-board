@@ -310,4 +310,67 @@ describe('Step 2-2: 7-Card Hand Evaluator & Multi-Way Side Pot Calculator', () =
     expect(dist.totalReturns).toEqual({ A: 210 });
     assertZeroSum(contributions, dist);
   });
+
+  it('13. 6인(6-Max) 풀 테이블 17장 비공개 딜링 + 3단계 다중 올인 사이드 팟 + 언콜드 벳 정산', () => {
+    // 6 players x 2 hole cards + 5 board cards = 17 strictly distinct cards from one 52-card deck
+    const board = ['Ah', 'Kd', 'Qh', '7c', '2s'];
+    const holeCardsByPlayer: Record<string, [string, string]> = {
+      P1_SB: ['3c', '4d'], // folded SB (5)
+      P2_BB: ['5c', '6d'], // folded BB (10)
+      P3_UTG: ['Jh', 'Th'], // Royal-less Ace-high Straight (all-in 100) -> wins Main Pot!
+      P4_HJ: ['As', 'Ad'], // Set of Aces (all-in 250) -> wins Side Pot 1!
+      P5_CO: ['Ks', 'Kc'], // Set of Kings (all-in 400) -> wins Side Pot 2!
+      P6_BTN: ['Qs', 'Qc'], // Set of Queens (bet 600 -> 200 uncalled) -> loses all pots, gets 200 back
+    };
+
+    const allDealt = [...board, ...Object.values(holeCardsByPlayer).flat()];
+    expect(allDealt).toHaveLength(17);
+    expect(new Set(allDealt).size).toBe(17);
+
+    const contributions: PlayerContribution[] = [
+      { userId: 'P1_SB', totalContributed: 5, isFolded: true },
+      { userId: 'P2_BB', totalContributed: 10, isFolded: true },
+      { userId: 'P3_UTG', totalContributed: 100, isFolded: false },
+      { userId: 'P4_HJ', totalContributed: 250, isFolded: false },
+      { userId: 'P5_CO', totalContributed: 400, isFolded: false },
+      { userId: 'P6_BTN', totalContributed: 600, isFolded: false },
+    ];
+
+    // Expected pots:
+    // Main Pot: 5 (P1) + 10 (P2) + 100*4 (P3,P4,P5,P6) = 415 -> eligible [P3, P4, P5, P6] -> P3 wins (Straight A high)
+    // Side Pot 1: (250 - 100) * 3 (P4,P5,P6) = 450 -> eligible [P4, P5, P6] -> P4 wins (Trips A)
+    // Side Pot 2: (400 - 250) * 2 (P5,P6) = 300 -> eligible [P5, P6] -> P5 wins (Trips K)
+    // Uncalled Bet: 600 - 400 = 200 -> refunded to P6_BTN
+    const dist = distributePots({
+      contributions,
+      handsByUserId: {
+        P3_UTG: evaluateHand([...holeCardsByPlayer.P3_UTG, ...board]),
+        P4_HJ: evaluateHand([...holeCardsByPlayer.P4_HJ, ...board]),
+        P5_CO: evaluateHand([...holeCardsByPlayer.P5_CO, ...board]),
+        P6_BTN: evaluateHand([...holeCardsByPlayer.P6_BTN, ...board]),
+      },
+      seatOrderFromLeftOfButton: ['P1_SB', 'P2_BB', 'P3_UTG', 'P4_HJ', 'P5_CO', 'P6_BTN'],
+    });
+
+    expect(dist.potResults).toHaveLength(3);
+    expect(dist.potResults[0]).toMatchObject({
+      potName: '메인 팟',
+      potAmount: 415,
+      winnerUserIds: ['P3_UTG'],
+    });
+    expect(dist.potResults[1]).toMatchObject({
+      potName: '사이드 팟 1',
+      potAmount: 450,
+      winnerUserIds: ['P4_HJ'],
+    });
+    expect(dist.potResults[2]).toMatchObject({
+      potName: '사이드 팟 2',
+      potAmount: 300,
+      winnerUserIds: ['P5_CO'],
+    });
+    expect(dist.payouts).toEqual({ P3_UTG: 415, P4_HJ: 450, P5_CO: 300 });
+    expect(dist.uncalledRefunds).toEqual({ P6_BTN: 200 });
+    expect(dist.totalReturns).toEqual({ P3_UTG: 415, P4_HJ: 450, P5_CO: 300, P6_BTN: 200 });
+    assertZeroSum(contributions, dist);
+  });
 });

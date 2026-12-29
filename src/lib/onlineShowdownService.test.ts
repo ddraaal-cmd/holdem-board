@@ -17,6 +17,7 @@ function makeOnlineRoom(overrides: Partial<Room> = {}): Room {
     code: 'ONL123',
     host_user_id: 'u0',
     game_mode: 'online',
+    is_ranked: false,
     status: 'waiting',
     hand_number: 0,
     street: 'preflop',
@@ -116,5 +117,26 @@ describe('Step 3-0: Zero-Trust Edge Settlement Boundary & Online Flow', () => {
     expect(next.room.dealer_seat).toBe(1);
     expect(next.room.pot).toBe(30); // New blind level 10/20!
     expect(next.room.current_turn_seat).toBe(1); // Heads-up preflop: BTN=SB acts first!
+  });
+
+  it('verifies 6-Max online table blinds (BTN=0, SB=1, BB=2, UTG=3) and clockwise left-of-button order', () => {
+    const rankedSixMax = makeOnlineRoom({ is_ranked: true, turn_timer_seconds: 25 });
+    const players6 = makePlayers(6);
+    const state = startGame(rankedSixMax, players6);
+
+    expect(state.room.hand_number).toBe(1);
+    expect(state.room.dealer_seat).toBe(0);
+    expect(state.room.current_turn_seat).toBe(3); // UTG acts first in 6-Max preflop
+    expect(state.room.pot).toBe(15);
+    expect(state.players.find((p) => p.seat_index === 1)?.current_bet).toBe(5);
+    expect(state.players.find((p) => p.seat_index === 2)?.current_bet).toBe(10);
+    expect(getSeatOrderFromLeftOfButton(state.players, state.room.dealer_seat)).toEqual([
+      'u1',
+      'u2',
+      'u3',
+      'u4',
+      'u5',
+      'u0',
+    ]);
   });
 });

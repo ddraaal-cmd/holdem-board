@@ -1,41 +1,60 @@
 import { useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
-import { AlertTriangle, Award, Coins, LogIn, PlusCircle, Spade, Timer } from 'lucide-react';
-import type { GameMode, PlayerProfile } from '../types/game';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Award,
+  Coins,
+  LogIn,
+  PlusCircle,
+  RotateCcw,
+  Shield,
+  Spade,
+  Timer,
+} from 'lucide-react';
+import type { ActiveRankedRoomInfo, GameMode, PlayerProfile } from '../types/game';
+import type { RankedQueueViewState } from '../hooks/useHoldemRoom';
 import { loadLastNickname } from '../lib/storage';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { RankedQueueModal } from './RankedQueueModal';
 
 interface EntryScreenProps {
   initialRoomCode: string;
   myProfile: PlayerProfile | null;
+  activeRankedRoom: ActiveRankedRoomInfo | null;
+  rankedQueue: RankedQueueViewState;
   isBusy: boolean;
   error: string | null;
   onSyncProfile: (nickname: string) => Promise<void>;
-  onCreateRoom: (
-    nickname: string,
-    gameMode: GameMode,
-    turnTimerSeconds: number | null,
-  ) => Promise<void>;
+  onCreateRoom: (nickname: string, gameMode: GameMode) => Promise<void>;
   onJoinRoom: (code: string, nickname: string) => Promise<void>;
+  onJoinRankedQueue: (nickname: string) => Promise<void>;
+  onCancelRankedQueue: () => Promise<void>;
+  onRejoinActiveRankedRoom: () => Promise<void>;
   onClearError: () => void;
 }
 
 export function EntryScreen({
   initialRoomCode,
   myProfile,
+  activeRankedRoom,
+  rankedQueue,
   isBusy,
   error,
   onSyncProfile,
   onCreateRoom,
   onJoinRoom,
+  onJoinRankedQueue,
+  onCancelRankedQueue,
+  onRejoinActiveRankedRoom,
   onClearError,
 }: EntryScreenProps) {
   const [mode, setMode] = useState<'create' | 'join'>(initialRoomCode ? 'join' : 'create');
   const [gameMode, setGameMode] = useState<GameMode>('offline');
-  const [enableTurnTimer, setEnableTurnTimer] = useState(false);
   const [nickname, setNickname] = useState(() => loadLastNickname());
   const [roomCode, setRoomCode] = useState(() =>
     initialRoomCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6),
   );
+  const nicknameInputRef = useRef<HTMLInputElement | null>(null);
   const isComposingCodeRef = useRef(false);
 
   const sanitizeRoomCode = (raw: string) =>
@@ -57,12 +76,24 @@ export function EntryScreen({
     const cleanCode = sanitizeRoomCode(roomCode);
     if (!cleanNick) return;
     if (mode === 'create') {
-      const timerSeconds = gameMode === 'online' && enableTurnTimer ? 25 : null;
-      await onCreateRoom(cleanNick, gameMode, timerSeconds);
+      await onCreateRoom(cleanNick, gameMode);
     } else {
       setRoomCode(cleanCode);
       await onJoinRoom(cleanCode, cleanNick);
     }
+  };
+
+  const handleRankedMatchClick = () => {
+    const effectiveNick = nickname.trim() || myProfile?.nickname?.trim() || '';
+    if (!effectiveNick) {
+      nicknameInputRef.current?.focus();
+      void onJoinRankedQueue('');
+      return;
+    }
+    if (!nickname.trim()) {
+      setNickname(effectiveNick);
+    }
+    void onJoinRankedQueue(effectiveNick);
   };
 
   return (
@@ -103,6 +134,61 @@ export function EntryScreen({
         </div>
       )}
 
+      {/* Ranked Matchmaking Entry OR Active Ranked Game Rejoin Banner */}
+      {isSupabaseConfigured && (
+        <div className="mb-4">
+          {activeRankedRoom?.has_active_room && activeRankedRoom.room_id ? (
+            <div className="rounded-3xl bg-gradient-to-r from-amber-950/80 via-slate-900 to-rose-950/60 border border-amber-400/60 p-4 shadow-xl shadow-black/50 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-amber-300">
+                  <Shield className="w-4 h-4 shrink-0" />
+                  <span>진행 중인 랭크 게임이 있습니다</span>
+                </div>
+                {activeRankedRoom.room_code && (
+                  <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-lg bg-slate-950/80 border border-amber-400/40 text-amber-200">
+                    {activeRankedRoom.room_code}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                진행 중인 랭크 게임이 종료되거나 탈락하기 전까지 새 매칭에 참가할 수 없습니다.
+              </p>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void onRejoinActiveRankedRoom()}
+                className="w-full min-h-[48px] py-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 shadow-lg shadow-amber-950/60 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>{isBusy ? '복귀 중...' : '진행 중인 랭크 게임 복귀하기'}</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={isBusy || rankedQueue.isSubmitting}
+              onClick={handleRankedMatchClick}
+              className="w-full rounded-3xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 p-4 text-left shadow-xl shadow-amber-950/50 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-11 h-11 rounded-2xl bg-slate-950/20 border border-slate-950/20 flex items-center justify-center shrink-0">
+                  <Shield className="w-5 h-5 text-slate-950" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-base font-black text-slate-950 leading-tight">
+                    랭크 매칭 시작 (6인)
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-900/80 mt-0.5 truncate">
+                    공개 6인 고정 · 25초 턴 타이머 · 1,000칩 시작
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-5 h-5 text-slate-950 shrink-0" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Env Warning */}
       {!isSupabaseConfigured && (
         <div className="mb-5 rounded-2xl border border-amber-500/40 bg-amber-950/40 p-4 text-xs text-amber-200 leading-relaxed">
@@ -119,8 +205,11 @@ export function EntryScreen({
         </div>
       )}
 
-      {/* Main Card */}
+      {/* Friendly Room Card */}
       <div className="rounded-3xl bg-slate-900/85 border border-emerald-800/50 shadow-2xl shadow-black/50 p-5 backdrop-blur">
+        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3 px-0.5">
+          친선전 방 만들기 / 코드 입장
+        </div>
         {/* Mode Switch */}
         <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-950/80 border border-slate-800 mb-5">
           <button
@@ -159,6 +248,7 @@ export function EntryScreen({
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1.5">닉네임</label>
             <input
+              ref={nicknameInputRef}
               type="text"
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
@@ -214,44 +304,19 @@ export function EntryScreen({
                 </button>
               </div>
 
-              {/* Online Mode Only: Optional 25s Turn Timer Toggle (default OFF for friendly rooms) */}
+              {/* Online Mode Only: Mandatory 25s Turn Timer Info Notice */}
               {gameMode === 'online' && (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={enableTurnTimer}
-                  onClick={() => setEnableTurnTimer((prev) => !prev)}
-                  className={`mt-2.5 w-full flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-left transition touch-manipulation ${
-                    enableTurnTimer
-                      ? 'bg-sky-950/60 border-sky-400/60 text-sky-100'
-                      : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Timer
-                      className={`w-4 h-4 shrink-0 ${
-                        enableTurnTimer ? 'text-amber-300' : 'text-slate-500'
-                      }`}
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold">턴 타이머 (25초)</div>
-                      <div className="text-[10px] text-slate-400 truncate">
-                        시간 초과 시 자동 체크/폴드 · 2회 시 자리 비움
-                      </div>
+                <div className="mt-2.5 w-full flex items-center gap-2.5 rounded-2xl border border-sky-500/40 bg-sky-950/50 px-3.5 py-2.5 text-left">
+                  <Timer className="w-4 h-4 text-amber-300 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-sky-100">
+                      온라인 모드 턴 타이머 25초 자동 적용
+                    </div>
+                    <div className="text-[10px] text-slate-300/85 truncate">
+                      최대 6인 · 시간 초과 시 자동 체크/폴드 · 5초 자동 다음 핸드
                     </div>
                   </div>
-                  <span
-                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                      enableTurnTimer ? 'bg-emerald-500' : 'bg-slate-700'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                        enableTurnTimer ? 'translate-x-4.5' : 'translate-x-1'
-                      }`}
-                    />
-                  </span>
-                </button>
+                </div>
               )}
             </div>
           )}
@@ -329,10 +394,13 @@ export function EntryScreen({
           <div className="mt-0.5">매 8핸드 업</div>
         </div>
         <div className="rounded-2xl bg-slate-900/50 border border-slate-800/80 py-2.5 px-2">
-          <div className="text-slate-200 font-bold text-xs">2 ~ 8인</div>
-          <div className="mt-0.5">자동 재접속</div>
+          <div className="text-slate-200 font-bold text-xs">온라인 6인</div>
+          <div className="mt-0.5">오프라인 최대 8인</div>
         </div>
       </div>
+
+      {/* 6-Player Fixed Ranked Matchmaking Queue Overlay */}
+      <RankedQueueModal queue={rankedQueue} onCancel={onCancelRankedQueue} />
     </div>
   );
 }

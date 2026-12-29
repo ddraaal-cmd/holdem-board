@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ActionType,
+  ActiveRankedRoomInfo,
   GameMode,
   HandSettlementRecord,
   Player,
@@ -26,15 +27,20 @@ import {
   dealCommunityCards,
   dealOnlineHand,
   ensurePlayerProfile,
+  fetchActiveRankedRoom,
   fetchHandSettlement,
   fetchMyProfile,
   fetchRoomSnapshotByCode,
   fetchRoomSnapshotById,
   fetchServerClockOffsetMs,
   fetchVisibleHoleCards,
+  heartbeatRankedQueue,
+  joinRankedQueue,
   joinRoomByCode,
   leaveOnlineRoom,
+  leaveRankedQueue,
   leaveWaitingRoom,
+  rejoinRankedRoom,
   setPlayerSitOut,
   triggerTurnTimeout,
 } from '../lib/roomService';
@@ -48,6 +54,14 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 const RUNOUT_STEP_DELAY_MS = 1200;
 const FALLBACK_OFFSET_MS = 1400;
+const QUEUE_HEARTBEAT_INTERVAL_MS = 5000;
+
+export interface RankedQueueViewState {
+  isOpen: boolean;
+  activeCount: number;
+  waitSeconds: number;
+  isSubmitting: boolean;
+}
 
 async function runOnlineDealingForTransition(
   roomId: string,
@@ -89,9 +103,18 @@ export function useHoldemRoom() {
   const [currentSettlement, setCurrentSettlement] = useState<HandSettlementRecord | null>(null);
   const [settlementLoadedKey, setSettlementLoadedKey] = useState<string | null>(null);
   const [myProfile, setMyProfile] = useState<PlayerProfile | null>(null);
+  const [activeRankedRoom, setActiveRankedRoom] = useState<ActiveRankedRoomInfo | null>(null);
+  const [rankedQueue, setRankedQueue] = useState<RankedQueueViewState>({
+    isOpen: false,
+    activeCount: 0,
+    waitSeconds: 0,
+    isSubmitting: false,
+  });
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
   const [isSettlingOnline, setIsSettlingOnline] = useState(false);
   const [syncTick, setSyncTick] = useState(0);
+  const [realtimeReconnectNonce, setRealtimeReconnectNonce] = useState(0);
+  const [queueReconnectNonce, setQueueReconnectNonce] = useState(0);
   const [userId, setUserId] = useState<string | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
@@ -100,11 +123,17 @@ export function useHoldemRoom() {
 
   const roomRef = useRef<Room | null>(null);
   const playersRef = useRef<Player[]>([]);
+  const userIdRef = useRef<string | null>(null);
   const orchestratorStepRef = useRef<string | null>(null);
   const timeoutGuardKeyRef = useRef<string | null>(null);
   const autoNextHandGuardRef = useRef<string | null>(null);
+  const actionSubmittingRef = useRef(false);
+  const enteringMatchedRoomRef = useRef(false);
+  const roomChannelStatusRef = useRef<string>('INIT');
+  const queueChannelStatusRef = useRef<string>('INIT');
   roomRef.current = room;
   playersRef.current = players;
+  userIdRef.current = userId;
 
   const syncByRoomId = useCallback(async (roomId: string) => {
     try {
@@ -125,6 +154,70 @@ export function useHoldemRoom() {
       console.error('Failed to sync room:', err);
     }
   }, []);
+
+  const refreshActiveRankedRoom = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) return;
+    try {
+      const info = await fetchActiveRankedRoom();
+      setActiveRankedRoom(info.has_active_room ? info : null);
+    } catch {
+      // fail silently if migration not yet applied
+    }
+  }, []);
+
+  const enterMatchedRankedRoom = useCallback(
+    async (matchedRoomId: string) => {
+      if (enteringMatchedRoomRef.current) return;
+      enteringMatchedRoomRef.current = true;
+
+      try {
+        const snap = await fetchRoomSnapshotById(matchedRoomId);
+        if (!snap) {
+          setRankedQueue((prev) => ({ ...prev, isOpen: false, isSubmitting: false }));
+          await refreshActiveRankedRoom();
+          return;
+        }
+
+        const currentUid = userIdRef.current;
+        const mySeat = currentUid ? snap.players.find((p) => p.user_id === currentUid) : null;
+        if (mySeat) {
+          saveStoredSession({
+            roomCode: snap.room.code,
+            nickname: mySeat.nickname,
+            userId: mySeat.user_id,
+          });
+        }
+
+        setRankedQueue({
+          isOpen: false,
+          activeCount: 0,
+          waitSeconds: 0,
+          isSubmitting: false,
+        });
+        setActiveRankedRoom(null);
+        setCurrentSettlement(null);
+        setSettlementLoadedKey(null);
+        setHoleCardsByUserId({});
+        setRoom(snap.room);
+        setPlayers(snap.players);
+        setSyncTick((t) => t + 1);
+
+        void fetchServerClockOffsetMs()
+          .then((offset) => setServerClockOffsetMs(offset))
+          .catch(() => {});
+
+        if (window.location.search) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+      } catch (err) {
+        console.error('Failed to enter matched ranked room:', err);
+        setError('매칭된 랭크 방에 입장하지 못했습니다. 다시 시도해 주세요.');
+      } finally {
+        enteringMatchedRoomRef.current = false;
+      }
+    },
+    [refreshActiveRankedRoom],
+  );
 
   // 1-second auto-reconnect on mount (localStorage + persisted Supabase Anonymous Auth session)
   useEffect(() => {
@@ -167,15 +260,25 @@ export function useHoldemRoom() {
         }
 
         const stored = loadStoredSession();
+        let reconnected = false;
         if (stored && currentUid && stored.userId === currentUid) {
           const snap = await fetchRoomSnapshotByCode(stored.roomCode);
           if (snap && snap.players.some((p) => p.user_id === currentUid)) {
             if (active) {
               setRoom(snap.room);
               setPlayers(snap.players);
+              reconnected = true;
             }
           } else {
             clearStoredSession();
+          }
+        }
+
+        // Server-side truth check for active ranked match (NEVER trust localStorage for ranked lock)
+        if (!reconnected && currentUid) {
+          const activeInfo = await fetchActiveRankedRoom();
+          if (active) {
+            setActiveRankedRoom(activeInfo.has_active_room ? activeInfo : null);
           }
         }
       } catch (err) {
@@ -191,14 +294,22 @@ export function useHoldemRoom() {
     };
   }, []);
 
-  // Realtime subscription + visibilitychange refresh (handles KakaoTalk / app switching seamlessly)
+  // Re-check server-side active ranked room whenever user returns to Lobby
+  useEffect(() => {
+    if (!room && !isBootstrapping && userId) {
+      void refreshActiveRankedRoom();
+    }
+  }, [room, isBootstrapping, userId, refreshActiveRankedRoom]);
+
+  // Realtime subscription + visibilitychange/online recovery & forced re-subscribe
   useEffect(() => {
     const client = supabase;
     if (!room?.id || !client) return;
     const roomId = room.id;
+    roomChannelStatusRef.current = 'SUBSCRIBING';
 
     const channel = client
-      .channel(`holdem-room-${roomId}`)
+      .channel(`holdem-room-${roomId}-${realtimeReconnectNonce}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'rooms', filter: `id=eq.${roomId}` },
@@ -221,23 +332,33 @@ export function useHoldemRoom() {
         },
       )
       .subscribe((status) => {
+        roomChannelStatusRef.current = status;
         setIsRealtimeConnected(status === 'SUBSCRIBED');
         if (status === 'SUBSCRIBED') {
           void syncByRoomId(roomId);
         }
       });
 
+    const recoverConnection = () => {
+      void syncByRoomId(roomId);
+      void fetchServerClockOffsetMs()
+        .then((offset) => setServerClockOffsetMs(offset))
+        .catch(() => {});
+
+      const rawState = (channel as { state?: string }).state;
+      if (roomChannelStatusRef.current !== 'SUBSCRIBED' || (rawState && rawState !== 'joined')) {
+        setRealtimeReconnectNonce((n) => n + 1);
+      }
+    };
+
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void syncByRoomId(roomId);
-        void fetchServerClockOffsetMs()
-          .then((offset) => setServerClockOffsetMs(offset))
-          .catch(() => {});
+        recoverConnection();
       }
     };
 
     const handleOnline = () => {
-      void syncByRoomId(roomId);
+      recoverConnection();
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
@@ -246,10 +367,114 @@ export function useHoldemRoom() {
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
+      roomChannelStatusRef.current = 'CLOSED';
       void client.removeChannel(channel);
       setIsRealtimeConnected(false);
     };
-  }, [room?.id, syncByRoomId]);
+  }, [room?.id, realtimeReconnectNonce, syncByRoomId]);
+
+  // Ranked Queue: 5s heartbeat + own-row Realtime detection + background return wakeup
+  useEffect(() => {
+    const client = supabase;
+    if (!rankedQueue.isOpen || !userId || !client) return;
+
+    let active = true;
+    queueChannelStatusRef.current = 'SUBSCRIBING';
+
+    const runHeartbeat = async () => {
+      try {
+        const res = await heartbeatRankedQueue();
+        if (!active) return;
+
+        if (res.status === 'matched' && res.matched_room_id) {
+          await enterMatchedRankedRoom(res.matched_room_id);
+          return;
+        }
+
+        if (res.status === 'not_in_queue') {
+          setRankedQueue({
+            isOpen: false,
+            activeCount: 0,
+            waitSeconds: 0,
+            isSubmitting: false,
+          });
+          await refreshActiveRankedRoom();
+          return;
+        }
+
+        setRankedQueue((prev) => ({
+          ...prev,
+          activeCount: res.active_count,
+          waitSeconds: res.wait_seconds,
+        }));
+      } catch (err) {
+        console.error('Ranked queue heartbeat error:', err);
+      }
+    };
+
+    const heartbeatTimer = window.setInterval(() => {
+      void runHeartbeat();
+    }, QUEUE_HEARTBEAT_INTERVAL_MS);
+
+    const waitTicker = window.setInterval(() => {
+      setRankedQueue((prev) =>
+        prev.isOpen ? { ...prev, waitSeconds: prev.waitSeconds + 1 } : prev,
+      );
+    }, 1000);
+
+    const queueChannel = client
+      .channel(`holdem-ranked-queue-${userId}-${queueReconnectNonce}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'ranked_queue', filter: `user_id=eq.${userId}` },
+        (payload) => {
+          const row = payload.new as { status?: string; matched_room_id?: string | null } | null;
+          if (row?.status === 'matched' && row.matched_room_id) {
+            void enterMatchedRankedRoom(row.matched_room_id);
+          }
+        },
+      )
+      .subscribe((status) => {
+        queueChannelStatusRef.current = status;
+      });
+
+    const handleQueueWakeup = () => {
+      void runHeartbeat();
+      const rawState = (queueChannel as { state?: string }).state;
+      if (queueChannelStatusRef.current !== 'SUBSCRIBED' || (rawState && rawState !== 'joined')) {
+        setQueueReconnectNonce((n) => n + 1);
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleQueueWakeup();
+      }
+    };
+
+    const handleOnline = () => {
+      handleQueueWakeup();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      active = false;
+      window.clearInterval(heartbeatTimer);
+      window.clearInterval(waitTicker);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
+      queueChannelStatusRef.current = 'CLOSED';
+      void client.removeChannel(queueChannel);
+    };
+  }, [
+    rankedQueue.isOpen,
+    userId,
+    queueReconnectNonce,
+    enterMatchedRankedRoom,
+    refreshActiveRankedRoom,
+  ]);
 
   // Online mode only: re-fetch visible hole cards (strictly via RLS) and current hand settlement
   useEffect(() => {
@@ -466,43 +691,130 @@ export function useHoldemRoom() {
     }
   }, []);
 
-  const handleCreateRoom = useCallback(
-    async (
-      nickname: string,
-      gameMode: GameMode = 'offline',
-      turnTimerSeconds: number | null = null,
-    ) => {
+  const handleCreateRoom = useCallback(async (nickname: string, gameMode: GameMode = 'offline') => {
+    setError(null);
+    setIsBusy(true);
+    try {
+      const { room: createdRoom, player, profile } = await createRoom(nickname, gameMode);
+      setUserId(player.user_id);
+      if (profile) setMyProfile(profile);
+      saveStoredSession({
+        roomCode: createdRoom.code,
+        nickname: player.nickname,
+        userId: player.user_id,
+      });
+      const snap = await fetchRoomSnapshotById(createdRoom.id);
+      if (snap) {
+        setRoom(snap.room);
+        setPlayers(snap.players);
+      }
+      if (window.location.search) {
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '방 생성에 실패했습니다.');
+    } finally {
+      setIsBusy(false);
+    }
+  }, []);
+
+  const handleJoinRankedQueue = useCallback(
+    async (nickname: string) => {
+      const cleanNick = nickname.trim();
+      if (!cleanNick) {
+        setError('닉네임을 입력한 뒤 랭크 매칭을 시작해 주세요.');
+        return;
+      }
+
       setError(null);
       setIsBusy(true);
+      setRankedQueue((prev) => ({ ...prev, isSubmitting: true }));
+
       try {
-        const { room: createdRoom, player, profile } = await createRoom(
-          nickname,
-          gameMode,
-          turnTimerSeconds,
-        );
-        setUserId(player.user_id);
-        if (profile) setMyProfile(profile);
-        saveStoredSession({
-          roomCode: createdRoom.code,
-          nickname: player.nickname,
-          userId: player.user_id,
+        const res = await joinRankedQueue(cleanNick);
+        if (supabase) {
+          const { data } = await supabase.auth.getSession();
+          const uid = data.session?.user?.id ?? null;
+          if (uid) {
+            setUserId(uid);
+            userIdRef.current = uid;
+            const latestProfile = await fetchMyProfile(uid);
+            if (latestProfile) setMyProfile(latestProfile);
+          }
+        }
+
+        if (res.status === 'ACTIVE_RANKED_ROOM' && res.room_id) {
+          setActiveRankedRoom({
+            has_active_room: true,
+            room_id: res.room_id,
+            room_code: res.room_code ?? null,
+          });
+          setRankedQueue((prev) => ({ ...prev, isOpen: false, isSubmitting: false }));
+          setError('진행 중인 랭크 게임이 있어 새 매칭을 시작할 수 없습니다. 게임으로 복귀해 주세요.');
+          return;
+        }
+
+        if (res.status === 'matched' && res.matched_room_id) {
+          await enterMatchedRankedRoom(res.matched_room_id);
+          return;
+        }
+
+        setRankedQueue({
+          isOpen: true,
+          activeCount: res.active_count,
+          waitSeconds: res.wait_seconds,
+          isSubmitting: false,
         });
-        const snap = await fetchRoomSnapshotById(createdRoom.id);
-        if (snap) {
-          setRoom(snap.room);
-          setPlayers(snap.players);
-        }
-        if (window.location.search) {
-          window.history.replaceState({}, '', window.location.pathname);
-        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : '방 생성에 실패했습니다.');
+        setRankedQueue((prev) => ({ ...prev, isOpen: false, isSubmitting: false }));
+        setError(err instanceof Error ? err.message : '랭크 매칭 대기열 진입에 실패했습니다.');
       } finally {
         setIsBusy(false);
       }
     },
-    [],
+    [enterMatchedRankedRoom],
   );
+
+  const handleCancelRankedQueue = useCallback(async () => {
+    setRankedQueue((prev) => ({ ...prev, isSubmitting: true }));
+    try {
+      const res = await leaveRankedQueue();
+      if (res.status === 'matched' && res.matched_room_id) {
+        await enterMatchedRankedRoom(res.matched_room_id);
+        return;
+      }
+      setRankedQueue({
+        isOpen: false,
+        activeCount: 0,
+        waitSeconds: 0,
+        isSubmitting: false,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '매칭 취소에 실패했습니다.');
+      setRankedQueue((prev) => ({ ...prev, isOpen: false, isSubmitting: false }));
+    }
+  }, [enterMatchedRankedRoom]);
+
+  const handleRejoinActiveRankedRoom = useCallback(async () => {
+    if (!activeRankedRoom?.room_id) return;
+    setError(null);
+    setIsBusy(true);
+    try {
+      const res = await rejoinRankedRoom(activeRankedRoom.room_id);
+      if (!res.rejoined && res.reason === 'ROOM_FINISHED') {
+        setActiveRankedRoom(null);
+        setError('이미 종료된 랭크 게임입니다. 이제 새 랭크 매칭을 시작할 수 있습니다.');
+        return;
+      }
+
+      await enterMatchedRankedRoom(res.room_id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '랭크 게임 복귀에 실패했습니다.');
+      await refreshActiveRankedRoom();
+    } finally {
+      setIsBusy(false);
+    }
+  }, [activeRankedRoom, enterMatchedRankedRoom, refreshActiveRankedRoom]);
 
   const handleJoinRoom = useCallback(async (code: string, nickname: string) => {
     setError(null);
@@ -565,11 +877,19 @@ export function useHoldemRoom() {
       const currentPlayers = playersRef.current;
       if (!currentRoom || !userId) return;
 
+      // Synchronous duplicate-tap / lag double-submit guard
+      if (actionSubmittingRef.current) return;
+      actionSubmittingRef.current = true;
+
       setError(null);
       setIsBusy(true);
       try {
         const next = applyPlayerAction(currentRoom, currentPlayers, userId, action, raiseToAmount);
-        const newVersion = await commitGameState(currentRoom.version, next);
+        const newVersion = await commitGameState(currentRoom.version, next, {
+          expectedHandNumber: currentRoom.hand_number,
+          expectedStreet: currentRoom.street,
+          requireMyTurn: true,
+        });
         const committedRoom = { ...next.room, version: newVersion };
         setRoom(committedRoom);
         setPlayers(next.players);
@@ -582,6 +902,7 @@ export function useHoldemRoom() {
         setError(err instanceof Error ? err.message : '베팅 처리에 실패했습니다.');
         await syncByRoomId(currentRoom.id);
       } finally {
+        actionSubmittingRef.current = false;
         setIsBusy(false);
       }
     },
@@ -784,6 +1105,8 @@ export function useHoldemRoom() {
     holeCardsByUserId,
     currentSettlement,
     myProfile,
+    activeRankedRoom,
+    rankedQueue,
     serverClockOffsetMs,
     isSettlingOnline,
     userId,
@@ -797,6 +1120,9 @@ export function useHoldemRoom() {
     syncProfile: handleSyncProfile,
     createRoom: handleCreateRoom,
     joinRoom: handleJoinRoom,
+    joinRankedQueue: handleJoinRankedQueue,
+    cancelRankedQueue: handleCancelRankedQueue,
+    rejoinActiveRankedRoom: handleRejoinActiveRankedRoom,
     startGame: handleStartGame,
     performAction: handleAction,
     resolveShowdown: handleResolveShowdown,

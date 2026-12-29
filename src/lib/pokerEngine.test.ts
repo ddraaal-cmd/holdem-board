@@ -14,6 +14,7 @@ function makeRoom(overrides: Partial<Room> = {}): Room {
     code: 'ABC123',
     host_user_id: 'u0',
     game_mode: 'offline',
+    is_ranked: false,
     status: 'waiting',
     hand_number: 0,
     street: 'preflop',

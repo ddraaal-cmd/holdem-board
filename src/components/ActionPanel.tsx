@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Minus, PlayCircle, Plus, Timer } from 'lucide-react';
 import type { ActionType, Player, Room } from '../types/game';
 import { getActionBounds, getBlindInfo } from '../lib/pokerEngine';
@@ -42,6 +42,8 @@ export function ActionPanel({
   const blind = getBlindInfo(room.hand_number);
   const [raiseOpen, setRaiseOpen] = useState(false);
   const [raiseAmount, setRaiseAmount] = useState(0);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   // Sync default raise amount whenever it becomes my turn or bet changes
   useEffect(() => {
@@ -50,6 +52,21 @@ export function ActionPanel({
       setRaiseOpen(false);
     }
   }, [isMyTurn, room.version, bounds?.minRaiseTo]);
+
+  // Synchronous double-tap / network-lag duplicate action guard
+  const submitAction = async (action: ActionType, raiseTo?: number) => {
+    if (submittingRef.current || isBusy) return;
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onAction(action, raiseTo);
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  const controlsDisabled = isBusy || isSubmitting;
 
   if (!me) {
     return (
@@ -276,20 +293,23 @@ export function ActionPanel({
           <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
+              disabled={controlsDisabled}
               onClick={() => setRaiseOpen(false)}
-              className="min-h-[48px] rounded-2xl bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold active:scale-[0.98] touch-manipulation transition"
+              className="min-h-[48px] rounded-2xl bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
             >
               취소
             </button>
             <button
               type="button"
-              disabled={isBusy}
-              onClick={() => void onAction('raise', clampRaise(raiseAmount))}
+              disabled={controlsDisabled}
+              onClick={() => void submitAction('raise', clampRaise(raiseAmount))}
               className="col-span-2 min-h-[48px] rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-amber-950/50 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
             >
-              {isAllInRaise
-                ? `올인 (${bounds.maxRaiseTo.toLocaleString()})`
-                : `${raiseVerb} ${clampRaise(raiseAmount).toLocaleString()} 확정`}
+              {controlsDisabled
+                ? '처리 중...'
+                : isAllInRaise
+                  ? `올인 (${bounds.maxRaiseTo.toLocaleString()})`
+                  : `${raiseVerb} ${clampRaise(raiseAmount).toLocaleString()} 확정`}
             </button>
           </div>
         </div>
@@ -298,8 +318,8 @@ export function ActionPanel({
         <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
-            disabled={isBusy}
-            onClick={() => void onAction('fold')}
+            disabled={controlsDisabled}
+            onClick={() => void submitAction('fold')}
             className="min-h-[50px] py-3 rounded-2xl bg-rose-950/80 hover:bg-rose-900/80 border border-rose-500/40 text-rose-200 font-bold text-base active:scale-[0.97] disabled:opacity-50 touch-manipulation transition"
           >
             폴드
@@ -308,8 +328,8 @@ export function ActionPanel({
           {bounds.canCheck ? (
             <button
               type="button"
-              disabled={isBusy}
-              onClick={() => void onAction('check')}
+              disabled={controlsDisabled}
+              onClick={() => void submitAction('check')}
               className="min-h-[50px] py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/40 text-white font-bold text-base shadow-lg shadow-emerald-950/60 active:scale-[0.97] disabled:opacity-50 touch-manipulation transition"
             >
               체크
@@ -317,8 +337,8 @@ export function ActionPanel({
           ) : (
             <button
               type="button"
-              disabled={isBusy}
-              onClick={() => void onAction('call')}
+              disabled={controlsDisabled}
+              onClick={() => void submitAction('call')}
               className="min-h-[50px] py-2.5 rounded-2xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/40 text-white font-bold text-sm leading-tight shadow-lg shadow-emerald-950/60 active:scale-[0.97] disabled:opacity-50 touch-manipulation transition flex flex-col items-center justify-center"
             >
               <span>{bounds.callAmount >= me.chips ? '올인 콜' : '콜'}</span>
@@ -330,7 +350,7 @@ export function ActionPanel({
 
           <button
             type="button"
-            disabled={isBusy || !bounds.canRaise}
+            disabled={controlsDisabled || !bounds.canRaise}
             onClick={() => setRaiseOpen(true)}
             className="min-h-[50px] py-3 rounded-2xl font-bold text-base border bg-amber-500/90 hover:bg-amber-400 text-slate-950 border-amber-300/60 shadow-lg shadow-amber-950/50 active:scale-[0.97] disabled:opacity-35 touch-manipulation transition"
           >

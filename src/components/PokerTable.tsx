@@ -370,16 +370,295 @@ export function PokerTable({
   // During settled showdown, reveal hero cards automatically so best-5 highlight is clear
   const effectiveMyCardsHidden = isMyCardsHidden && !showdownHighlight.isActive;
 
-  // In online mode, Zone 2 displays OPPONENTS only (my seat is pinned in Zone 3 Hero Dock!).
-  // In offline mode (no Hero Dock), Zone 2 displays all seated players as in Phase 1.
-  const gridPlayers = isOnlineMode && me ? players.filter((p) => p.id !== me.id) : players;
-  const useThreeColumns = gridPlayers.length >= 5;
-  const seatGridColsClass =
-    gridPlayers.length === 1
+  // In online mode, Zone 2 displays OPPONENTS in a clockwise 6-Max Arch (my seat is pinned in Zone 3 Hero Dock!).
+  // In offline mode (no Hero Dock), Zone 2 displays all seated players in a clean flat grid as in Phase 1.
+  const clockwiseOpponents = useMemo(() => {
+    if (!isOnlineMode || !me) return [];
+    const sorted = [...players].sort((a, b) => a.seat_index - b.seat_index);
+    const afterMe = sorted.filter((p) => p.seat_index > me.seat_index);
+    const beforeMe = sorted.filter((p) => p.seat_index < me.seat_index);
+    return [...afterMe, ...beforeMe];
+  }, [isOnlineMode, me, players]);
+
+  const onlineArchLayout = useMemo(() => {
+    const opp = clockwiseOpponents;
+    const count = opp.length;
+    if (count === 0) return { topRow: [] as Player[], midFlanks: [] as Player[] };
+    if (count === 1) return { topRow: [opp[0]], midFlanks: [] as Player[] };
+    if (count === 2) return { topRow: [opp[0], opp[1]], midFlanks: [] as Player[] };
+    if (count === 3) return { topRow: [opp[1]], midFlanks: [opp[0], opp[2]] };
+    if (count === 4) return { topRow: [opp[1], opp[2]], midFlanks: [opp[0], opp[3]] };
+    // 6-Max (5 opponents): Top 3 + Left Mid 1 + Right Mid 1
+    return {
+      topRow: opp.slice(1, count - 1),
+      midFlanks: [opp[0], opp[count - 1]],
+    };
+  }, [clockwiseOpponents]);
+
+  const offlinePlayers = players;
+  const offlineUseThreeCols = offlinePlayers.length >= 5;
+  const offlineGridColsClass =
+    offlinePlayers.length === 1
       ? 'grid-cols-1 max-w-[230px] mx-auto w-full'
-      : useThreeColumns
+      : offlineUseThreeCols
         ? 'grid-cols-3'
         : 'grid-cols-2';
+
+  const renderSeatCard = (p: Player, variant: 'normal' | 'slim') => {
+    const isTurn = room.current_turn_seat === p.seat_index && room.street !== 'showdown';
+    const isMe = me?.id === p.id;
+    const isRoomHost = p.user_id === room.host_user_id;
+    const isDealer = roles.dealerSeat === p.seat_index && !p.is_eliminated;
+    const isSb = roles.sbSeat === p.seat_index && !p.is_eliminated;
+    const isBb = roles.bbSeat === p.seat_index && !p.is_eliminated;
+    const isHighlightedWinnerSeat =
+      showdownHighlight.isActive && showdownHighlight.winnerIds.has(p.user_id);
+
+    let cardStyle = 'bg-slate-900/85 border-slate-800';
+    if (p.is_eliminated && !isHighlightedWinnerSeat) {
+      cardStyle = 'bg-slate-950/60 border-slate-800/50 opacity-50';
+    } else if (isHighlightedWinnerSeat) {
+      cardStyle = 'bg-emerald-950/80 border-amber-400/85 shadow-sm shadow-amber-950/50';
+    } else if (isTurn) {
+      cardStyle = 'bg-emerald-950/85 border-amber-400 active-turn-ring';
+    } else if (p.is_folded) {
+      cardStyle = 'bg-slate-950/75 border-slate-800/70 opacity-60';
+    } else if (p.is_all_in) {
+      cardStyle = 'bg-amber-950/45 border-amber-500/60';
+    } else if (isMe) {
+      cardStyle = 'bg-slate-900/95 border-emerald-600/60';
+    }
+
+    const holeRow = holeCardsByUserId[p.user_id];
+    const showSeatHoleCards = isOnlineMode && (!p.is_eliminated || holeRow?.is_revealed === true);
+    const seatCardSize = variant === 'slim' ? 'xs' : 'sm';
+    const showdownHandName = isOnlineMode ? settlementHandNameByUserId.get(p.user_id) : undefined;
+
+    const statusBadge = p.is_eliminated ? (
+      <span className="font-bold text-slate-400">
+        탈락{p.finish_rank ? `(${p.finish_rank}위)` : ''}
+      </span>
+    ) : isHighlightedWinnerSeat ? (
+      <span className="font-extrabold text-amber-300">WIN</span>
+    ) : isOnlineMode && p.has_left ? (
+      <span className="font-bold px-1 py-0.2 rounded bg-rose-500/20 text-rose-300">이탈</span>
+    ) : isOnlineMode && p.is_sitting_out ? (
+      <span className="font-bold px-1 py-0.2 rounded bg-amber-500/20 text-amber-300">자리 비움</span>
+    ) : isTurn ? (
+      <span className="inline-flex items-center gap-0.5 font-extrabold text-amber-300">
+        <span>차례</span>
+        {turnTimerMeta.state.active && (
+          <span
+            className={`font-mono ${
+              turnTimerMeta.state.isUrgentRed
+                ? 'text-rose-400'
+                : turnTimerMeta.state.isWarningYellow
+                  ? 'text-amber-200'
+                  : 'text-emerald-300'
+            }`}
+          >
+            {turnTimerMeta.state.secondsLeft}s
+          </span>
+        )}
+      </span>
+    ) : p.is_folded ? (
+      <span className="font-bold text-rose-400">폴드</span>
+    ) : p.is_all_in ? (
+      <span className="font-bold text-amber-300">ALL-IN</span>
+    ) : (
+      <span className="text-slate-500">대기</span>
+    );
+
+    const holeCardPair = showSeatHoleCards ? (
+      <div className="flex items-center gap-0.5 shrink-0">
+        {(() => {
+          const canReveal = holeRow && holeRow.cards.length === 2 && holeRow.is_revealed;
+          if (canReveal) {
+            return holeRow.cards.map((code, idx) => (
+              <PlayingCard
+                key={`${p.id}-${room.hand_number}-${idx}-${code}`}
+                code={code}
+                variant="face"
+                size={seatCardSize}
+                deckColorMode={deckColorMode}
+                highlight={getPlayerCardHighlight(p.user_id, code)}
+                animate="flip"
+                animationDelayMs={idx * 65}
+              />
+            ));
+          }
+
+          return (
+            <>
+              <PlayingCard
+                variant="hidden"
+                size={seatCardSize}
+                highlight={showdownHighlight.isActive ? 'dimmed' : 'none'}
+              />
+              <PlayingCard
+                variant="hidden"
+                size={seatCardSize}
+                highlight={showdownHighlight.isActive ? 'dimmed' : 'none'}
+              />
+            </>
+          );
+        })()}
+      </div>
+    ) : null;
+
+    const timerBar =
+      isTurn && turnTimerMeta.state.active ? (
+        <div className="mt-1 h-1 w-full rounded-full bg-slate-800/90 overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-[width] duration-100 ease-linear ${
+              turnTimerMeta.state.isUrgentRed
+                ? 'bg-rose-500'
+                : turnTimerMeta.state.isWarningYellow
+                  ? 'bg-amber-400'
+                  : 'bg-emerald-400'
+            }`}
+            style={{ width: `${turnTimerMeta.state.progressPercent}%` }}
+          />
+        </div>
+      ) : null;
+
+    if (variant === 'slim') {
+      return (
+        <div
+          key={p.id}
+          className={`relative rounded-xl border px-1.5 py-1.5 transition-all ${cardStyle}`}
+        >
+          {/* Line 1: Name + Role Badges */}
+          <div className="flex items-center justify-between gap-0.5">
+            <div className="flex items-center gap-0.5 min-w-0">
+              <span className="text-[11px] font-bold text-slate-100 truncate">{p.nickname}</span>
+              {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+            </div>
+            <div className="flex items-center gap-0.5 shrink-0">
+              {isDealer && (
+                <span className="w-3.5 h-3.5 rounded-full bg-amber-400 text-slate-950 text-[8px] font-black flex items-center justify-center">
+                  D
+                </span>
+              )}
+              {isSb && (
+                <span className="px-1 h-3.5 rounded-full bg-sky-500/25 border border-sky-400/50 text-sky-200 text-[8px] font-bold flex items-center justify-center">
+                  SB
+                </span>
+              )}
+              {isBb && (
+                <span className="px-1 h-3.5 rounded-full bg-amber-500/25 border border-amber-400/50 text-amber-200 text-[8px] font-bold flex items-center justify-center">
+                  BB
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Line 2: Chips & Bet (Left) + Crisp xs Hole Cards (Right) */}
+          <div className="mt-1 flex items-center justify-between gap-1">
+            <div className="min-w-0">
+              <div className="text-xs font-mono font-extrabold text-slate-50 leading-tight truncate">
+                {p.chips.toLocaleString()}
+              </div>
+              {!p.is_eliminated && p.current_bet > 0 && (
+                <div className="text-[10px] font-mono font-bold text-emerald-300 leading-tight">
+                  +{p.current_bet.toLocaleString()}
+                </div>
+              )}
+            </div>
+            {holeCardPair}
+          </div>
+
+          {/* Line 3: Full-Width Status / Showdown Hand Name */}
+          <div className="mt-1 flex items-center justify-between gap-1 text-[10px] leading-none">
+            <div className="truncate">{statusBadge}</div>
+            {showdownHandName && (
+              <span
+                className={`text-[9px] font-bold truncate ${
+                  isHighlightedWinnerSeat ? 'text-amber-300' : 'text-slate-400'
+                }`}
+              >
+                {showdownHandName}
+              </span>
+            )}
+          </div>
+
+          {timerBar}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={p.id}
+        className={`relative rounded-xl border px-2 py-1.5 transition-all ${cardStyle}`}
+      >
+        {/* Line 1: Name + Role Badges */}
+        <div className="flex items-center justify-between gap-1">
+          <div className="flex items-center gap-0.5 min-w-0">
+            <span className="text-[11px] sm:text-xs font-bold text-slate-100 truncate">
+              {p.nickname}
+            </span>
+            {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+            {isMe && (
+              <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
+                나
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            {isDealer && (
+              <span className="w-4 h-4 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center">
+                D
+              </span>
+            )}
+            {isSb && (
+              <span className="px-1 h-4 rounded-full bg-sky-500/25 border border-sky-400/50 text-sky-200 text-[8px] font-bold flex items-center justify-center">
+                SB
+              </span>
+            )}
+            {isBb && (
+              <span className="px-1 h-4 rounded-full bg-amber-500/25 border border-amber-400/50 text-amber-200 text-[8px] font-bold flex items-center justify-center">
+                BB
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Line 2: Chips/Status + Compact Hole Cards (Online ONLY) */}
+        <div className="mt-1 flex items-center justify-between gap-1">
+          <div className="min-w-0">
+            <div className="text-xs sm:text-sm font-mono font-extrabold text-slate-50 leading-tight">
+              {p.chips.toLocaleString()}
+            </div>
+            <div className="flex items-center gap-1 mt-0.5 text-[10px] leading-none">
+              {statusBadge}
+              {!p.is_eliminated && p.current_bet > 0 && (
+                <span className="font-mono font-bold text-emerald-300">
+                  +{p.current_bet.toLocaleString()}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {holeCardPair}
+        </div>
+
+        {/* Line 3 (Showdown ONLY): Completed Hand Name */}
+        {showdownHandName && (
+          <div
+            className={`mt-1 pt-0.5 border-t border-slate-800/70 text-right text-[10px] font-bold truncate ${
+              isHighlightedWinnerSeat ? 'text-amber-300' : 'text-slate-400'
+            }`}
+          >
+            {showdownHandName}
+          </div>
+        )}
+
+        {timerBar}
+      </div>
+    );
+  };
 
   // Pinned Hero Dock (Zone 3 — Online Mode ONLY)
   const renderPinnedHeroDock = () => {
@@ -571,13 +850,15 @@ export function PokerTable({
               {compactBlindText}
             </span>
             <span
-              className={`text-[9px] font-bold px-1 py-0.2 rounded shrink-0 ${
-                isOnlineMode
-                  ? 'bg-sky-500/20 text-sky-300'
-                  : 'bg-emerald-500/20 text-emerald-300'
+              className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded shrink-0 ${
+                room.is_ranked
+                  ? 'bg-amber-400/25 border border-amber-400/50 text-amber-300 tracking-wider'
+                  : isOnlineMode
+                    ? 'bg-sky-500/20 text-sky-300'
+                    : 'bg-emerald-500/20 text-emerald-300'
               }`}
             >
-              {isOnlineMode ? '온라인' : '오프라인'}
+              {room.is_ranked ? 'RANKED' : isOnlineMode ? '온라인' : '오프라인'}
             </span>
           </div>
 
@@ -676,201 +957,41 @@ export function PokerTable({
           </div>
         )}
 
-        {/* Opponent Seats Area (compact 2-col or 3-col for 5+ opponents; bounded internal scroll only if needed) */}
+        {/* Opponent Seats Area: Online 6-Max Arch (Top 3 + Left/Right Mid 2) vs Offline Flat Grid */}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain flex flex-col justify-center">
-          <div className={`grid gap-1.5 ${seatGridColsClass}`}>
-            {gridPlayers.map((p) => {
-              const isTurn = room.current_turn_seat === p.seat_index && room.street !== 'showdown';
-              const isMe = me?.id === p.id;
-              const isRoomHost = p.user_id === room.host_user_id;
-              const isDealer = roles.dealerSeat === p.seat_index && !p.is_eliminated;
-              const isSb = roles.sbSeat === p.seat_index && !p.is_eliminated;
-              const isBb = roles.bbSeat === p.seat_index && !p.is_eliminated;
-              const isHighlightedWinnerSeat =
-                showdownHighlight.isActive && showdownHighlight.winnerIds.has(p.user_id);
-
-              let cardStyle = 'bg-slate-900/85 border-slate-800';
-              if (p.is_eliminated && !isHighlightedWinnerSeat) {
-                cardStyle = 'bg-slate-950/60 border-slate-800/50 opacity-50';
-              } else if (isHighlightedWinnerSeat) {
-                cardStyle =
-                  'bg-emerald-950/80 border-amber-400/85 shadow-sm shadow-amber-950/50';
-              } else if (isTurn) {
-                cardStyle = 'bg-emerald-950/85 border-amber-400 active-turn-ring';
-              } else if (p.is_folded) {
-                cardStyle = 'bg-slate-950/75 border-slate-800/70 opacity-60';
-              } else if (p.is_all_in) {
-                cardStyle = 'bg-amber-950/45 border-amber-500/60';
-              } else if (isMe) {
-                cardStyle = 'bg-slate-900/95 border-emerald-600/60';
-              }
-
-              const holeRow = holeCardsByUserId[p.user_id];
-              const showSeatHoleCards =
-                isOnlineMode && (!p.is_eliminated || holeRow?.is_revealed === true);
-              const seatCardSize = useThreeColumns ? 'xs' : 'sm';
-
-              return (
+          {isOnlineMode && me ? (
+            <div className="space-y-1.5">
+              {/* Top Arch Row (1 / 2 / 3 seats symmetrically centered) */}
+              {onlineArchLayout.topRow.length > 0 && (
                 <div
-                  key={p.id}
-                  className={`relative rounded-xl border px-2 py-1.5 transition-all ${cardStyle}`}
+                  className={
+                    onlineArchLayout.topRow.length === 1
+                      ? 'grid grid-cols-1 max-w-[220px] mx-auto w-full'
+                      : onlineArchLayout.topRow.length === 2
+                        ? 'grid grid-cols-2 gap-2'
+                        : 'grid grid-cols-3 gap-1.5'
+                  }
                 >
-                  {/* Line 1: Name + Role Badges */}
-                  <div className="flex items-center justify-between gap-1">
-                    <div className="flex items-center gap-0.5 min-w-0">
-                      <span className="text-[11px] sm:text-xs font-bold text-slate-100 truncate">
-                        {p.nickname}
-                      </span>
-                      {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
-                      {isMe && (
-                        <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
-                          나
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      {isDealer && (
-                        <span className="w-4 h-4 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center">
-                          D
-                        </span>
-                      )}
-                      {isSb && (
-                        <span className="px-1 h-4 rounded-full bg-sky-500/25 border border-sky-400/50 text-sky-200 text-[8px] font-bold flex items-center justify-center">
-                          SB
-                        </span>
-                      )}
-                      {isBb && (
-                        <span className="px-1 h-4 rounded-full bg-amber-500/25 border border-amber-400/50 text-amber-200 text-[8px] font-bold flex items-center justify-center">
-                          BB
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Line 2: Chips/Status + Compact Hole Cards (Online ONLY) */}
-                  <div className="mt-1 flex items-center justify-between gap-1">
-                    <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-mono font-extrabold text-slate-50 leading-tight">
-                        {p.chips.toLocaleString()}
-                      </div>
-                      <div className="flex items-center gap-1 mt-0.5 text-[10px] leading-none">
-                        {p.is_eliminated ? (
-                          <span className="font-bold text-slate-400">
-                            탈락{p.finish_rank ? `(${p.finish_rank}위)` : ''}
-                          </span>
-                        ) : isHighlightedWinnerSeat ? (
-                          <span className="font-extrabold text-amber-300">WIN</span>
-                        ) : isOnlineMode && p.has_left ? (
-                          <span className="font-bold px-1 py-0.2 rounded bg-rose-500/20 text-rose-300">
-                            이탈
-                          </span>
-                        ) : isOnlineMode && p.is_sitting_out ? (
-                          <span className="font-bold px-1 py-0.2 rounded bg-amber-500/20 text-amber-300">
-                            자리 비움
-                          </span>
-                        ) : isTurn ? (
-                          <span className="inline-flex items-center gap-0.5 font-extrabold text-amber-300">
-                            <span>차례</span>
-                            {turnTimerMeta.state.active && (
-                              <span
-                                className={`font-mono ${
-                                  turnTimerMeta.state.isUrgentRed
-                                    ? 'text-rose-400'
-                                    : turnTimerMeta.state.isWarningYellow
-                                      ? 'text-amber-200'
-                                      : 'text-emerald-300'
-                                }`}
-                              >
-                                {turnTimerMeta.state.secondsLeft}s
-                              </span>
-                            )}
-                          </span>
-                        ) : p.is_folded ? (
-                          <span className="font-bold text-rose-400">폴드</span>
-                        ) : p.is_all_in ? (
-                          <span className="font-bold text-amber-300">ALL-IN</span>
-                        ) : (
-                          <span className="text-slate-500">대기</span>
-                        )}
-
-                        {!p.is_eliminated && p.current_bet > 0 && (
-                          <span className="font-mono font-bold text-emerald-300">
-                            +{p.current_bet.toLocaleString()}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {showSeatHoleCards && (
-                      <div className="flex items-center gap-0.5 shrink-0 pt-0.5">
-                        {(() => {
-                          const canReveal =
-                            holeRow && holeRow.cards.length === 2 && holeRow.is_revealed;
-                          if (canReveal) {
-                            return holeRow.cards.map((code, idx) => (
-                              <PlayingCard
-                                key={`${p.id}-${room.hand_number}-${idx}-${code}`}
-                                code={code}
-                                variant="face"
-                                size={seatCardSize}
-                                deckColorMode={deckColorMode}
-                                highlight={getPlayerCardHighlight(p.user_id, code)}
-                                animate="flip"
-                                animationDelayMs={idx * 65}
-                              />
-                            ));
-                          }
-
-                          return (
-                            <>
-                              <PlayingCard
-                                variant="hidden"
-                                size={seatCardSize}
-                                highlight={showdownHighlight.isActive ? 'dimmed' : 'none'}
-                              />
-                              <PlayingCard
-                                variant="hidden"
-                                size={seatCardSize}
-                                highlight={showdownHighlight.isActive ? 'dimmed' : 'none'}
-                              />
-                            </>
-                          );
-                        })()}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Line 3 (Showdown ONLY): Completed Hand Name */}
-                  {isOnlineMode && settlementHandNameByUserId.has(p.user_id) && (
-                    <div
-                      className={`mt-1 pt-0.5 border-t border-slate-800/70 text-right text-[10px] font-bold truncate ${
-                        isHighlightedWinnerSeat ? 'text-amber-300' : 'text-slate-400'
-                      }`}
-                    >
-                      {settlementHandNameByUserId.get(p.user_id)}
-                    </div>
-                  )}
-
-                  {/* Active Turn Countdown Bar on Opponent Card (Online Timed Rooms ONLY) */}
-                  {isTurn && turnTimerMeta.state.active && (
-                    <div className="mt-1.5 h-1 w-full rounded-full bg-slate-800/90 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-[width] duration-100 ease-linear ${
-                          turnTimerMeta.state.isUrgentRed
-                            ? 'bg-rose-500'
-                            : turnTimerMeta.state.isWarningYellow
-                              ? 'bg-amber-400'
-                              : 'bg-emerald-400'
-                        }`}
-                        style={{ width: `${turnTimerMeta.state.progressPercent}%` }}
-                      />
-                    </div>
+                  {onlineArchLayout.topRow.map((p) =>
+                    renderSeatCard(p, onlineArchLayout.topRow.length >= 3 ? 'slim' : 'normal'),
                   )}
                 </div>
-              );
-            })}
-          </div>
+              )}
+
+              {/* Middle Left & Right Flank Row (for 4~6 player balanced arch above community board) */}
+              {onlineArchLayout.midFlanks.length > 0 && (
+                <div className="grid grid-cols-2 gap-3.5">
+                  {onlineArchLayout.midFlanks.map((p) => renderSeatCard(p, 'normal'))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className={`grid gap-1.5 ${offlineGridColsClass}`}>
+              {offlinePlayers.map((p) =>
+                renderSeatCard(p, offlineUseThreeCols ? 'slim' : 'normal'),
+              )}
+            </div>
+          )}
         </div>
 
         {/* Center Pot & Community Cards Showcase (shrink-0 — ALWAYS visible above Zone 3) */}

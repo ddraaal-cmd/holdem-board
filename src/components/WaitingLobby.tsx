@@ -36,7 +36,8 @@ export function WaitingLobby({
   };
 
   const inviteUrl = `${window.location.origin}/?room=${room.code}`;
-  const canStart = players.length >= 2 && players.length <= 8;
+  const maxPlayers = room.game_mode === 'online' ? 6 : 8;
+  const canStart = players.length >= 2 && players.length <= maxPlayers;
 
   return (
     <div className="min-h-dvh flex flex-col max-w-md md:max-w-xl mx-auto px-4 pt-5 pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-8">
@@ -125,7 +126,7 @@ export function WaitingLobby({
             참가자 목록
           </div>
           <span className="text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-slate-800 text-amber-300">
-            {players.length} / 8명
+            {players.length} / {maxPlayers}명
           </span>
         </div>
 

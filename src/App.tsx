@@ -13,6 +13,8 @@ export function App() {
     holeCardsByUserId,
     currentSettlement,
     myProfile,
+    activeRankedRoom,
+    rankedQueue,
     serverClockOffsetMs,
     isSettlingOnline,
     me,
@@ -25,6 +27,9 @@ export function App() {
     syncProfile,
     createRoom,
     joinRoom,
+    joinRankedQueue,
+    cancelRankedQueue,
+    rejoinActiveRankedRoom,
     startGame,
     performAction,
     resolveShowdown,
@@ -57,11 +62,16 @@ export function App() {
       <EntryScreen
         initialRoomCode={initialRoomCode}
         myProfile={myProfile}
+        activeRankedRoom={activeRankedRoom}
+        rankedQueue={rankedQueue}
         isBusy={isBusy}
         error={error}
         onSyncProfile={syncProfile}
         onCreateRoom={createRoom}
         onJoinRoom={joinRoom}
+        onJoinRankedQueue={joinRankedQueue}
+        onCancelRankedQueue={cancelRankedQueue}
+        onRejoinActiveRankedRoom={rejoinActiveRankedRoom}
         onClearError={clearError}
       />
     );

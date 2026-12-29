@@ -1,4 +1,5 @@
 import type {
+  ActiveRankedRoomInfo,
   CommunityStreet,
   GameMode,
   GameStateSnapshot,
@@ -7,7 +8,9 @@ import type {
   Player,
   PlayerHoleCards,
   PlayerProfile,
+  RankedQueueResponse,
   Room,
+  Street,
 } from '../types/game';
 import { supabase } from './supabase';
 
@@ -35,6 +38,7 @@ function normalizeRoom(raw: Room): Room {
   return {
     ...raw,
     game_mode: raw.game_mode === 'online' ? 'online' : 'offline',
+    is_ranked: Boolean(raw.is_ranked),
     community_cards: Array.isArray(raw.community_cards) ? raw.community_cards : [],
     turn_timer_seconds:
       typeof raw.turn_timer_seconds === 'number' && raw.turn_timer_seconds > 0
@@ -145,7 +149,6 @@ export async function fetchServerClockOffsetMs(): Promise<number> {
 export async function createRoom(
   nickname: string,
   gameMode: GameMode = 'offline',
-  turnTimerSeconds: number | null = null,
 ): Promise<{ room: Room; player: Player; profile: PlayerProfile | null }> {
   const client = requireClient();
   const userId = await ensureAnonymousAuth();
@@ -162,11 +165,8 @@ export async function createRoom(
     // Do not block room creation if Step 3-1 migration has not been executed yet
   }
 
-  // Strictly keep timer disabled in offline mode
-  const effectiveTimer =
-    gameMode === 'online' && typeof turnTimerSeconds === 'number' && turnTimerSeconds > 0
-      ? turnTimerSeconds
-      : null;
+  // Mandatory 25s timer for ALL online rooms; strictly NULL for offline mode
+  const effectiveTimer = gameMode === 'online' ? 25 : null;
 
   // Try up to 5 times in the extremely unlikely event of a 6-char code collision
   let createdRoom: Room | null = null;
@@ -178,6 +178,7 @@ export async function createRoom(
         code,
         host_user_id: userId,
         game_mode: gameMode,
+        is_ranked: false,
         turn_timer_seconds: effectiveTimer,
         status: 'waiting',
         hand_number: 0,
@@ -318,13 +319,20 @@ export async function fetchRoomSnapshotById(roomId: string): Promise<GameStateSn
   };
 }
 
+export interface CommitActionGuard {
+  expectedHandNumber: number;
+  expectedStreet: Street;
+  requireMyTurn: boolean;
+}
+
 export async function commitGameState(
   expectedVersion: number,
   nextState: GameStateSnapshot,
+  actionGuard?: CommitActionGuard,
 ): Promise<number> {
   const client = requireClient();
 
-  const roomPatch = {
+  const roomPatch: Record<string, unknown> = {
     status: nextState.room.status,
     hand_number: nextState.room.hand_number,
     street: nextState.room.street,
@@ -336,6 +344,12 @@ export async function commitGameState(
     last_aggressor_seat: nextState.room.last_aggressor_seat,
     last_action_text: nextState.room.last_action_text,
   };
+
+  if (actionGuard) {
+    roomPatch._expected_hand_number = actionGuard.expectedHandNumber;
+    roomPatch._expected_street = actionGuard.expectedStreet;
+    roomPatch._require_my_turn = actionGuard.requireMyTurn;
+  }
 
   const playersPatch = nextState.players.map((p) => ({
     id: p.id,
@@ -569,14 +583,157 @@ export async function leaveWaitingRoom(roomId: string, playerId: string): Promis
   if (error) throw error;
 }
 
+// ----------------------------------------------------------------------------
+// Step 3-2: 6-Player Fixed Ranked Matchmaking Queue & Rejoin RPCs
+// ----------------------------------------------------------------------------
+
+export async function fetchActiveRankedRoom(): Promise<ActiveRankedRoomInfo> {
+  const client = requireClient();
+  const { data: sessionData } = await client.auth.getSession();
+  if (!sessionData.session?.user?.id) {
+    return { has_active_room: false, room_id: null, room_code: null };
+  }
+
+  const { data, error } = await client.rpc('get_active_ranked_room');
+  if (error || !data) {
+    return { has_active_room: false, room_id: null, room_code: null };
+  }
+
+  const parsed = data as Partial<ActiveRankedRoomInfo>;
+  return {
+    has_active_room: Boolean(parsed.has_active_room && parsed.room_id),
+    room_id: typeof parsed.room_id === 'string' ? parsed.room_id : null,
+    room_code: typeof parsed.room_code === 'string' ? parsed.room_code : null,
+    room_status: parsed.room_status ?? null,
+    is_sitting_out: Boolean(parsed.is_sitting_out),
+    has_left: Boolean(parsed.has_left),
+    nickname: typeof parsed.nickname === 'string' ? parsed.nickname : null,
+  };
+}
+
+export async function rejoinRankedRoom(roomId: string): Promise<{
+  rejoined: boolean;
+  reason?: string;
+  room_id: string;
+  room_code: string;
+  nickname?: string;
+}> {
+  const client = requireClient();
+  await ensureAnonymousAuth();
+
+  const { data, error } = await client.rpc('rejoin_ranked_room', {
+    p_room_id: roomId,
+  });
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  const parsed = data as {
+    rejoined?: boolean;
+    reason?: string;
+    room_id?: string;
+    room_code?: string;
+    nickname?: string;
+  };
+  return {
+    rejoined: Boolean(parsed.rejoined),
+    reason: parsed.reason,
+    room_id: parsed.room_id ?? roomId,
+    room_code: parsed.room_code ?? '',
+    nickname: parsed.nickname,
+  };
+}
+
+export async function joinRankedQueue(nickname: string): Promise<RankedQueueResponse> {
+  const client = requireClient();
+  await ensureAnonymousAuth();
+  const cleanNick = nickname.trim().slice(0, 20);
+  if (!cleanNick) {
+    throw new Error('닉네임은 1~20자로 입력해 주세요.');
+  }
+
+  const { data, error } = await client.rpc('join_ranked_queue', {
+    p_nickname: cleanNick,
+  });
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  const parsed = data as Partial<RankedQueueResponse>;
+  return {
+    status: parsed.status ?? 'not_in_queue',
+    active_count: typeof parsed.active_count === 'number' ? parsed.active_count : 0,
+    matched_room_id: typeof parsed.matched_room_id === 'string' ? parsed.matched_room_id : null,
+    matched_room_code:
+      typeof parsed.matched_room_code === 'string' ? parsed.matched_room_code : null,
+    wait_seconds: typeof parsed.wait_seconds === 'number' ? parsed.wait_seconds : 0,
+    room_id: typeof parsed.room_id === 'string' ? parsed.room_id : null,
+    room_code: typeof parsed.room_code === 'string' ? parsed.room_code : null,
+  };
+}
+
+export async function heartbeatRankedQueue(): Promise<RankedQueueResponse> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('heartbeat_ranked_queue');
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  const parsed = data as Partial<RankedQueueResponse>;
+  return {
+    status: parsed.status ?? 'not_in_queue',
+    active_count: typeof parsed.active_count === 'number' ? parsed.active_count : 0,
+    matched_room_id: typeof parsed.matched_room_id === 'string' ? parsed.matched_room_id : null,
+    matched_room_code:
+      typeof parsed.matched_room_code === 'string' ? parsed.matched_room_code : null,
+    wait_seconds: typeof parsed.wait_seconds === 'number' ? parsed.wait_seconds : 0,
+  };
+}
+
+export async function leaveRankedQueue(): Promise<{
+  cancelled: boolean;
+  status: string;
+  matched_room_id: string | null;
+  matched_room_code: string | null;
+}> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('leave_ranked_queue');
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  const parsed = data as {
+    cancelled?: boolean;
+    status?: string;
+    matched_room_id?: string | null;
+    matched_room_code?: string | null;
+  };
+  return {
+    cancelled: Boolean(parsed.cancelled),
+    status: parsed.status ?? 'not_in_queue',
+    matched_room_id: typeof parsed.matched_room_id === 'string' ? parsed.matched_room_id : null,
+    matched_room_code:
+      typeof parsed.matched_room_code === 'string' ? parsed.matched_room_code : null,
+  };
+}
+
 function mapRpcError(message?: string): string {
   if (!message) return '요청 처리 중 오류가 발생했습니다.';
   if (message.includes('ROOM_NOT_FOUND')) return '존재하지 않는 방 코드입니다.';
   if (message.includes('ROOM_ALREADY_STARTED')) return '이미 게임이 시작된 방입니다.';
-  if (message.includes('ROOM_FULL')) return '방이 가득 찼습니다. (최대 8명)';
+  if (message.includes('ROOM_FULL')) return '방이 가득 찼습니다. (온라인 최대 6명 · 오프라인 최대 8명)';
   if (message.includes('INVALID_NICKNAME')) return '닉네임은 1~20자로 입력해 주세요.';
   if (message.includes('VERSION_CONFLICT'))
     return '다른 플레이어의 액션과 겹쳤습니다. 최신 상태로 동기화합니다.';
+  if (message.includes('STALE_HAND_STATE') || message.includes('STALE_STREET_STATE'))
+    return '라운드 상태가 이미 변경되었습니다. 최신 상태로 동기화합니다.';
+  if (message.includes('NOT_YOUR_TURN'))
+    return '이미 차례가 지나갔거나 본인 차례가 아닙니다. 최신 상태로 동기화합니다.';
+  if (message.includes('NOT_RANKED_ROOM')) return '랭크 게임 방이 아닙니다.';
   if (message.includes('NOT_ROOM_MEMBER')) return '이 방의 참가자가 아닙니다.';
   if (message.includes('NOT_ONLINE_MODE') || message.includes('OFFLINE_MODE_NOT_SUPPORTED'))
     return '온라인 카드 모드에서만 서버 자동 정산을 호출할 수 있습니다.';

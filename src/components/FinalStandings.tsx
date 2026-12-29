@@ -68,8 +68,13 @@ export function FinalStandings({
         <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-500/20 border-2 border-amber-400 shadow-lg shadow-amber-950/60 mb-3">
           <Trophy className="w-8 h-8 text-amber-300" />
         </div>
-        <div className="text-xs font-bold uppercase tracking-widest text-emerald-400">
-          GAME FINISHED · 총 {room.hand_number}핸드
+        <div className="flex items-center justify-center gap-1.5 text-xs font-bold uppercase tracking-widest text-emerald-400">
+          {room.is_ranked && (
+            <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-400/50 text-amber-300 text-[10px]">
+              RANKED
+            </span>
+          )}
+          <span>GAME FINISHED · 총 {room.hand_number}핸드</span>
         </div>
         <h1 className="text-2xl font-extrabold text-amber-300 mt-1">
           {champion ? `${champion.nickname} 최종 우승!` : '게임 종료'}
@@ -187,7 +192,7 @@ export function FinalStandings({
 
       {/* Actions */}
       <div className="space-y-2.5">
-        {isHost && (
+        {isHost && !room.is_ranked && (
           <button
             type="button"
             disabled={isBusy}

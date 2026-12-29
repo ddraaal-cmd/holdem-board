@@ -15,6 +15,7 @@ export interface Room {
   code: string;
   host_user_id: string;
   game_mode: GameMode;
+  is_ranked: boolean;
   status: RoomStatus;
   hand_number: number;
   street: Street;
@@ -133,4 +134,30 @@ export interface StoredSession {
   roomCode: string;
   nickname: string;
   userId: string;
+}
+
+export interface ActiveRankedRoomInfo {
+  has_active_room: boolean;
+  room_id: string | null;
+  room_code: string | null;
+  room_status?: RoomStatus | null;
+  is_sitting_out?: boolean;
+  has_left?: boolean;
+  nickname?: string | null;
+}
+
+export type RankedQueueStatus =
+  | 'waiting'
+  | 'matched'
+  | 'not_in_queue'
+  | 'ACTIVE_RANKED_ROOM';
+
+export interface RankedQueueResponse {
+  status: RankedQueueStatus;
+  active_count: number;
+  matched_room_id: string | null;
+  matched_room_code: string | null;
+  wait_seconds: number;
+  room_id?: string | null;
+  room_code?: string | null;
 }
