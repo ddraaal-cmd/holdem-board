@@ -119,9 +119,6 @@ where player_id is null;
 alter table public.player_hole_cards
   alter column player_id set not null;
 
-alter table public.player_hole_cards
-  alter column user_id drop not null;
-
 do $$
 declare
   v_pk_name text;
@@ -143,6 +140,10 @@ begin
       add primary key (room_id, hand_number, player_id);
   end if;
 end $$;
+
+-- Drop NOT NULL on user_id strictly AFTER swapping the primary key to (room_id, hand_number, player_id)
+alter table public.player_hole_cards
+  alter column user_id drop not null;
 
 create index if not exists idx_player_hole_cards_player
   on public.player_hole_cards(room_id, hand_number, player_id);
