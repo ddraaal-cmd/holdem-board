@@ -1,0 +1,47 @@
+import type { StoredSession } from '../types/game';
+
+const SESSION_KEY = 'holdem_board_session_v1';
+const NICKNAME_KEY = 'holdem_board_nickname_v1';
+
+export function loadStoredSession(): StoredSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSession>;
+    if (parsed.roomCode && parsed.nickname && parsed.userId) {
+      return {
+        roomCode: parsed.roomCode.toUpperCase(),
+        nickname: parsed.nickname,
+        userId: parsed.userId,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredSession(session: StoredSession): void {
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    localStorage.setItem(NICKNAME_KEY, session.nickname);
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function clearStoredSession(): void {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadLastNickname(): string {
+  try {
+    return localStorage.getItem(NICKNAME_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}

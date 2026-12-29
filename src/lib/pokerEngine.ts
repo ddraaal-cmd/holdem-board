@@ -1,0 +1,566 @@
+import type { ActionType, BlindLevel, GameStateSnapshot, Player, Room, Street } from '../types/game';
+
+export const STARTING_CHIPS = 1000;
+export const HANDS_PER_BLIND_LEVEL = 8;
+
+export const BLIND_LEVELS: readonly BlindLevel[] = [
+  { level: 1, sb: 5, bb: 10 },
+  { level: 2, sb: 10, bb: 20 },
+  { level: 3, sb: 20, bb: 40 },
+  { level: 4, sb: 40, bb: 80 },
+  { level: 5, sb: 50, bb: 100 },
+  { level: 6, sb: 100, bb: 200 },
+] as const;
+
+export const STREET_LABELS: Record<Street, string> = {
+  preflop: '프리플랍',
+  flop: '플랍',
+  turn: '턴',
+  river: '리버',
+  showdown: '쇼다운',
+};
+
+export interface BlindInfo {
+  level: number;
+  sb: number;
+  bb: number;
+  handInLevel: number;
+  handsPerLevel: number;
+  isMaxLevel: boolean;
+  nextBlind: BlindLevel | null;
+}
+
+export function getBlindInfo(handNumber: number): BlindInfo {
+  const safeHand = Math.max(1, handNumber);
+  const rawIndex = Math.floor((safeHand - 1) / HANDS_PER_BLIND_LEVEL);
+  const levelIndex = Math.min(rawIndex, BLIND_LEVELS.length - 1);
+  const current = BLIND_LEVELS[levelIndex];
+  const isMaxLevel = levelIndex >= BLIND_LEVELS.length - 1;
+  const handInLevel = ((safeHand - 1) % HANDS_PER_BLIND_LEVEL) + 1;
+
+  return {
+    level: current.level,
+    sb: current.sb,
+    bb: current.bb,
+    handInLevel,
+    handsPerLevel: HANDS_PER_BLIND_LEVEL,
+    isMaxLevel,
+    nextBlind: isMaxLevel ? null : BLIND_LEVELS[levelIndex + 1],
+  };
+}
+
+export interface RoleSeats {
+  dealerSeat: number;
+  sbSeat: number | null;
+  bbSeat: number | null;
+  isHeadsUp: boolean;
+}
+
+function sortBySeat(players: Player[]): Player[] {
+  return [...players].sort((a, b) => a.seat_index - b.seat_index);
+}
+
+/**
+ * Returns the first player in `candidates` strictly clockwise after `fromSeat`,
+ * wrapping around to the lowest seat_index.
+ */
+function findNextClockwise(candidates: Player[], fromSeat: number): Player | null {
+  if (candidates.length === 0) return null;
+  const sorted = sortBySeat(candidates);
+  const after = sorted.find((p) => p.seat_index > fromSeat);
+  return after ?? sorted[0];
+}
+
+export function getRoleSeats(players: Player[], dealerSeat: number): RoleSeats {
+  const alive = sortBySeat(players.filter((p) => !p.is_eliminated));
+  if (alive.length < 2) {
+    return {
+      dealerSeat,
+      sbSeat: null,
+      bbSeat: null,
+      isHeadsUp: false,
+    };
+  }
+
+  const dealer = alive.find((p) => p.seat_index === dealerSeat) ?? alive[0];
+
+  // Heads-up rule: 2 survivors -> BTN posts SB and acts first preflop, BB acts first postflop
+  if (alive.length === 2) {
+    const other = alive.find((p) => p.seat_index !== dealer.seat_index)!;
+    return {
+      dealerSeat: dealer.seat_index,
+      sbSeat: dealer.seat_index,
+      bbSeat: other.seat_index,
+      isHeadsUp: true,
+    };
+  }
+
+  const sbPlayer = findNextClockwise(alive, dealer.seat_index)!;
+  const bbPlayer = findNextClockwise(alive, sbPlayer.seat_index)!;
+
+  return {
+    dealerSeat: dealer.seat_index,
+    sbSeat: sbPlayer.seat_index,
+    bbSeat: bbPlayer.seat_index,
+    isHeadsUp: false,
+  };
+}
+
+function cloneState(room: Room, players: Player[]): GameStateSnapshot {
+  return {
+    room: { ...room },
+    players: players.map((p) => ({ ...p })),
+  };
+}
+
+/**
+ * Initializes the very first hand (hand_number = 1) from waiting state.
+ */
+export function startGame(room: Room, players: Player[]): GameStateSnapshot {
+  const sorted = sortBySeat(players);
+  if (sorted.length < 2) {
+    throw new Error('게임을 시작하려면 최소 2명의 참가자가 필요합니다.');
+  }
+
+  const resetPlayers = sorted.map((p) => ({
+    ...p,
+    chips: STARTING_CHIPS,
+    hand_start_chips: STARTING_CHIPS,
+    current_bet: 0,
+    total_hand_bet: 0,
+    is_folded: false,
+    is_all_in: false,
+    has_acted: false,
+    is_eliminated: false,
+    finish_rank: null,
+  }));
+
+  const firstDealerSeat = resetPlayers[0].seat_index;
+
+  const nextRoom: Room = {
+    ...room,
+    status: 'playing',
+    hand_number: 1,
+    dealer_seat: firstDealerSeat,
+  };
+
+  return setupNewHand(nextRoom, resetPlayers, firstDealerSeat, 1, '게임이 시작되었습니다!');
+}
+
+/**
+ * Sets up a fresh hand: snapshots hand_start_chips, posts SB/BB, determines first actor.
+ */
+function setupNewHand(
+  baseRoom: Room,
+  basePlayers: Player[],
+  dealerSeat: number,
+  handNumber: number,
+  prefixActionText?: string,
+): GameStateSnapshot {
+  const { room, players } = cloneState(baseRoom, basePlayers);
+  const blind = getBlindInfo(handNumber);
+
+  // Reset per-hand fields and snapshot hand_start_chips BEFORE blinds
+  for (const p of players) {
+    p.hand_start_chips = p.chips;
+    p.current_bet = 0;
+    p.total_hand_bet = 0;
+    p.is_folded = p.is_eliminated;
+    p.is_all_in = false;
+    p.has_acted = false;
+  }
+
+  const roles = getRoleSeats(players, dealerSeat);
+  const sbPlayer = players.find((p) => p.seat_index === roles.sbSeat);
+  const bbPlayer = players.find((p) => p.seat_index === roles.bbSeat);
+
+  let pot = 0;
+  let sbPosted = 0;
+  let bbPosted = 0;
+
+  if (sbPlayer) {
+    sbPosted = Math.min(sbPlayer.chips, blind.sb);
+    sbPlayer.chips -= sbPosted;
+    sbPlayer.current_bet = sbPosted;
+    sbPlayer.total_hand_bet = sbPosted;
+    if (sbPlayer.chips === 0) sbPlayer.is_all_in = true;
+    pot += sbPosted;
+  }
+
+  if (bbPlayer) {
+    bbPosted = Math.min(bbPlayer.chips, blind.bb);
+    bbPlayer.chips -= bbPosted;
+    bbPlayer.current_bet = bbPosted;
+    bbPlayer.total_hand_bet = bbPosted;
+    if (bbPlayer.chips === 0) bbPlayer.is_all_in = true;
+    pot += bbPosted;
+  }
+
+  const currentBet = Math.max(sbPosted, bbPosted);
+
+  room.status = 'playing';
+  room.hand_number = handNumber;
+  room.street = 'preflop';
+  room.pot = pot;
+  room.current_bet = currentBet;
+  room.min_raise = blind.bb;
+  room.dealer_seat = roles.dealerSeat;
+  room.last_aggressor_seat = roles.bbSeat;
+
+  const blindLabel = `핸드 #${handNumber} 시작 (블라인드 ${blind.sb}/${blind.bb})`;
+  room.last_action_text = prefixActionText ? `${prefixActionText} · ${blindLabel}` : blindLabel;
+
+  // Determine first player to act preflop
+  const contenders = players.filter((p) => !p.is_eliminated && !p.is_folded);
+  const actionable = contenders.filter((p) => !p.is_all_in);
+
+  // If <= 1 player can act AND nobody needs to call, go straight to showdown
+  const needsCall = actionable.some((p) => p.current_bet < room.current_bet);
+  if (actionable.length === 0 || (actionable.length === 1 && !needsCall)) {
+    room.street = 'showdown';
+    room.current_turn_seat = null;
+    return { room, players };
+  }
+
+  if (roles.isHeadsUp) {
+    // Heads-up preflop: BTN/SB acts first if not all-in, otherwise BB
+    const first =
+      sbPlayer && !sbPlayer.is_all_in
+        ? sbPlayer
+        : bbPlayer && !bbPlayer.is_all_in
+          ? bbPlayer
+          : actionable[0];
+    room.current_turn_seat = first.seat_index;
+  } else {
+    // 3+ players preflop: first actionable player clockwise after BB (UTG)
+    const first = findNextClockwise(actionable, roles.bbSeat ?? roles.dealerSeat);
+    room.current_turn_seat = first ? first.seat_index : null;
+  }
+
+  return { room, players };
+}
+
+export interface ActionBounds {
+  canCheck: boolean;
+  toCall: number;
+  callAmount: number;
+  canRaise: boolean;
+  minRaiseTo: number;
+  maxRaiseTo: number;
+}
+
+export function getActionBounds(room: Room, player: Player): ActionBounds {
+  const blind = getBlindInfo(room.hand_number);
+  const toCall = Math.max(0, room.current_bet - player.current_bet);
+  const callAmount = Math.min(player.chips, toCall);
+  const maxRaiseTo = player.current_bet + player.chips;
+  const rawMinRaiseTo =
+    room.current_bet === 0 ? blind.bb : room.current_bet + Math.max(room.min_raise, blind.bb);
+  const minRaiseTo = Math.min(maxRaiseTo, rawMinRaiseTo);
+  const canRaise = player.chips > toCall && maxRaiseTo > room.current_bet;
+
+  return {
+    canCheck: toCall === 0,
+    toCall,
+    callAmount,
+    canRaise,
+    minRaiseTo,
+    maxRaiseTo,
+  };
+}
+
+/**
+ * Applies a player's betting action and advances turn, street, or hand as appropriate.
+ */
+export function applyPlayerAction(
+  baseRoom: Room,
+  basePlayers: Player[],
+  actorUserId: string,
+  action: ActionType,
+  raiseToAmount?: number,
+): GameStateSnapshot {
+  const { room, players } = cloneState(baseRoom, basePlayers);
+
+  if (room.status !== 'playing' || room.street === 'showdown') {
+    throw new Error('현재 베팅할 수 있는 상태가 아닙니다.');
+  }
+
+  const actor = players.find((p) => p.user_id === actorUserId);
+  if (!actor) {
+    throw new Error('참가자를 찾을 수 없습니다.');
+  }
+
+  if (room.current_turn_seat !== actor.seat_index) {
+    throw new Error('본인 차례가 아닙니다.');
+  }
+
+  if (actor.is_eliminated || actor.is_folded || actor.is_all_in) {
+    throw new Error('행동할 수 없는 상태입니다.');
+  }
+
+  const bounds = getActionBounds(room, actor);
+  let actionText = '';
+
+  if (action === 'fold') {
+    actor.is_folded = true;
+    actor.has_acted = true;
+    actionText = `${actor.nickname} 폴드`;
+  } else if (action === 'check') {
+    if (!bounds.canCheck) {
+      throw new Error('체크할 수 없습니다. 콜 또는 레이즈하세요.');
+    }
+    actor.has_acted = true;
+    actionText = `${actor.nickname} 체크`;
+  } else if (action === 'call') {
+    if (bounds.toCall === 0) {
+      actor.has_acted = true;
+      actionText = `${actor.nickname} 체크`;
+    } else {
+      const paid = bounds.callAmount;
+      actor.chips -= paid;
+      actor.current_bet += paid;
+      actor.total_hand_bet += paid;
+      room.pot += paid;
+      actor.has_acted = true;
+      if (actor.chips === 0) {
+        actor.is_all_in = true;
+        actionText = `${actor.nickname} 올인 콜 (${actor.current_bet.toLocaleString()})`;
+      } else {
+        actionText = `${actor.nickname} 콜 (${paid.toLocaleString()})`;
+      }
+    }
+  } else if (action === 'raise') {
+    if (!bounds.canRaise) {
+      throw new Error('레이즈할 칩이 부족합니다.');
+    }
+
+    const target = Math.floor(raiseToAmount ?? bounds.minRaiseTo);
+    const clampedTarget = Math.min(bounds.maxRaiseTo, Math.max(bounds.minRaiseTo, target));
+    const added = clampedTarget - actor.current_bet;
+    if (added <= 0) {
+      throw new Error('유효한 레이즈 금액이 아닙니다.');
+    }
+
+    const prevBet = room.current_bet;
+    const raiseIncrement = clampedTarget - prevBet;
+
+    actor.chips -= added;
+    actor.current_bet = clampedTarget;
+    actor.total_hand_bet += added;
+    room.pot += added;
+    actor.has_acted = true;
+
+    if (raiseIncrement >= room.min_raise) {
+      room.min_raise = raiseIncrement;
+    }
+    room.current_bet = clampedTarget;
+    room.last_aggressor_seat = actor.seat_index;
+
+    // Reset has_acted for all other non-folded, non-all-in contenders
+    for (const p of players) {
+      if (p.id !== actor.id && !p.is_eliminated && !p.is_folded && !p.is_all_in) {
+        p.has_acted = false;
+      }
+    }
+
+    if (actor.chips === 0) {
+      actor.is_all_in = true;
+      actionText = `${actor.nickname} 올인! (${clampedTarget.toLocaleString()})`;
+    } else if (prevBet === 0) {
+      actionText = `${actor.nickname} 벳 ${clampedTarget.toLocaleString()}`;
+    } else {
+      actionText = `${actor.nickname} 레이즈 ${clampedTarget.toLocaleString()}`;
+    }
+  }
+
+  room.last_action_text = actionText;
+
+  // 1. Check if only 1 non-folded contender remains -> auto-win!
+  const contenders = players.filter((p) => !p.is_eliminated && !p.is_folded);
+  if (contenders.length === 1) {
+    const winner = contenders[0];
+    return settleHandAndAdvance(
+      room,
+      players,
+      [winner.id],
+      `${winner.nickname} 팟 ${room.pot.toLocaleString()} 자동 획득 (전원 폴드)`,
+    );
+  }
+
+  // 2. Check who still needs to act in the current street
+  const actionable = contenders.filter((p) => !p.is_all_in);
+  const pending = actionable.filter((p) => !p.has_acted || p.current_bet < room.current_bet);
+
+  if (pending.length > 0) {
+    const nextActor = findNextClockwise(pending, actor.seat_index)!;
+    room.current_turn_seat = nextActor.seat_index;
+    return { room, players };
+  }
+
+  // 3. Current betting round is complete -> advance street
+  return advanceStreet(room, players, actionText);
+}
+
+const NEXT_STREET: Record<Exclude<Street, 'showdown'>, Street> = {
+  preflop: 'flop',
+  flop: 'turn',
+  turn: 'river',
+  river: 'showdown',
+};
+
+function advanceStreet(room: Room, players: Player[], lastActionText: string): GameStateSnapshot {
+  const contenders = players.filter((p) => !p.is_eliminated && !p.is_folded);
+  const actionable = contenders.filter((p) => !p.is_all_in);
+
+  // If <= 1 player can still bet (everyone else is all-in), go straight to showdown
+  if (actionable.length <= 1 || room.street === 'river') {
+    room.street = 'showdown';
+    room.current_turn_seat = null;
+    room.last_action_text = `${lastActionText} · 쇼다운! 방장이 승자를 선택하세요`;
+    return { room, players };
+  }
+
+  const nextStreet = NEXT_STREET[room.street as Exclude<Street, 'showdown'>];
+  const blind = getBlindInfo(room.hand_number);
+
+  room.street = nextStreet;
+  room.current_bet = 0;
+  room.min_raise = blind.bb;
+  room.last_aggressor_seat = null;
+
+  for (const p of players) {
+    p.current_bet = 0;
+    p.has_acted = false;
+  }
+
+  const roles = getRoleSeats(players, room.dealer_seat);
+  let firstActor: Player | null = null;
+
+  if (roles.isHeadsUp) {
+    // Heads-up postflop: BB acts first!
+    const bbPlayer = actionable.find((p) => p.seat_index === roles.bbSeat);
+    firstActor = bbPlayer ?? actionable[0];
+  } else {
+    // 3+ players postflop: first actionable player clockwise after BTN
+    firstActor = findNextClockwise(actionable, roles.dealerSeat);
+  }
+
+  room.current_turn_seat = firstActor ? firstActor.seat_index : null;
+  room.last_action_text = `${lastActionText} · ${STREET_LABELS[nextStreet]} 진행`;
+
+  return { room, players };
+}
+
+/**
+ * Resolves showdown by distributing the pot among selected winner(s),
+ * applying simultaneous elimination tie-breaking by hand_start_chips,
+ * and either finishing the tournament or starting the next hand.
+ */
+export function resolveShowdown(
+  baseRoom: Room,
+  basePlayers: Player[],
+  winnerIds: string[],
+): GameStateSnapshot {
+  const { room, players } = cloneState(baseRoom, basePlayers);
+
+  if (room.status !== 'playing' || room.street !== 'showdown') {
+    throw new Error('쇼다운 상태에서만 승자를 지정할 수 있습니다.');
+  }
+
+  const validWinners = players.filter(
+    (p) => winnerIds.includes(p.id) && !p.is_eliminated && !p.is_folded,
+  );
+
+  if (validWinners.length === 0) {
+    throw new Error('최소 1명의 승자를 선택해야 합니다.');
+  }
+
+  const winnerNames = validWinners.map((w) => w.nickname).join(', ');
+  const summary =
+    validWinners.length === 1
+      ? `${winnerNames} 팟 ${room.pot.toLocaleString()} 획득`
+      : `${winnerNames} 공동 승리 (팟 ${room.pot.toLocaleString()} 분배)`;
+
+  return settleHandAndAdvance(
+    room,
+    players,
+    validWinners.map((w) => w.id),
+    summary,
+  );
+}
+
+function settleHandAndAdvance(
+  room: Room,
+  players: Player[],
+  winnerIds: string[],
+  summaryText: string,
+): GameStateSnapshot {
+  const winners = players.filter((p) => winnerIds.includes(p.id));
+  const pot = room.pot;
+
+  if (winners.length > 0 && pot > 0) {
+    const share = Math.floor(pot / winners.length);
+    let remainder = pot % winners.length;
+
+    // Standard poker rule: odd chips go clockwise starting from left of dealer button
+    const orderedWinners: Player[] = [];
+    let cursorSeat = room.dealer_seat;
+    const remaining = [...winners];
+    while (remaining.length > 0) {
+      const next = findNextClockwise(remaining, cursorSeat)!;
+      orderedWinners.push(next);
+      cursorSeat = next.seat_index;
+      const idx = remaining.findIndex((p) => p.id === next.id);
+      remaining.splice(idx, 1);
+    }
+
+    for (const w of orderedWinners) {
+      const extra = remainder > 0 ? 1 : 0;
+      if (remainder > 0) remainder -= 1;
+      w.chips += share + extra;
+    }
+  }
+
+  // Handle eliminations (chips === 0) with tie-breaking by hand_start_chips
+  const newlyEliminated = players.filter((p) => !p.is_eliminated && p.chips === 0);
+  const survivors = players.filter((p) => !p.is_eliminated && p.chips > 0);
+
+  if (newlyEliminated.length > 0) {
+    // Higher hand_start_chips -> better (smaller number) finish_rank
+    const sortedElim = [...newlyEliminated].sort((a, b) => b.hand_start_chips - a.hand_start_chips);
+    const baseRank = survivors.length + 1;
+
+    sortedElim.forEach((p, idx) => {
+      p.is_eliminated = true;
+      p.is_folded = true;
+      p.is_all_in = false;
+      p.current_bet = 0;
+
+      if (idx > 0 && p.hand_start_chips === sortedElim[idx - 1].hand_start_chips) {
+        p.finish_rank = sortedElim[idx - 1].finish_rank;
+      } else {
+        p.finish_rank = baseRank + idx;
+      }
+    });
+  }
+
+  // Check if tournament is over (<= 1 survivor)
+  if (survivors.length <= 1) {
+    if (survivors.length === 1) {
+      survivors[0].finish_rank = 1;
+      survivors[0].current_bet = 0;
+    }
+    room.status = 'finished';
+    room.pot = 0;
+    room.current_bet = 0;
+    room.current_turn_seat = null;
+    room.last_action_text = `${summaryText} · 게임 종료!`;
+    return { room, players };
+  }
+
+  // Advance dealer button clockwise to next surviving player
+  const nextDealer = findNextClockwise(survivors, room.dealer_seat)!;
+  const nextHandNumber = room.hand_number + 1;
+
+  return setupNewHand(room, players, nextDealer.seat_index, nextHandNumber, summaryText);
+}

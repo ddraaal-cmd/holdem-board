@@ -1,0 +1,104 @@
+import { useMemo } from 'react';
+import { Spade } from 'lucide-react';
+import { EntryScreen } from './components/EntryScreen';
+import { FinalStandings } from './components/FinalStandings';
+import { PokerTable } from './components/PokerTable';
+import { WaitingLobby } from './components/WaitingLobby';
+import { useHoldemRoom } from './hooks/useHoldemRoom';
+
+export function App() {
+  const {
+    room,
+    players,
+    me,
+    isHost,
+    isBootstrapping,
+    isBusy,
+    error,
+    clearError,
+    isRealtimeConnected,
+    createRoom,
+    joinRoom,
+    startGame,
+    performAction,
+    resolveShowdown,
+    leaveRoom,
+    refreshRoom,
+  } = useHoldemRoom();
+
+  const initialRoomCode = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('room') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  }, []);
+
+  if (isBootstrapping) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center gap-3 text-slate-300">
+        <div className="w-12 h-12 rounded-2xl bg-emerald-950/80 border border-amber-400/40 flex items-center justify-center animate-pulse">
+          <Spade className="w-6 h-6 text-amber-400" />
+        </div>
+        <p className="text-sm font-medium">테이블에 재접속 중...</p>
+      </div>
+    );
+  }
+
+  if (!room) {
+    return (
+      <EntryScreen
+        initialRoomCode={initialRoomCode}
+        isBusy={isBusy}
+        error={error}
+        onCreateRoom={createRoom}
+        onJoinRoom={joinRoom}
+        onClearError={clearError}
+      />
+    );
+  }
+
+  if (room.status === 'waiting') {
+    return (
+      <WaitingLobby
+        room={room}
+        players={players}
+        me={me}
+        isHost={isHost}
+        isBusy={isBusy}
+        error={error}
+        onStartGame={startGame}
+        onLeaveRoom={leaveRoom}
+      />
+    );
+  }
+
+  if (room.status === 'finished') {
+    return (
+      <FinalStandings
+        room={room}
+        players={players}
+        me={me}
+        isHost={isHost}
+        isBusy={isBusy}
+        onRestartGame={startGame}
+        onLeaveRoom={leaveRoom}
+      />
+    );
+  }
+
+  return (
+    <PokerTable
+      room={room}
+      players={players}
+      me={me}
+      isHost={isHost}
+      isBusy={isBusy}
+      isRealtimeConnected={isRealtimeConnected}
+      error={error}
+      onAction={performAction}
+      onResolveShowdown={resolveShowdown}
+      onRefresh={refreshRoom}
+      onLeaveRoom={leaveRoom}
+    />
+  );
+}
+
+export default App;

@@ -1,0 +1,18 @@
+{
+  "name": "오프라인 홀덤 베팅 보드",
+  "short_name": "홀덤 보드",
+  "description": "오프라인 텍사스 홀덤 실시간 칩·베팅·블라인드·순위 동기화 보드",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#07111a",
+  "theme_color": "#07111a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,140 @@
+import { Crown, LogOut, RotateCcw, Trophy } from 'lucide-react';
+import type { Player, Room } from '../types/game';
+
+interface FinalStandingsProps {
+  room: Room;
+  players: Player[];
+  me: Player | null;
+  isHost: boolean;
+  isBusy: boolean;
+  onRestartGame: () => Promise<void>;
+  onLeaveRoom: () => Promise<void>;
+}
+
+export function FinalStandings({
+  room,
+  players,
+  me,
+  isHost,
+  isBusy,
+  onRestartGame,
+  onLeaveRoom,
+}: FinalStandingsProps) {
+  const ranked = [...players].sort((a, b) => {
+    const rankA = a.finish_rank ?? 999;
+    const rankB = b.finish_rank ?? 999;
+    if (rankA !== rankB) return rankA - rankB;
+    return b.chips - a.chips;
+  });
+
+  const champion = ranked[0];
+
+  // Check if any rank is shared to display "공동 N위"
+  const rankCounts = new Map<number, number>();
+  for (const p of ranked) {
+    if (p.finish_rank !== null) {
+      rankCounts.set(p.finish_rank, (rankCounts.get(p.finish_rank) ?? 0) + 1);
+    }
+  }
+
+  return (
+    <div className="min-h-dvh flex flex-col max-w-md mx-auto px-4 pt-8 pb-8">
+      {/* Champion Banner */}
+      <div className="text-center mb-6">
+        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-500/20 border-2 border-amber-400 shadow-lg shadow-amber-950/60 mb-3">
+          <Trophy className="w-8 h-8 text-amber-300" />
+        </div>
+        <div className="text-xs font-bold uppercase tracking-widest text-emerald-400">
+          GAME FINISHED · 총 {room.hand_number}핸드
+        </div>
+        <h1 className="text-2xl font-extrabold text-amber-300 mt-1">
+          {champion ? `${champion.nickname} 최종 우승!` : '게임 종료'}
+        </h1>
+      </div>
+
+      {/* Standings List */}
+      <div className="flex-1 rounded-3xl bg-slate-900/85 border border-emerald-800/50 p-4 mb-6 space-y-2.5">
+        <div className="text-xs font-semibold text-slate-400 px-1 mb-1">최종 순위표</div>
+        {ranked.map((p) => {
+          const rank = p.finish_rank ?? ranked.length;
+          const isShared = (rankCounts.get(rank) ?? 0) > 1;
+          const isMe = me?.id === p.id;
+          const isFirst = rank === 1;
+
+          return (
+            <div
+              key={p.id}
+              className={`flex items-center justify-between px-4 py-3.5 rounded-2xl border ${
+                isFirst
+                  ? 'bg-gradient-to-r from-amber-500/20 to-emerald-950/60 border-amber-400/60'
+                  : isMe
+                    ? 'bg-emerald-950/45 border-emerald-700/50'
+                    : 'bg-slate-950/70 border-slate-800/80'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span
+                  className={`min-w-[3.2rem] text-center px-2 py-1 rounded-xl text-xs font-extrabold ${
+                    isFirst
+                      ? 'bg-amber-400 text-slate-950'
+                      : rank === 2
+                        ? 'bg-slate-300 text-slate-950'
+                        : rank === 3
+                          ? 'bg-amber-700/80 text-amber-100'
+                          : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {isShared ? `공동 ${rank}위` : `${rank}위`}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-sm text-slate-100 truncate">{p.nickname}</span>
+                    {isFirst && <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                    {isMe && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                        나
+                      </span>
+                    )}
+                  </div>
+                  {!isFirst && (
+                    <div className="text-[11px] text-slate-400">
+                      탈락 직전 칩 {p.hand_start_chips.toLocaleString()}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="text-right font-mono text-sm font-bold text-amber-300 shrink-0">
+                {p.chips.toLocaleString()} 칩
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Actions */}
+      <div className="space-y-2.5">
+        {isHost && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={onRestartGame}
+            className="w-full py-4 rounded-2xl font-extrabold text-base flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg shadow-emerald-950/60 active:scale-[0.99] disabled:opacity-50"
+          >
+            <RotateCcw className="w-4 h-4" />
+            {isBusy ? '새 게임 준비 중...' : '같은 멤버로 새 게임 시작'}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onLeaveRoom}
+          className="w-full py-3.5 rounded-2xl font-semibold text-sm flex items-center justify-center gap-2 bg-slate-900 border border-slate-700 text-slate-300 active:scale-[0.99]"
+        >
+          <LogOut className="w-4 h-4" />
+          로비로 나가기
+        </button>
+      </div>
+    </div>
+  );
+}
