@@ -27,6 +27,8 @@ create table if not exists public.rooms (
   community_cards text[] not null default '{}'::text[],
   turn_timer_seconds integer null check (turn_timer_seconds is null or turn_timer_seconds between 5 and 120),
   turn_deadline_at timestamptz null,
+  solo_active_hands integer not null default 0 check (solo_active_hands >= 0),
+  finish_reason text null check (finish_reason is null or finish_reason in ('normal', 'forfeit_leave', 'forfeit_afk', 'all_inactive')),
   version integer not null default 0 check (version >= 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -49,6 +51,7 @@ create table if not exists public.players (
   finish_rank integer check (finish_rank is null or finish_rank >= 1),
   consecutive_timeouts integer not null default 0 check (consecutive_timeouts >= 0),
   is_sitting_out boolean not null default false,
+  has_left boolean not null default false,
   joined_at timestamptz not null default now(),
   unique (room_id, seat_index),
   unique (room_id, user_id)
@@ -288,6 +291,9 @@ declare
   v_next_turn_seat integer;
   v_next_turn_sitting_out boolean := false;
   v_next_deadline timestamptz := null;
+  v_active_count integer := 0;
+  v_next_solo_hands integer;
+  v_next_finish_reason text;
   v_elem jsonb;
 begin
   if v_uid is null then
@@ -342,12 +348,18 @@ begin
       and room_id = p_room_id;
   end loop;
 
+  v_next_solo_hands := v_room.solo_active_hands;
+  v_next_finish_reason := v_room.finish_reason;
+
   if v_room.status <> 'playing' and v_next_status = 'playing' then
     update public.players
     set
       consecutive_timeouts = 0,
-      is_sitting_out = false
+      is_sitting_out = false,
+      has_left = false
     where room_id = p_room_id;
+    v_next_solo_hands := 0;
+    v_next_finish_reason := null;
   elsif v_room.status = 'playing'
     and v_room.street <> 'showdown'
     and v_room.current_turn_seat is not null then
@@ -356,6 +368,21 @@ begin
     where room_id = p_room_id
       and user_id = v_uid
       and seat_index = v_room.current_turn_seat;
+  end if;
+
+  if v_room.game_mode = 'online' and v_next_status = 'playing' then
+    select count(*)
+    into v_active_count
+    from public.players p
+    where p.room_id = p_room_id
+      and p.is_eliminated = false
+      and (p.chips > 0 or p.total_hand_bet > 0 or p.is_all_in = true)
+      and p.is_sitting_out = false
+      and p.has_left = false;
+
+    if v_active_count >= 2 then
+      v_next_solo_hands := 0;
+    end if;
   end if;
 
   if v_room.game_mode = 'online'
@@ -401,9 +428,18 @@ begin
       else community_cards
     end,
     turn_deadline_at = v_next_deadline,
+    solo_active_hands = v_next_solo_hands,
+    finish_reason = v_next_finish_reason,
     version = v_new_version,
     updated_at = pg_catalog.now()
   where id = p_room_id;
+
+  if v_room.game_mode = 'online'
+    and v_room.status = 'playing'
+    and v_next_status = 'playing'
+    and v_next_hand_number > v_room.hand_number then
+    perform public.check_and_finalize_forfeit_victory(p_room_id);
+  end if;
 
   return v_new_version;
 end;
@@ -818,12 +854,15 @@ declare
   v_num numeric;
   v_amount integer;
   v_survivor_count integer;
+  v_active_count integer;
+  v_next_solo_hands integer;
   v_elim record;
   v_idx integer := 0;
   v_prev_start_chips integer := null;
   v_prev_rank integer := null;
   v_assigned_rank integer;
   v_next_status text;
+  v_next_finish_reason text;
 begin
   if v_jwt_role <> 'service_role' then
     raise exception 'SERVICE_ROLE_ONLY';
@@ -988,8 +1027,28 @@ begin
       and is_eliminated = false
       and chips > 0;
     v_next_status := 'finished';
+    v_next_finish_reason := 'normal';
+    v_next_solo_hands := 0;
   else
     v_next_status := 'playing';
+    v_next_finish_reason := null;
+
+    select count(*)
+    into v_active_count
+    from public.players
+    where room_id = p_room_id
+      and is_eliminated = false
+      and chips > 0
+      and is_sitting_out = false
+      and has_left = false;
+
+    if v_active_count >= 2 then
+      v_next_solo_hands := 0;
+    elsif v_active_count = 1 then
+      v_next_solo_hands := v_room.solo_active_hands + 1;
+    else
+      v_next_solo_hands := v_room.solo_active_hands;
+    end if;
   end if;
 
   insert into public.hand_settlements (
@@ -1013,10 +1072,16 @@ begin
     current_bet = 0,
     current_turn_seat = null,
     turn_deadline_at = null,
+    solo_active_hands = v_next_solo_hands,
+    finish_reason = v_next_finish_reason,
     last_action_text = coalesce(nullif(p_result_json->>'summaryText', ''), last_action_text),
     version = version + 1,
     updated_at = now()
   where id = p_room_id;
+
+  if v_next_status = 'playing' then
+    perform public.check_and_finalize_forfeit_victory(p_room_id);
+  end if;
 
   return p_result_json;
 end;
@@ -1110,6 +1175,241 @@ $$;
 
 grant execute on function public.get_server_time() to authenticated, anon;
 
+create or replace function public.check_and_finalize_forfeit_victory(
+  p_room_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_jwt_role text := coalesce(auth.jwt() ->> 'role', current_setting('request.jwt.claim.role', true), '');
+  v_uid uuid := auth.uid();
+  v_room public.rooms%rowtype;
+  v_survivor_count integer;
+  v_active_count integer;
+  v_all_others_left boolean;
+  v_all_others_inactive boolean;
+  v_finish_reason text := null;
+  v_winner public.players%rowtype;
+  v_runner record;
+  v_rank integer;
+  v_summary_text text;
+begin
+  if v_jwt_role <> 'service_role' then
+    if v_uid is null then
+      raise exception 'AUTH_REQUIRED';
+    end if;
+
+    if not exists (
+      select 1
+      from public.players
+      where room_id = p_room_id
+        and user_id = v_uid
+    ) then
+      raise exception 'NOT_ROOM_MEMBER';
+    end if;
+  end if;
+
+  select * into v_room
+  from public.rooms
+  where id = p_room_id
+  for update;
+
+  if not found then
+    return jsonb_build_object('finished', false, 'reason', 'ROOM_NOT_FOUND');
+  end if;
+
+  if v_room.game_mode <> 'online' or v_room.status <> 'playing' then
+    return jsonb_build_object('finished', false, 'reason', 'NOT_ACTIVE_ONLINE_GAME');
+  end if;
+
+  select
+    count(*),
+    count(*) filter (where is_sitting_out = false and has_left = false),
+    coalesce(bool_and(has_left = true) filter (where is_sitting_out = true or has_left = true), false),
+    coalesce(bool_and(is_sitting_out = true or has_left = true) filter (where is_sitting_out = true or has_left = true), false)
+  into
+    v_survivor_count,
+    v_active_count,
+    v_all_others_left,
+    v_all_others_inactive
+  from public.players
+  where room_id = p_room_id
+    and is_eliminated = false
+    and (chips > 0 or total_hand_bet > 0 or is_all_in = true);
+
+  if v_survivor_count <= 1 then
+    return jsonb_build_object('finished', false, 'reason', 'SINGLE_OR_NO_SURVIVOR');
+  end if;
+
+  if v_active_count >= 2 then
+    if v_room.solo_active_hands <> 0 then
+      update public.rooms
+      set
+        solo_active_hands = 0,
+        updated_at = now()
+      where id = p_room_id;
+    end if;
+
+    return jsonb_build_object(
+      'finished', false,
+      'reason', 'MULTIPLE_ACTIVE_SURVIVORS',
+      'active_count', v_active_count
+    );
+  end if;
+
+  if v_active_count = 1 and v_all_others_left then
+    v_finish_reason := 'forfeit_leave';
+  elsif v_active_count = 1 and v_all_others_inactive and v_room.solo_active_hands >= 3 then
+    v_finish_reason := 'forfeit_afk';
+  elsif v_active_count = 0 then
+    v_finish_reason := 'all_inactive';
+  else
+    return jsonb_build_object(
+      'finished', false,
+      'reason', 'AWAITING_AFK_THRESHOLD',
+      'active_count', v_active_count,
+      'solo_active_hands', v_room.solo_active_hands
+    );
+  end if;
+
+  if v_finish_reason in ('forfeit_leave', 'forfeit_afk') then
+    select * into v_winner
+    from public.players
+    where room_id = p_room_id
+      and is_eliminated = false
+      and (chips > 0 or total_hand_bet > 0 or is_all_in = true)
+      and is_sitting_out = false
+      and has_left = false
+    order by seat_index asc
+    limit 1
+    for update;
+
+    v_rank := 2;
+    for v_runner in
+      select id
+      from public.players
+      where room_id = p_room_id
+        and is_eliminated = false
+        and (chips > 0 or total_hand_bet > 0 or is_all_in = true)
+        and id <> v_winner.id
+      order by chips desc, seat_index asc
+    loop
+      update public.players
+      set
+        is_eliminated = true,
+        is_folded = true,
+        is_all_in = false,
+        current_bet = 0,
+        total_hand_bet = 0,
+        finish_rank = v_rank
+      where id = v_runner.id;
+
+      v_rank := v_rank + 1;
+    end loop;
+
+    update public.players
+    set
+      chips = chips + greatest(coalesce(v_room.pot, 0), 0),
+      current_bet = 0,
+      total_hand_bet = 0,
+      is_folded = false,
+      is_all_in = false,
+      is_eliminated = false,
+      finish_rank = 1
+    where id = v_winner.id;
+
+    v_summary_text := v_winner.nickname || case
+      when v_finish_reason = 'forfeit_leave' then ' 기권승! (상대 이탈)'
+      else ' 기권승! (상대 자리비움)'
+    end;
+
+    update public.rooms
+    set
+      host_user_id = v_winner.user_id,
+      status = 'finished',
+      street = 'showdown',
+      pot = 0,
+      current_bet = 0,
+      current_turn_seat = null,
+      turn_deadline_at = null,
+      finish_reason = v_finish_reason,
+      last_action_text = v_summary_text,
+      version = version + 1,
+      updated_at = now()
+    where id = p_room_id;
+
+    return jsonb_build_object(
+      'finished', true,
+      'finish_reason', v_finish_reason,
+      'winner_user_id', v_winner.user_id
+    );
+  else
+    update public.players
+    set
+      chips = chips + total_hand_bet,
+      current_bet = 0,
+      total_hand_bet = 0
+    where room_id = p_room_id
+      and is_eliminated = false;
+
+    v_rank := 1;
+    for v_runner in
+      select id
+      from public.players
+      where room_id = p_room_id
+        and is_eliminated = false
+        and chips > 0
+      order by chips desc, seat_index asc
+    loop
+      if v_rank = 1 then
+        update public.players
+        set
+          is_eliminated = false,
+          is_folded = false,
+          is_all_in = false,
+          finish_rank = 1
+        where id = v_runner.id;
+      else
+        update public.players
+        set
+          is_eliminated = true,
+          is_folded = true,
+          is_all_in = false,
+          finish_rank = v_rank
+        where id = v_runner.id;
+      end if;
+
+      v_rank := v_rank + 1;
+    end loop;
+
+    update public.rooms
+    set
+      status = 'finished',
+      street = 'showdown',
+      pot = 0,
+      current_bet = 0,
+      current_turn_seat = null,
+      turn_deadline_at = null,
+      finish_reason = 'all_inactive',
+      last_action_text = '전원 자리비움/이탈로 게임이 종료되었습니다.',
+      version = version + 1,
+      updated_at = now()
+    where id = p_room_id;
+
+    return jsonb_build_object(
+      'finished', true,
+      'finish_reason', 'all_inactive'
+    );
+  end if;
+end;
+$$;
+
+revoke all on function public.check_and_finalize_forfeit_victory(uuid) from public, anon;
+grant execute on function public.check_and_finalize_forfeit_victory(uuid) to authenticated, service_role;
+
 create or replace function public.handle_turn_timeout(
   p_room_id uuid
 )
@@ -1139,6 +1439,7 @@ declare
   v_bb integer;
   v_blind_bbs integer[] := array[10, 20, 40, 80, 100, 200];
   v_has_room_timer boolean;
+  v_tko jsonb;
 begin
   if v_uid is null then
     raise exception 'AUTH_REQUIRED';
@@ -1217,6 +1518,18 @@ begin
     consecutive_timeouts = v_new_timeouts,
     is_sitting_out = v_new_sitting_out
   where id = v_actor.id;
+
+  v_tko := public.check_and_finalize_forfeit_victory(p_room_id);
+  if coalesce((v_tko->>'finished')::boolean, false) then
+    return jsonb_build_object(
+      'acted', true,
+      'action', v_action,
+      'actor_user_id', v_actor.user_id,
+      'sitting_out', v_new_sitting_out,
+      'forfeit_finished', true,
+      'forfeit', v_tko
+    );
+  end if;
 
   v_host_user_id := v_room.host_user_id;
   if (v_new_sitting_out and v_actor.user_id = v_room.host_user_id)
@@ -1455,6 +1768,8 @@ declare
   v_replacement_host_uid uuid;
   v_has_room_timer boolean;
   v_next_deadline timestamptz;
+  v_active_count integer := 0;
+  v_next_solo_hands integer;
 begin
   if v_uid is null then
     raise exception 'AUTH_REQUIRED';
@@ -1486,6 +1801,7 @@ begin
   update public.players
   set
     is_sitting_out = v_target_sit_out,
+    has_left = case when v_target_sit_out = false then false else has_left end,
     consecutive_timeouts = case when v_target_sit_out = false then 0 else consecutive_timeouts end
   where id = v_player.id
   returning * into v_player;
@@ -1518,6 +1834,17 @@ begin
     end if;
   end if;
 
+  select count(*)
+  into v_active_count
+  from public.players p
+  where p.room_id = p_room_id
+    and p.is_eliminated = false
+    and (p.chips > 0 or p.total_hand_bet > 0 or p.is_all_in = true)
+    and p.is_sitting_out = false
+    and p.has_left = false;
+
+  v_next_solo_hands := case when v_active_count >= 2 then 0 else v_room.solo_active_hands end;
+
   v_has_room_timer := (v_room.turn_timer_seconds is not null and v_room.turn_timer_seconds > 0);
   v_next_deadline := v_room.turn_deadline_at;
 
@@ -1540,8 +1867,13 @@ begin
   set
     host_user_id = v_host_user_id,
     turn_deadline_at = v_next_deadline,
+    solo_active_hands = v_next_solo_hands,
     updated_at = now()
   where id = p_room_id;
+
+  if v_room.status = 'playing' and v_target_sit_out = true then
+    perform public.check_and_finalize_forfeit_victory(p_room_id);
+  end if;
 
   return v_player;
 end;
@@ -1564,6 +1896,7 @@ declare
   v_room public.rooms%rowtype;
   v_settled_at timestamptz;
   v_survivor_count integer;
+  v_tko jsonb;
   v_next_hand_number integer;
   v_next_dealer_seat integer;
   v_sb_seat integer;
@@ -1658,6 +1991,15 @@ begin
 
   if v_survivor_count < 2 then
     return jsonb_build_object('started', false, 'reason', 'NOT_ENOUGH_SURVIVORS');
+  end if;
+
+  v_tko := public.check_and_finalize_forfeit_victory(p_room_id);
+  if coalesce((v_tko->>'finished')::boolean, false) then
+    return jsonb_build_object(
+      'started', false,
+      'reason', 'FORFEIT_FINISHED',
+      'forfeit', v_tko
+    );
   end if;
 
   v_host_user_id := v_room.host_user_id;
@@ -1907,6 +2249,7 @@ declare
   v_street_label text;
   v_bb integer;
   v_blind_bbs integer[] := array[10, 20, 40, 80, 100, 200];
+  v_tko jsonb;
 begin
   if v_uid is null then
     raise exception 'AUTH_REQUIRED';
@@ -1990,8 +2333,19 @@ begin
   v_host_user_id := v_room.host_user_id;
 
   update public.players
-  set is_sitting_out = true
+  set
+    is_sitting_out = true,
+    has_left = true
   where id = v_player.id;
+
+  v_tko := public.check_and_finalize_forfeit_victory(p_room_id);
+  if coalesce((v_tko->>'finished')::boolean, false) then
+    return jsonb_build_object(
+      'left', true,
+      'mode', 'playing_forfeit_finished',
+      'forfeit', v_tko
+    );
+  end if;
 
   if v_room.host_user_id = v_uid then
     select p.user_id
@@ -2000,6 +2354,7 @@ begin
     where p.room_id = p_room_id
       and p.is_eliminated = false
       and p.is_sitting_out = false
+      and p.has_left = false
       and p.user_id <> v_uid
     order by p.seat_index asc
     limit 1;
@@ -2015,11 +2370,12 @@ begin
     and v_player.is_folded = false
     and v_player.is_all_in = false then
 
-    v_action_text := v_player.nickname || ' 퇴장 자동 폴드 (자리 비움)';
+    v_action_text := v_player.nickname || ' 퇴장 자동 폴드 (이탈)';
 
     update public.players
     set
       is_sitting_out = true,
+      has_left = true,
       is_folded = true,
       has_acted = true
     where id = v_player.id;
@@ -2211,8 +2567,8 @@ begin
     host_user_id = v_host_user_id,
     last_action_text = case
       when v_host_user_id <> v_room.host_user_id
-        then v_player.nickname || '님 퇴장 (자리 비움 · 방장 위임)'
-      else v_player.nickname || '님 퇴장 (자리 비움)'
+        then v_player.nickname || '님 퇴장 (이탈 · 방장 위임)'
+      else v_player.nickname || '님 퇴장 (이탈)'
     end,
     updated_at = now()
   where id = p_room_id;

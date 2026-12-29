@@ -8,6 +8,8 @@ export type CommunityStreet = 'flop' | 'turn' | 'river';
 
 export type ActionType = 'fold' | 'check' | 'call' | 'raise';
 
+export type FinishReason = 'normal' | 'forfeit_leave' | 'forfeit_afk' | 'all_inactive';
+
 export interface Room {
   id: string;
   code: string;
@@ -26,6 +28,8 @@ export interface Room {
   community_cards: string[];
   turn_timer_seconds: number | null;
   turn_deadline_at: string | null;
+  solo_active_hands: number;
+  finish_reason: FinishReason | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -98,6 +102,7 @@ export interface Player {
   finish_rank: number | null;
   consecutive_timeouts: number;
   is_sitting_out: boolean;
+  has_left: boolean;
   joined_at: string;
 }
 

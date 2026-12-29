@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Sparkles,
   Timer,
+  Trophy,
   Volume2,
   VolumeX,
   Wifi,
@@ -175,6 +176,28 @@ export function PokerTable({
       return null;
     }
   }, [isOnlineMode, me, myHoleCards, communityCards]);
+
+  // Online Mode ONLY: show remaining hands until AFK TKO when I am the sole active survivor
+  // and at least one sitting-out opponent has not explicitly left yet (has_left = false)
+  const soloForfeitHandsRemaining = useMemo(() => {
+    if (!isOnlineMode || room.status !== 'playing' || !me) return null;
+    if (me.is_eliminated || me.is_sitting_out || me.has_left) return null;
+
+    const survivors = players.filter(
+      (p) => !p.is_eliminated && (p.chips > 0 || p.total_hand_bet > 0 || p.is_all_in),
+    );
+    if (survivors.length < 2) return null;
+
+    const others = survivors.filter((p) => p.id !== me.id);
+    if (others.length === 0) return null;
+
+    const allOthersSittingOut = others.every((p) => p.is_sitting_out || p.has_left);
+    const hasAnyAfkNonLeftOpponent = others.some((p) => !p.has_left);
+
+    if (!allOthersSittingOut || !hasAnyAfkNonLeftOpponent) return null;
+
+    return Math.max(1, 3 - (room.solo_active_hands ?? 0));
+  }, [isOnlineMode, room.status, room.solo_active_hands, me, players]);
 
   const currentTurnPlayer =
     room.current_turn_seat !== null
@@ -630,6 +653,16 @@ export function PokerTable({
       {/* ZONE 2: Center Table (Opponents Grid + Pinned Pot & Board)          */}
       {/* =================================================================== */}
       <main className="flex-1 min-h-0 flex flex-col justify-between px-2.5 py-1.5 gap-1.5">
+        {/* Online Mode ONLY: Sole active survivor AFK TKO countdown strip */}
+        {isOnlineMode && soloForfeitHandsRemaining !== null && (
+          <div className="shrink-0 rounded-xl bg-amber-500/15 border border-amber-400/50 px-2.5 py-1 text-[11px] font-bold text-amber-200 flex items-center justify-center gap-1.5 text-center shadow-sm shadow-amber-950/40">
+            <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="truncate">
+              상대 전원 자리비움 · {soloForfeitHandsRemaining}핸드 내 미복귀 시 기권승 종료
+            </span>
+          </div>
+        )}
+
         {error && (
           <div className="shrink-0 rounded-xl bg-rose-950/85 border border-rose-500/40 px-2.5 py-1.5 text-[11px] text-rose-200 flex items-center justify-between gap-2">
             <span className="truncate">{error}</span>
@@ -728,6 +761,10 @@ export function PokerTable({
                           </span>
                         ) : isHighlightedWinnerSeat ? (
                           <span className="font-extrabold text-amber-300">WIN</span>
+                        ) : isOnlineMode && p.has_left ? (
+                          <span className="font-bold px-1 py-0.2 rounded bg-rose-500/20 text-rose-300">
+                            이탈
+                          </span>
                         ) : isOnlineMode && p.is_sitting_out ? (
                           <span className="font-bold px-1 py-0.2 rounded bg-amber-500/20 text-amber-300">
                             자리 비움

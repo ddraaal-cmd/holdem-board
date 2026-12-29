@@ -24,6 +24,14 @@ export function generateRoomCode(): string {
 }
 
 function normalizeRoom(raw: Room): Room {
+  const validFinishReason =
+    raw.finish_reason === 'normal' ||
+    raw.finish_reason === 'forfeit_leave' ||
+    raw.finish_reason === 'forfeit_afk' ||
+    raw.finish_reason === 'all_inactive'
+      ? raw.finish_reason
+      : null;
+
   return {
     ...raw,
     game_mode: raw.game_mode === 'online' ? 'online' : 'offline',
@@ -33,6 +41,11 @@ function normalizeRoom(raw: Room): Room {
         ? raw.turn_timer_seconds
         : null,
     turn_deadline_at: typeof raw.turn_deadline_at === 'string' ? raw.turn_deadline_at : null,
+    solo_active_hands:
+      typeof raw.solo_active_hands === 'number' && raw.solo_active_hands >= 0
+        ? raw.solo_active_hands
+        : 0,
+    finish_reason: validFinishReason,
   };
 }
 
@@ -42,6 +55,7 @@ function normalizePlayer(raw: Player): Player {
     consecutive_timeouts:
       typeof raw.consecutive_timeouts === 'number' ? raw.consecutive_timeouts : 0,
     is_sitting_out: Boolean(raw.is_sitting_out),
+    has_left: Boolean(raw.has_left),
   };
 }
 

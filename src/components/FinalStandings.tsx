@@ -1,4 +1,4 @@
-import { Crown, LogOut, RotateCcw, Trophy } from 'lucide-react';
+import { Crown, LogOut, RotateCcw, ShieldCheck, Trophy } from 'lucide-react';
 import type { HandSettlementRecord, Player, Room } from '../types/game';
 import { loadDeckColorMode } from '../lib/uiPrefs';
 import { PlayingCard } from './PlayingCard';
@@ -32,6 +32,26 @@ export function FinalStandings({
   });
 
   const champion = ranked[0];
+  const isOnlineMode = room.game_mode === 'online';
+  const forfeitBadge =
+    isOnlineMode && room.finish_reason === 'forfeit_leave'
+      ? {
+          label: '기권승 (상대 이탈)',
+          className:
+            'bg-amber-500/20 border-amber-400/60 text-amber-200 shadow-sm shadow-amber-950/50',
+        }
+      : isOnlineMode && room.finish_reason === 'forfeit_afk'
+        ? {
+            label: '기권승 (상대 자리비움)',
+            className:
+              'bg-amber-500/20 border-amber-400/60 text-amber-200 shadow-sm shadow-amber-950/50',
+          }
+        : isOnlineMode && room.finish_reason === 'all_inactive'
+          ? {
+              label: '전원 자리비움 종료 (보유 칩 순위)',
+              className: 'bg-slate-800/90 border-slate-600/70 text-slate-200',
+            }
+          : null;
 
   // Check if any rank is shared to display "공동 N위"
   const rankCounts = new Map<number, number>();
@@ -54,6 +74,16 @@ export function FinalStandings({
         <h1 className="text-2xl font-extrabold text-amber-300 mt-1">
           {champion ? `${champion.nickname} 최종 우승!` : '게임 종료'}
         </h1>
+        {forfeitBadge && (
+          <div className="mt-2.5 flex justify-center">
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-extrabold ${forfeitBadge.className}`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>{forfeitBadge.label}</span>
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Final Hand Summary (Online Mode) */}
@@ -137,7 +167,11 @@ export function FinalStandings({
                   </div>
                   {!isFirst && (
                     <div className="text-[11px] text-slate-400">
-                      탈락 직전 칩 {p.hand_start_chips.toLocaleString()}
+                      {isOnlineMode && p.chips > 0 && p.has_left
+                        ? '상대 이탈 기권'
+                        : isOnlineMode && p.chips > 0 && p.is_sitting_out
+                          ? '자리비움 기권'
+                          : `탈락 직전 칩 ${p.hand_start_chips.toLocaleString()}`}
                     </div>
                   )}
                 </div>
