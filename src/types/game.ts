@@ -1,6 +1,10 @@
 export type RoomStatus = 'waiting' | 'playing' | 'finished';
 
+export type GameMode = 'offline' | 'online';
+
 export type Street = 'preflop' | 'flop' | 'turn' | 'river' | 'showdown';
+
+export type CommunityStreet = 'flop' | 'turn' | 'river';
 
 export type ActionType = 'fold' | 'check' | 'call' | 'raise';
 
@@ -8,6 +12,7 @@ export interface Room {
   id: string;
   code: string;
   host_user_id: string;
+  game_mode: GameMode;
   status: RoomStatus;
   hand_number: number;
   street: Street;
@@ -18,9 +23,60 @@ export interface Room {
   current_turn_seat: number | null;
   last_aggressor_seat: number | null;
   last_action_text: string;
+  community_cards: string[];
   version: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface PlayerHoleCards {
+  room_id: string;
+  hand_number: number;
+  user_id: string;
+  cards: string[];
+  is_revealed: boolean;
+}
+
+export type SettlementType = 'fold_win' | 'showdown';
+
+export interface ShowdownContenderSummary {
+  userId: string;
+  nickname: string;
+  cards: string[];
+  handRank: number;
+  handName: string;
+  bestFive: string[];
+  score: number;
+}
+
+export interface SettlementPotSummary {
+  potIndex: number;
+  potName: string;
+  potAmount: number;
+  eligibleUserIds: string[];
+  winnerUserIds: string[];
+  winningHandName: string | null;
+  payouts: Record<string, number>;
+  oddChipUserIds: string[];
+}
+
+export interface HandSettlementPayload {
+  settlementType: SettlementType;
+  communityCards: string[];
+  contenders: ShowdownContenderSummary[];
+  potResults: SettlementPotSummary[];
+  payouts: Record<string, number>;
+  uncalledRefunds: Record<string, number>;
+  totalReturns: Record<string, number>;
+  summaryText: string;
+}
+
+export interface HandSettlementRecord {
+  room_id: string;
+  hand_number: number;
+  settlement_type: SettlementType;
+  result_json: HandSettlementPayload;
+  created_at: string;
 }
 
 export interface Player {

@@ -10,6 +10,9 @@ export function App() {
   const {
     room,
     players,
+    holeCardsByUserId,
+    currentSettlement,
+    isSettlingOnline,
     me,
     isHost,
     isBootstrapping,
@@ -22,6 +25,7 @@ export function App() {
     startGame,
     performAction,
     resolveShowdown,
+    startNextHand,
     leaveRoom,
     refreshRoom,
   } = useHoldemRoom();
@@ -75,6 +79,7 @@ export function App() {
       <FinalStandings
         room={room}
         players={players}
+        lastSettlement={currentSettlement}
         me={me}
         isHost={isHost}
         isBusy={isBusy}
@@ -88,6 +93,9 @@ export function App() {
     <PokerTable
       room={room}
       players={players}
+      holeCardsByUserId={holeCardsByUserId}
+      currentSettlement={currentSettlement}
+      isSettlingOnline={isSettlingOnline}
       me={me}
       isHost={isHost}
       isBusy={isBusy}
@@ -95,6 +103,7 @@ export function App() {
       error={error}
       onAction={performAction}
       onResolveShowdown={resolveShowdown}
+      onStartNextHand={startNextHand}
       onRefresh={refreshRoom}
       onLeaveRoom={leaveRoom}
     />

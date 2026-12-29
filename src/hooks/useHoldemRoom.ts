@@ -1,20 +1,83 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionType, Player, Room } from '../types/game';
-import { applyPlayerAction, resolveShowdown, startGame } from '../lib/pokerEngine';
+import type {
+  ActionType,
+  GameMode,
+  HandSettlementRecord,
+  Player,
+  PlayerHoleCards,
+  Room,
+} from '../types/game';
+import {
+  advanceToNextHand,
+  applyPlayerAction,
+  resolveShowdown,
+  startGame,
+} from '../lib/pokerEngine';
+import {
+  dealNextRunoutStreet,
+  executeOnlineFoldWinSettlement,
+  executeOnlineShowdownSettlement,
+  prepareAllInRunoutReveal,
+} from '../lib/onlineShowdownService';
 import {
   commitGameState,
   createRoom,
+  dealCommunityCards,
+  dealOnlineHand,
+  fetchHandSettlement,
   fetchRoomSnapshotByCode,
   fetchRoomSnapshotById,
+  fetchVisibleHoleCards,
   joinRoomByCode,
   leaveWaitingRoom,
 } from '../lib/roomService';
 import { clearStoredSession, loadStoredSession, saveStoredSession } from '../lib/storage';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
+const RUNOUT_STEP_DELAY_MS = 1200;
+const FALLBACK_OFFSET_MS = 1400;
+
+async function runOnlineDealingForTransition(
+  roomId: string,
+  prevRoom: Room | null,
+  nextRoom: Room,
+): Promise<void> {
+  // Never call online dealing RPCs in offline mode
+  if (nextRoom.game_mode !== 'online' || nextRoom.status !== 'playing' || nextRoom.hand_number < 1) {
+    return;
+  }
+
+  const isNewHand =
+    !prevRoom || prevRoom.status !== 'playing' || nextRoom.hand_number !== prevRoom.hand_number;
+
+  if (isNewHand) {
+    // Deal 2 private hole cards + initialize deck (if blinds caused immediate all-in runout,
+    // the runout orchestrator effect handles revealing cards & peeling flop/turn/river step-by-step)
+    await dealOnlineHand(roomId);
+    return;
+  }
+
+  if (nextRoom.street !== prevRoom.street) {
+    if (nextRoom.street === 'flop') {
+      await dealCommunityCards(roomId, 'flop');
+    } else if (nextRoom.street === 'turn') {
+      await dealCommunityCards(roomId, 'turn');
+    } else if (nextRoom.street === 'river') {
+      await dealCommunityCards(roomId, 'river');
+    }
+    // Note: entering 'showdown' (Scenario A fold_win, Scenario B river showdown, Scenario C all-in runout)
+    // is handled cleanly by the idempotent showdown/runout orchestrator effect below.
+  }
+}
+
 export function useHoldemRoom() {
   const [room, setRoom] = useState<Room | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
+  const [holeCardsByUserId, setHoleCardsByUserId] = useState<Record<string, PlayerHoleCards>>({});
+  const [currentSettlement, setCurrentSettlement] = useState<HandSettlementRecord | null>(null);
+  const [settlementLoadedKey, setSettlementLoadedKey] = useState<string | null>(null);
+  const [isSettlingOnline, setIsSettlingOnline] = useState(false);
+  const [syncTick, setSyncTick] = useState(0);
   const [userId, setUserId] = useState<string | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
@@ -23,6 +86,7 @@ export function useHoldemRoom() {
 
   const roomRef = useRef<Room | null>(null);
   const playersRef = useRef<Player[]>([]);
+  const orchestratorStepRef = useRef<string | null>(null);
   roomRef.current = room;
   playersRef.current = players;
 
@@ -33,10 +97,14 @@ export function useHoldemRoom() {
         clearStoredSession();
         setRoom(null);
         setPlayers([]);
+        setHoleCardsByUserId({});
+        setCurrentSettlement(null);
+        setSettlementLoadedKey(null);
         return;
       }
       setRoom(snap.room);
       setPlayers(snap.players);
+      setSyncTick((t) => t + 1);
     } catch (err) {
       console.error('Failed to sync room:', err);
     }
@@ -104,6 +172,13 @@ export function useHoldemRoom() {
           void syncByRoomId(roomId);
         },
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'hand_settlements', filter: `room_id=eq.${roomId}` },
+        () => {
+          void syncByRoomId(roomId);
+        },
+      )
       .subscribe((status) => {
         setIsRealtimeConnected(status === 'SUBSCRIBED');
         if (status === 'SUBSCRIBED') {
@@ -132,11 +207,209 @@ export function useHoldemRoom() {
     };
   }, [room?.id, syncByRoomId]);
 
-  const handleCreateRoom = useCallback(async (nickname: string) => {
+  // Online mode only: re-fetch visible hole cards (strictly via RLS) and current hand settlement
+  useEffect(() => {
+    let active = true;
+
+    async function loadOnlineHandData() {
+      if (!room || room.game_mode !== 'online' || room.hand_number < 1 || room.status === 'waiting') {
+        if (active) {
+          setHoleCardsByUserId({});
+          setCurrentSettlement(null);
+          setSettlementLoadedKey(null);
+        }
+        return;
+      }
+
+      const handKey = `${room.id}:${room.hand_number}`;
+
+      try {
+        const [holeRows, settlementRow] = await Promise.all([
+          fetchVisibleHoleCards(room.id, room.hand_number),
+          fetchHandSettlement(room.id, room.hand_number),
+        ]);
+
+        if (!active) return;
+
+        const mapped: Record<string, PlayerHoleCards> = {};
+        for (const row of holeRows) {
+          mapped[row.user_id] = row;
+        }
+        setHoleCardsByUserId(mapped);
+        setCurrentSettlement(settlementRow);
+        setSettlementLoadedKey(handKey);
+      } catch (err) {
+        console.error('Failed to fetch online hand data:', err);
+      }
+    }
+
+    void loadOnlineHandData();
+    return () => {
+      active = false;
+    };
+  }, [
+    room?.id,
+    room?.game_mode,
+    room?.status,
+    room?.hand_number,
+    room?.street,
+    room?.updated_at,
+    syncTick,
+  ]);
+
+  const isHost = Boolean(room && userId && room.host_user_id === userId);
+
+  // Online mode only: Scenarios A (fold_win), B (river showdown), C (1.2s all-in runout) orchestrator
+  useEffect(() => {
+    if (!room || room.game_mode !== 'online') return;
+    if (room.status !== 'playing' || room.street !== 'showdown' || room.hand_number < 1) return;
+
+    const handKey = `${room.id}:${room.hand_number}`;
+    // Wait until settlement state for this hand has been fetched at least once
+    if (settlementLoadedKey !== handKey) return;
+    // Already settled (or pot already cleared)
+    if (currentSettlement !== null || room.pot <= 0) return;
+
+    const contenders = players.filter((p) => !p.is_eliminated && !p.is_folded);
+    if (contenders.length === 0) return;
+
+    const communityCount = (room.community_cards ?? []).length;
+
+    // Scenario A: Fold-win (exactly 1 survivor -> settle immediately WITHOUT revealing any hole cards)
+    if (contenders.length === 1) {
+      const stepKey = `${handKey}:fold_win`;
+      if (orchestratorStepRef.current === stepKey) return;
+
+      const delay = isHost ? 120 : FALLBACK_OFFSET_MS;
+      const timer = window.setTimeout(() => {
+        const latestRoom = roomRef.current;
+        const latestPlayers = playersRef.current;
+        if (!latestRoom || latestRoom.hand_number !== room.hand_number || latestRoom.pot <= 0) {
+          return;
+        }
+        orchestratorStepRef.current = stepKey;
+        setIsSettlingOnline(true);
+
+        void executeOnlineFoldWinSettlement(latestRoom, latestPlayers)
+          .catch((err) => {
+            console.error('Fold-win settlement error:', err);
+            setError(err instanceof Error ? err.message : '폴드 정산 중 오류가 발생했습니다.');
+          })
+          .finally(() => {
+            setIsSettlingOnline(false);
+            if (orchestratorStepRef.current === stepKey) {
+              orchestratorStepRef.current = null;
+            }
+            void syncByRoomId(latestRoom.id);
+          });
+      }, delay);
+
+      return () => window.clearTimeout(timer);
+    }
+
+    // Scenario C: All-In Runout (2+ contenders, < 5 community cards)
+    if (communityCount < 5) {
+      const allContendersRevealed = contenders.every(
+        (c) => holeCardsByUserId[c.user_id]?.is_revealed === true,
+      );
+
+      if (!allContendersRevealed) {
+        // Step C1: Reveal surviving contenders' hole cards FIRST before peeling board cards
+        const stepKey = `${handKey}:runout_reveal`;
+        if (orchestratorStepRef.current === stepKey) return;
+
+        const delay = isHost ? 100 : 1000;
+        const timer = window.setTimeout(() => {
+          const latestRoom = roomRef.current;
+          if (!latestRoom || latestRoom.hand_number !== room.hand_number) return;
+          orchestratorStepRef.current = stepKey;
+
+          void prepareAllInRunoutReveal(latestRoom)
+            .catch((err) => {
+              console.error('Runout card reveal error:', err);
+            })
+            .finally(() => {
+              if (orchestratorStepRef.current === stepKey) {
+                orchestratorStepRef.current = null;
+              }
+              void syncByRoomId(latestRoom.id);
+            });
+        }, delay);
+
+        return () => window.clearTimeout(timer);
+      }
+
+      // Step C2: Peel next community street (0->3 flop, 3->4 turn, 4->5 river) every ~1.2s
+      const stepKey = `${handKey}:runout_deal:${communityCount}`;
+      if (orchestratorStepRef.current === stepKey) return;
+
+      const delay = isHost ? RUNOUT_STEP_DELAY_MS : RUNOUT_STEP_DELAY_MS + FALLBACK_OFFSET_MS;
+      const timer = window.setTimeout(() => {
+        const latestRoom = roomRef.current;
+        if (!latestRoom || latestRoom.hand_number !== room.hand_number) return;
+        if ((latestRoom.community_cards ?? []).length !== communityCount) return;
+
+        orchestratorStepRef.current = stepKey;
+        void dealNextRunoutStreet(latestRoom)
+          .catch((err) => {
+            console.error('Runout street deal error:', err);
+          })
+          .finally(() => {
+            if (orchestratorStepRef.current === stepKey) {
+              orchestratorStepRef.current = null;
+            }
+            void syncByRoomId(latestRoom.id);
+          });
+      }, delay);
+
+      return () => window.clearTimeout(timer);
+    }
+
+    // Scenario B: 2+ contenders and all 5 community cards open -> reveal + evaluate + atomic settle
+    const stepKey = `${handKey}:showdown_settle`;
+    if (orchestratorStepRef.current === stepKey) return;
+
+    const delay = isHost ? 350 : 350 + FALLBACK_OFFSET_MS;
+    const timer = window.setTimeout(() => {
+      const latestRoom = roomRef.current;
+      const latestPlayers = playersRef.current;
+      if (!latestRoom || latestRoom.hand_number !== room.hand_number || latestRoom.pot <= 0) {
+        return;
+      }
+
+      orchestratorStepRef.current = stepKey;
+      setIsSettlingOnline(true);
+
+      void executeOnlineShowdownSettlement(latestRoom, latestPlayers)
+        .catch((err) => {
+          console.error('Showdown settlement error:', err);
+          setError(err instanceof Error ? err.message : '쇼다운 정산 중 오류가 발생했습니다.');
+        })
+        .finally(() => {
+          setIsSettlingOnline(false);
+          if (orchestratorStepRef.current === stepKey) {
+            orchestratorStepRef.current = null;
+          }
+          void syncByRoomId(latestRoom.id);
+        });
+    }, delay);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    room,
+    players,
+    holeCardsByUserId,
+    currentSettlement,
+    settlementLoadedKey,
+    isHost,
+    syncByRoomId,
+  ]);
+
+  const handleCreateRoom = useCallback(async (nickname: string, gameMode: GameMode = 'offline') => {
     setError(null);
     setIsBusy(true);
     try {
-      const { room: createdRoom, player } = await createRoom(nickname);
+      const { room: createdRoom, player } = await createRoom(nickname, gameMode);
       setUserId(player.user_id);
       saveStoredSession({
         roomCode: createdRoom.code,
@@ -148,7 +421,6 @@ export function useHoldemRoom() {
         setRoom(snap.room);
         setPlayers(snap.players);
       }
-      // Clean ?room= param if present
       if (window.location.search) {
         window.history.replaceState({}, '', window.location.pathname);
       }
@@ -195,8 +467,16 @@ export function useHoldemRoom() {
     try {
       const next = startGame(currentRoom, currentPlayers);
       const newVersion = await commitGameState(currentRoom.version, next);
-      setRoom({ ...next.room, version: newVersion });
+      const committedRoom = { ...next.room, version: newVersion };
+      setCurrentSettlement(null);
+      setSettlementLoadedKey(null);
+      setRoom(committedRoom);
       setPlayers(next.players);
+
+      if (committedRoom.game_mode === 'online') {
+        await runOnlineDealingForTransition(committedRoom.id, currentRoom, committedRoom);
+        await syncByRoomId(committedRoom.id);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '게임 시작에 실패했습니다.');
       await syncByRoomId(currentRoom.id);
@@ -216,8 +496,14 @@ export function useHoldemRoom() {
       try {
         const next = applyPlayerAction(currentRoom, currentPlayers, userId, action, raiseToAmount);
         const newVersion = await commitGameState(currentRoom.version, next);
-        setRoom({ ...next.room, version: newVersion });
+        const committedRoom = { ...next.room, version: newVersion };
+        setRoom(committedRoom);
         setPlayers(next.players);
+
+        if (committedRoom.game_mode === 'online') {
+          await runOnlineDealingForTransition(committedRoom.id, currentRoom, committedRoom);
+          await syncByRoomId(committedRoom.id);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : '베팅 처리에 실패했습니다.');
         await syncByRoomId(currentRoom.id);
@@ -228,6 +514,7 @@ export function useHoldemRoom() {
     [userId, syncByRoomId],
   );
 
+  // Offline mode manual showdown resolution (100% unchanged Phase 1 path)
   const handleResolveShowdown = useCallback(
     async (winnerIds: string[]) => {
       const currentRoom = roomRef.current;
@@ -239,8 +526,14 @@ export function useHoldemRoom() {
       try {
         const next = resolveShowdown(currentRoom, currentPlayers, winnerIds);
         const newVersion = await commitGameState(currentRoom.version, next);
-        setRoom({ ...next.room, version: newVersion });
+        const committedRoom = { ...next.room, version: newVersion };
+        setRoom(committedRoom);
         setPlayers(next.players);
+
+        if (committedRoom.game_mode === 'online') {
+          await runOnlineDealingForTransition(committedRoom.id, currentRoom, committedRoom);
+          await syncByRoomId(committedRoom.id);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : '승자 지정에 실패했습니다.');
         await syncByRoomId(currentRoom.id);
@@ -250,6 +543,34 @@ export function useHoldemRoom() {
     },
     [syncByRoomId],
   );
+
+  // Online mode: advance to next hand after current hand settlement has been viewed
+  const handleStartNextHand = useCallback(async () => {
+    const currentRoom = roomRef.current;
+    const currentPlayers = playersRef.current;
+    if (!currentRoom || currentRoom.game_mode !== 'online') return;
+
+    setError(null);
+    setIsBusy(true);
+    try {
+      const next = advanceToNextHand(currentRoom, currentPlayers);
+      const newVersion = await commitGameState(currentRoom.version, next);
+      const committedRoom = { ...next.room, version: newVersion };
+      setCurrentSettlement(null);
+      setSettlementLoadedKey(null);
+      setHoleCardsByUserId({});
+      setRoom(committedRoom);
+      setPlayers(next.players);
+
+      await runOnlineDealingForTransition(committedRoom.id, currentRoom, committedRoom);
+      await syncByRoomId(committedRoom.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '다음 핸드 시작에 실패했습니다.');
+      await syncByRoomId(currentRoom.id);
+    } finally {
+      setIsBusy(false);
+    }
+  }, [syncByRoomId]);
 
   const handleLeaveRoom = useCallback(async () => {
     const currentRoom = roomRef.current;
@@ -267,14 +588,19 @@ export function useHoldemRoom() {
     clearStoredSession();
     setRoom(null);
     setPlayers([]);
+    setHoleCardsByUserId({});
+    setCurrentSettlement(null);
+    setSettlementLoadedKey(null);
   }, [userId]);
 
   const me = players.find((p) => p.user_id === userId) ?? null;
-  const isHost = Boolean(room && userId && room.host_user_id === userId);
 
   return {
     room,
     players,
+    holeCardsByUserId,
+    currentSettlement,
+    isSettlingOnline,
     userId,
     me,
     isHost,
@@ -288,7 +614,9 @@ export function useHoldemRoom() {
     startGame: handleStartGame,
     performAction: handleAction,
     resolveShowdown: handleResolveShowdown,
+    startNextHand: handleStartNextHand,
     leaveRoom: handleLeaveRoom,
     refreshRoom: () => (room ? syncByRoomId(room.id) : Promise.resolve()),
   };
 }
+

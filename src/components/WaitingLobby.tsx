@@ -45,6 +45,15 @@ export function WaitingLobby({
         <div className="flex items-center gap-2">
           <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
           <span className="text-sm font-semibold text-slate-200">대기실</span>
+          <span
+            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+              room.game_mode === 'online'
+                ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
+                : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+            }`}
+          >
+            {room.game_mode === 'online' ? '온라인 카드' : '오프라인 보드'}
+          </span>
         </div>
         <button
           type="button"

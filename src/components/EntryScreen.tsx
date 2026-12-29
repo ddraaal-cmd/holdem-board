@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { AlertTriangle, LogIn, PlusCircle, Spade } from 'lucide-react';
+import { AlertTriangle, Coins, LogIn, PlusCircle, Spade } from 'lucide-react';
+import type { GameMode } from '../types/game';
 import { loadLastNickname } from '../lib/storage';
 import { isSupabaseConfigured } from '../lib/supabase';
 
@@ -7,7 +8,7 @@ interface EntryScreenProps {
   initialRoomCode: string;
   isBusy: boolean;
   error: string | null;
-  onCreateRoom: (nickname: string) => Promise<void>;
+  onCreateRoom: (nickname: string, gameMode: GameMode) => Promise<void>;
   onJoinRoom: (code: string, nickname: string) => Promise<void>;
   onClearError: () => void;
 }
@@ -21,6 +22,7 @@ export function EntryScreen({
   onClearError,
 }: EntryScreenProps) {
   const [mode, setMode] = useState<'create' | 'join'>(initialRoomCode ? 'join' : 'create');
+  const [gameMode, setGameMode] = useState<GameMode>('offline');
   const [nickname, setNickname] = useState(() => loadLastNickname());
   const [roomCode, setRoomCode] = useState(() => initialRoomCode.toUpperCase());
 
@@ -30,7 +32,7 @@ export function EntryScreen({
     const cleanCode = roomCode.trim().replace(/\s+/g, '').toUpperCase();
     if (!cleanNick) return;
     if (mode === 'create') {
-      await onCreateRoom(cleanNick);
+      await onCreateRoom(cleanNick, gameMode);
     } else {
       setRoomCode(cleanCode);
       await onJoinRoom(cleanCode, cleanNick);
@@ -117,6 +119,48 @@ export function EntryScreen({
               className="w-full rounded-2xl bg-slate-950/90 border border-slate-700/80 px-4 py-3.5 text-base text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/25"
             />
           </div>
+
+          {mode === 'create' && (
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">게임 모드</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGameMode('offline')}
+                  className={`flex flex-col items-start rounded-2xl border p-3 text-left transition ${
+                    gameMode === 'offline'
+                      ? 'bg-emerald-950/80 border-emerald-500 text-emerald-100 shadow-sm shadow-emerald-950'
+                      : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-bold">
+                    <Coins className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>오프라인 보드</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 mt-1 leading-snug">
+                    실제 카드 + 칩·베팅 동기화
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGameMode('online')}
+                  className={`flex flex-col items-start rounded-2xl border p-3 text-left transition ${
+                    gameMode === 'online'
+                      ? 'bg-sky-950/70 border-sky-400 text-sky-100 shadow-sm shadow-sky-950'
+                      : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-bold">
+                    <Spade className="w-3.5 h-3.5 text-sky-400" />
+                    <span>온라인 카드</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 mt-1 leading-snug">
+                    2단계 개발용 (준비 중)
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {mode === 'join' && (
             <div>

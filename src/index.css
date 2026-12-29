@@ -79,3 +79,61 @@ input[type='range'].poker-slider::-moz-range-thumb {
 .active-turn-ring {
   animation: turnPulse 1.8s ease-in-out infinite;
 }
+
+/* Playing card animations (pure CSS, lightweight for mobile) */
+@keyframes cardDealIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cardFlipReveal {
+  0% {
+    opacity: 0.25;
+    transform: perspective(480px) rotateY(78deg) scale(0.94);
+  }
+  65% {
+    opacity: 1;
+    transform: perspective(480px) rotateY(-6deg) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(480px) rotateY(0deg) scale(1);
+  }
+}
+
+.animate-card-deal {
+  animation: cardDealIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-card-flip {
+  animation: cardFlipReveal 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-style: preserve-3d;
+}
+
+/* Geometric diamond back pattern for face-down playing cards */
+.card-back-pattern {
+  background-color: #0e2240;
+  background-image:
+    radial-gradient(circle at 50% 50%, rgba(56, 189, 248, 0.14), transparent 70%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(148, 163, 184, 0.14) 0px,
+      rgba(148, 163, 184, 0.14) 1px,
+      transparent 1px,
+      transparent 7px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(148, 163, 184, 0.14) 0px,
+      rgba(148, 163, 184, 0.14) 1px,
+      transparent 1px,
+      transparent 7px
+    );
+}
+

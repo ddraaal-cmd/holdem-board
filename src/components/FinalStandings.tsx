@@ -1,9 +1,12 @@
 import { Crown, LogOut, RotateCcw, Trophy } from 'lucide-react';
-import type { Player, Room } from '../types/game';
+import type { HandSettlementRecord, Player, Room } from '../types/game';
+import { loadDeckColorMode } from '../lib/uiPrefs';
+import { PlayingCard } from './PlayingCard';
 
 interface FinalStandingsProps {
   room: Room;
   players: Player[];
+  lastSettlement: HandSettlementRecord | null;
   me: Player | null;
   isHost: boolean;
   isBusy: boolean;
@@ -14,6 +17,7 @@ interface FinalStandingsProps {
 export function FinalStandings({
   room,
   players,
+  lastSettlement,
   me,
   isHost,
   isBusy,
@@ -51,6 +55,41 @@ export function FinalStandings({
           {champion ? `${champion.nickname} 최종 우승!` : '게임 종료'}
         </h1>
       </div>
+
+      {/* Final Hand Summary (Online Mode) */}
+      {room.game_mode === 'online' && lastSettlement && (
+        <div className="mb-4 rounded-2xl bg-slate-900/90 border border-sky-500/35 p-3.5 space-y-2 text-xs">
+          <div className="font-bold text-sky-300">
+            마지막 핸드 (#{lastSettlement.hand_number}) 결과
+          </div>
+          <div className="text-slate-200">{lastSettlement.result_json.summaryText}</div>
+          {lastSettlement.result_json.contenders.length > 0 && (
+            <div className="space-y-1.5 pt-1.5 border-t border-slate-800">
+              {lastSettlement.result_json.contenders.map((c) => {
+                const deckMode = loadDeckColorMode();
+                return (
+                  <div key={c.userId} className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex items-center gap-1 shrink-0">
+                        {c.cards.map((code, idx) => (
+                          <PlayingCard
+                            key={`${c.userId}-${idx}-${code}`}
+                            code={code}
+                            size="xs"
+                            deckColorMode={deckMode}
+                          />
+                        ))}
+                      </div>
+                      <span className="font-semibold text-slate-200 truncate">{c.nickname}</span>
+                    </div>
+                    <span className="text-emerald-300 font-semibold shrink-0">{c.handName}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Standings List */}
       <div className="flex-1 rounded-3xl bg-slate-900/85 border border-emerald-800/50 p-4 mb-6 space-y-2.5">
