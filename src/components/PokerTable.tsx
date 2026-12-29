@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
   Check,
   Copy,
   Crown,
@@ -17,6 +18,7 @@ import { evaluateHand } from '../lib/poker';
 import { getBlindInfo, getRoleSeats, STREET_LABELS } from '../lib/pokerEngine';
 import { type DeckColorMode, loadDeckColorMode, saveDeckColorMode } from '../lib/uiPrefs';
 import { ActionPanel } from './ActionPanel';
+import { HandRankingsModal } from './HandRankingsModal';
 import { OnlineShowdownPanel } from './OnlineShowdownPanel';
 import { PlayingCard, type PlayingCardHighlight } from './PlayingCard';
 import { ShowdownPanel } from './ShowdownPanel';
@@ -59,6 +61,7 @@ export function PokerTable({
   const [copied, setCopied] = useState(false);
   const [deckColorMode, setDeckColorMode] = useState<DeckColorMode>(() => loadDeckColorMode());
   const [isMyCardsHidden, setIsMyCardsHidden] = useState(false);
+  const [isRankingsOpen, setIsRankingsOpen] = useState(false);
   const [selectedPotIndex, setSelectedPotIndex] = useState(0);
 
   // Reset per-hand UI state when moving to a new hand
@@ -376,7 +379,10 @@ export function PokerTable({
 
           {/* Compact Blind & Hand Counter + Mode Pill */}
           <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-950/80 border border-emerald-700/50 text-[11px] font-semibold text-emerald-200 min-w-0 truncate">
-            <span className="truncate">블라인드 {compactBlindText}</span>
+            <span className="truncate">
+              <span className="hidden sm:inline">블라인드 </span>
+              {compactBlindText}
+            </span>
             <span
               className={`text-[9px] font-bold px-1 py-0.2 rounded shrink-0 ${
                 isOnlineMode
@@ -388,8 +394,17 @@ export function PokerTable({
             </span>
           </div>
 
-          {/* Right Utility Controls: 4-Color Deck Toggle (Online ONLY) + Sync + Leave */}
+          {/* Right Utility Controls: Hand Rankings (Both Modes) + 4-Color (Online ONLY) + Sync + Leave */}
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsRankingsOpen(true)}
+              title="텍사스 홀덤 족보집 보기"
+              className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-slate-900 border border-amber-500/45 text-[10px] font-bold text-amber-200 hover:border-amber-400 active:scale-95 touch-manipulation transition"
+            >
+              <BookOpen className="w-3 h-3 text-amber-300 shrink-0" />
+              <span>족보</span>
+            </button>
             {isOnlineMode && (
               <button
                 type="button"
@@ -709,6 +724,14 @@ export function PokerTable({
           />
         )}
       </footer>
+
+      {/* Interactive Hand Rankings Modal Overlay (does not unmount table or disrupt Realtime) */}
+      <HandRankingsModal
+        isOpen={isRankingsOpen}
+        onClose={() => setIsRankingsOpen(false)}
+        deckColorMode={isOnlineMode ? deckColorMode : '2color'}
+        currentHandRank={isOnlineMode && !effectiveMyCardsHidden ? liveMyHand?.rank ?? null : null}
+      />
     </div>
   );
 }
