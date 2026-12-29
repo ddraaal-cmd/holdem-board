@@ -39,7 +39,7 @@ export function WaitingLobby({
   const canStart = players.length >= 2 && players.length <= 8;
 
   return (
-    <div className="min-h-dvh flex flex-col max-w-md mx-auto px-4 pt-5 pb-8">
+    <div className="min-h-dvh flex flex-col max-w-md md:max-w-xl mx-auto px-4 pt-5 pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-8">
       {/* Top Bar */}
       <div className="flex items-center justify-between mb-5">
         <div className="flex items-center gap-2">

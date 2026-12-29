@@ -42,7 +42,7 @@ export function FinalStandings({
   }
 
   return (
-    <div className="min-h-dvh flex flex-col max-w-md mx-auto px-4 pt-8 pb-8">
+    <div className="min-h-dvh flex flex-col max-w-md md:max-w-xl mx-auto px-4 pt-8 pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-8">
       {/* Champion Banner */}
       <div className="text-center mb-6">
         <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-500/20 border-2 border-amber-400 shadow-lg shadow-amber-950/60 mb-3">

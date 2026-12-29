@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { Minus, Plus } from 'lucide-react';
 import type { ActionType, Player, Room } from '../types/game';
-import { getActionBounds } from '../lib/pokerEngine';
+import { getActionBounds, getBlindInfo } from '../lib/pokerEngine';
 
 interface ActionPanelProps {
   room: Room;
@@ -26,6 +27,7 @@ export function ActionPanel({
   );
 
   const bounds = me ? getActionBounds(room, me) : null;
+  const blind = getBlindInfo(room.hand_number);
   const [raiseOpen, setRaiseOpen] = useState(false);
   const [raiseAmount, setRaiseAmount] = useState(0);
 
@@ -39,7 +41,7 @@ export function ActionPanel({
 
   if (!me) {
     return (
-      <div className="rounded-2xl bg-slate-900/95 border border-slate-800 p-4 text-center text-sm text-slate-400">
+      <div className="rounded-2xl bg-slate-900/95 border border-slate-800 p-3.5 text-center text-sm text-slate-400">
         관전 중입니다.
       </div>
     );
@@ -47,7 +49,7 @@ export function ActionPanel({
 
   if (me.is_eliminated) {
     return (
-      <div className="rounded-2xl bg-slate-900/95 border border-slate-800 p-4 text-center text-sm text-slate-400">
+      <div className="rounded-2xl bg-slate-900/95 border border-slate-800 p-3.5 text-center text-sm text-slate-400">
         탈락했습니다 {me.finish_rank ? `(최종 ${me.finish_rank}위)` : ''} · 남은 경기를 관전 중입니다
       </div>
     );
@@ -64,27 +66,27 @@ export function ActionPanel({
     }
 
     return (
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <div className="text-center text-xs font-medium text-slate-400">{statusMsg}</div>
         <div className="grid grid-cols-3 gap-2 opacity-40 pointer-events-none select-none">
           <button
             type="button"
             disabled
-            className="py-3.5 rounded-2xl bg-slate-800 text-slate-400 font-bold text-sm"
+            className="min-h-[48px] py-3 rounded-2xl bg-slate-800 text-slate-400 font-bold text-sm touch-manipulation"
           >
             폴드
           </button>
           <button
             type="button"
             disabled
-            className="py-3.5 rounded-2xl bg-slate-800 text-slate-400 font-bold text-sm"
+            className="min-h-[48px] py-3 rounded-2xl bg-slate-800 text-slate-400 font-bold text-sm touch-manipulation"
           >
             체크 / 콜
           </button>
           <button
             type="button"
             disabled
-            className="py-3.5 rounded-2xl bg-slate-800 text-slate-400 font-bold text-sm"
+            className="min-h-[48px] py-3 rounded-2xl bg-slate-800 text-slate-400 font-bold text-sm touch-manipulation"
           >
             레이즈
           </button>
@@ -94,65 +96,109 @@ export function ActionPanel({
   }
 
   // Quick raise presets (Min, 1/2 Pot, Pot, All-in)
-  const clampRaise = (val: number) =>
-    Math.min(bounds.maxRaiseTo, Math.max(bounds.minRaiseTo, Math.round(val)));
+  const clampRaise = (val: number) => {
+    if (!Number.isFinite(val)) return bounds.minRaiseTo;
+    return Math.min(bounds.maxRaiseTo, Math.max(bounds.minRaiseTo, Math.round(val)));
+  };
 
+  const stepUnit = Math.max(5, blind.bb);
   const halfPotTarget = clampRaise(room.current_bet + Math.floor((room.pot + bounds.toCall) * 0.5));
   const fullPotTarget = clampRaise(room.current_bet + room.pot + bounds.toCall);
 
   const presets = [
     { label: 'Min', value: bounds.minRaiseTo },
-    { label: '1/2 Pot', value: halfPotTarget },
-    { label: 'Pot', value: fullPotTarget },
-    { label: 'All-in', value: bounds.maxRaiseTo },
+    { label: '1/2 팟', value: halfPotTarget },
+    { label: '팟', value: fullPotTarget },
+    { label: '올인', value: bounds.maxRaiseTo },
   ];
 
   const isAllInRaise = raiseAmount >= bounds.maxRaiseTo;
   const raiseVerb = room.current_bet === 0 ? '벳' : '레이즈';
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       {/* Turn Indicator */}
       <div className="flex items-center justify-between px-1">
-        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
           <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
           내 차례입니다!
         </span>
-        <span className="text-xs font-mono text-slate-300">
+        <span className="text-[11px] font-mono text-slate-300">
           내 칩 <strong className="text-emerald-300">{me.chips.toLocaleString()}</strong>
         </span>
       </div>
 
-      {/* Expandable Raise Controls */}
-      {raiseOpen && bounds.canRaise && (
-        <div className="rounded-2xl bg-slate-950/90 border border-amber-500/40 p-3.5 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-300">
-              {isAllInRaise ? '올인 금액' : `${raiseVerb} 금액`}
-            </span>
-            <span className="text-lg font-mono font-extrabold text-amber-300">
-              {raiseAmount.toLocaleString()}
-            </span>
+      {/* Expandable Raise Controls (replaces primary bar so confirm button always sits cleanly above Safe-Zone) */}
+      {raiseOpen && bounds.canRaise ? (
+        <div className="rounded-2xl bg-slate-950/95 border border-amber-500/45 p-2.5 space-y-2">
+          {/* Amount Input + Stepper (- / input / +) */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={raiseAmount <= bounds.minRaiseTo}
+              onClick={() => setRaiseAmount((prev) => clampRaise(prev - stepUnit))}
+              aria-label="금액 감소"
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-900 border border-slate-700 text-slate-200 flex items-center justify-center active:scale-95 disabled:opacity-35 touch-manipulation transition"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+
+            <div className="flex-1 flex items-center justify-between rounded-xl bg-slate-900 border border-amber-500/35 px-3 min-h-[44px]">
+              <span className="text-[11px] font-semibold text-slate-400 shrink-0">
+                {isAllInRaise ? '올인' : raiseVerb}
+              </span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={bounds.minRaiseTo}
+                max={bounds.maxRaiseTo}
+                step={5}
+                value={raiseAmount}
+                onChange={(e) => {
+                  const raw = Number(e.target.value);
+                  if (!Number.isNaN(raw)) {
+                    setRaiseAmount(raw);
+                  }
+                }}
+                onBlur={() => setRaiseAmount((prev) => clampRaise(prev))}
+                aria-label="레이즈 금액 입력"
+                className="w-24 bg-transparent text-right text-lg font-mono font-extrabold text-amber-300 focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={raiseAmount >= bounds.maxRaiseTo}
+              onClick={() => setRaiseAmount((prev) => clampRaise(prev + stepUnit))}
+              aria-label="금액 증가"
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-900 border border-slate-700 text-slate-200 flex items-center justify-center active:scale-95 disabled:opacity-35 touch-manipulation transition"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
           </div>
 
-          <input
-            type="range"
-            className="poker-slider w-full"
-            min={bounds.minRaiseTo}
-            max={bounds.maxRaiseTo}
-            step={5}
-            value={raiseAmount}
-            onChange={(e) => setRaiseAmount(clampRaise(Number(e.target.value)))}
-          />
+          {/* Slider */}
+          <div className="py-1">
+            <input
+              type="range"
+              className="poker-slider w-full touch-manipulation"
+              min={bounds.minRaiseTo}
+              max={bounds.maxRaiseTo}
+              step={5}
+              value={clampRaise(raiseAmount)}
+              onChange={(e) => setRaiseAmount(clampRaise(Number(e.target.value)))}
+            />
+          </div>
 
+          {/* Quick Bet Presets */}
           <div className="grid grid-cols-4 gap-1.5">
             {presets.map((preset) => (
               <button
                 key={preset.label}
                 type="button"
                 onClick={() => setRaiseAmount(preset.value)}
-                className={`py-2 rounded-xl text-xs font-bold border transition active:scale-95 ${
-                  raiseAmount === preset.value
+                className={`min-h-[44px] rounded-xl text-xs font-bold border transition active:scale-95 touch-manipulation ${
+                  clampRaise(raiseAmount) === preset.value
                     ? 'bg-amber-500/25 border-amber-400 text-amber-200'
                     : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
                 }`}
@@ -162,75 +208,72 @@ export function ActionPanel({
             ))}
           </div>
 
+          {/* Cancel & Confirm Raise */}
           <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => setRaiseOpen(false)}
-              className="py-3 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold"
+              className="min-h-[48px] rounded-2xl bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold active:scale-[0.98] touch-manipulation transition"
             >
               취소
             </button>
             <button
               type="button"
               disabled={isBusy}
-              onClick={() => onAction('raise', raiseAmount)}
-              className="col-span-2 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-amber-950/50 active:scale-[0.98] disabled:opacity-50"
+              onClick={() => void onAction('raise', clampRaise(raiseAmount))}
+              className="col-span-2 min-h-[48px] rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-amber-950/50 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
             >
               {isAllInRaise
-                ? `올인 (${raiseAmount.toLocaleString()})`
-                : `${raiseVerb} ${raiseAmount.toLocaleString()} 확정`}
+                ? `올인 (${bounds.maxRaiseTo.toLocaleString()})`
+                : `${raiseVerb} ${clampRaise(raiseAmount).toLocaleString()} 확정`}
             </button>
           </div>
         </div>
+      ) : (
+        /* Primary Thumb-Friendly Action Buttons */
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void onAction('fold')}
+            className="min-h-[50px] py-3 rounded-2xl bg-rose-950/80 hover:bg-rose-900/80 border border-rose-500/40 text-rose-200 font-bold text-base active:scale-[0.97] disabled:opacity-50 touch-manipulation transition"
+          >
+            폴드
+          </button>
+
+          {bounds.canCheck ? (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void onAction('check')}
+              className="min-h-[50px] py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/40 text-white font-bold text-base shadow-lg shadow-emerald-950/60 active:scale-[0.97] disabled:opacity-50 touch-manipulation transition"
+            >
+              체크
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void onAction('call')}
+              className="min-h-[50px] py-2.5 rounded-2xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/40 text-white font-bold text-sm leading-tight shadow-lg shadow-emerald-950/60 active:scale-[0.97] disabled:opacity-50 touch-manipulation transition flex flex-col items-center justify-center"
+            >
+              <span>{bounds.callAmount >= me.chips ? '올인 콜' : '콜'}</span>
+              <span className="text-xs font-mono text-emerald-100 mt-0.5">
+                {bounds.callAmount.toLocaleString()}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={isBusy || !bounds.canRaise}
+            onClick={() => setRaiseOpen(true)}
+            className="min-h-[50px] py-3 rounded-2xl font-bold text-base border bg-amber-500/90 hover:bg-amber-400 text-slate-950 border-amber-300/60 shadow-lg shadow-amber-950/50 active:scale-[0.97] disabled:opacity-35 touch-manipulation transition"
+          >
+            {raiseVerb}
+          </button>
+        </div>
       )}
-
-      {/* Primary Thumb-Friendly Action Buttons */}
-      <div className="grid grid-cols-3 gap-2.5">
-        <button
-          type="button"
-          disabled={isBusy}
-          onClick={() => onAction('fold')}
-          className="py-4 rounded-2xl bg-rose-950/80 hover:bg-rose-900/80 border border-rose-500/40 text-rose-200 font-bold text-base active:scale-[0.97] disabled:opacity-50 transition"
-        >
-          폴드
-        </button>
-
-        {bounds.canCheck ? (
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={() => onAction('check')}
-            className="py-4 rounded-2xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/40 text-white font-bold text-base shadow-lg shadow-emerald-950/60 active:scale-[0.97] disabled:opacity-50 transition"
-          >
-            체크
-          </button>
-        ) : (
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={() => onAction('call')}
-            className="py-4 rounded-2xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/40 text-white font-bold text-sm leading-tight shadow-lg shadow-emerald-950/60 active:scale-[0.97] disabled:opacity-50 transition flex flex-col items-center justify-center"
-          >
-            <span>{bounds.callAmount >= me.chips ? '올인 콜' : '콜'}</span>
-            <span className="text-xs font-mono text-emerald-100 mt-0.5">
-              {bounds.callAmount.toLocaleString()}
-            </span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          disabled={isBusy || !bounds.canRaise}
-          onClick={() => setRaiseOpen((prev) => !prev)}
-          className={`py-4 rounded-2xl font-bold text-base border active:scale-[0.97] disabled:opacity-35 transition ${
-            raiseOpen
-              ? 'bg-amber-400 text-slate-950 border-amber-300'
-              : 'bg-amber-500/90 hover:bg-amber-400 text-slate-950 border-amber-300/60 shadow-lg shadow-amber-950/50'
-          }`}
-        >
-          {raiseVerb}
-        </button>
-      </div>
     </div>
   );
 }

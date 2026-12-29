@@ -61,7 +61,7 @@ export function ShowdownPanel({
               key={p.id}
               type="button"
               onClick={() => toggleWinner(p.id)}
-              className={`flex items-center justify-between px-3 py-3 rounded-xl border text-left transition active:scale-[0.98] ${
+              className={`min-h-[48px] flex items-center justify-between px-3 py-2.5 rounded-xl border text-left transition active:scale-[0.98] touch-manipulation ${
                 isSelected
                   ? 'bg-amber-500/25 border-amber-400 text-amber-100'
                   : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-slate-500'
@@ -91,7 +91,7 @@ export function ShowdownPanel({
         type="button"
         disabled={isBusy || selectedIds.length === 0}
         onClick={() => onResolveShowdown(selectedIds)}
-        className="w-full py-4 rounded-2xl font-extrabold text-base bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 shadow-lg shadow-amber-950/60 disabled:opacity-40 active:scale-[0.99] transition"
+        className="w-full min-h-[48px] py-3.5 rounded-2xl font-extrabold text-base bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 shadow-lg shadow-amber-950/60 disabled:opacity-40 active:scale-[0.99] touch-manipulation transition"
       >
         {isBusy
           ? '팟 분배 중...'

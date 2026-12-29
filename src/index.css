@@ -9,6 +9,11 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  button,
+  input[type='range'] {
+    touch-action: manipulation;
+  }
+
   body {
     background:
       radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.14), transparent 55%),
@@ -78,6 +83,12 @@ input[type='range'].poker-slider::-moz-range-thumb {
 
 .active-turn-ring {
   animation: turnPulse 1.8s ease-in-out infinite;
+}
+
+/* Dynamic viewport height with progressive fallback for older browsers */
+.h-screen-dynamic {
+  height: 100vh;
+  height: 100dvh;
 }
 
 /* Playing card animations (pure CSS, lightweight for mobile) */
