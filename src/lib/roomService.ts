@@ -470,6 +470,10 @@ export async function fetchVisibleHoleCards(
   roomId: string,
   handNumber: number,
 ): Promise<PlayerHoleCards[]> {
+  if (!roomId || !Number.isInteger(handNumber) || handNumber < 1) {
+    return [];
+  }
+
   const client = requireClient();
   const { data, error } = await client
     .from('player_hole_cards')
@@ -481,7 +485,9 @@ export async function fetchVisibleHoleCards(
     throw error;
   }
 
-  return (data ?? []) as PlayerHoleCards[];
+  return ((data ?? []) as PlayerHoleCards[]).filter(
+    (row) => row.room_id === roomId && row.hand_number === handNumber,
+  );
 }
 
 // ----------------------------------------------------------------------------

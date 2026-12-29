@@ -134,6 +134,10 @@ export function useHoldemRoom() {
   const botTurnGuardRef = useRef<string | null>(null);
   const timeoutGuardKeyRef = useRef<string | null>(null);
   const autoNextHandGuardRef = useRef<string | null>(null);
+  const holeLoadedHandRef = useRef<{ handKey: string; hasMyCards: boolean }>({
+    handKey: '',
+    hasMyCards: false,
+  });
   const actionSubmittingRef = useRef(false);
   const enteringMatchedRoomRef = useRef(false);
   const roomChannelStatusRef = useRef<string>('INIT');
@@ -506,7 +510,17 @@ export function useHoldemRoom() {
     refreshActiveRankedRoom,
   ]);
 
-  // Online mode only: re-fetch visible hole cards (strictly via RLS) and current hand settlement
+  // Immediately wipe local hole card & settlement state the instant room or hand_number changes
+  // (prevents previous hand's revealed bot/opponent cards from lingering even for 1 frame)
+  useEffect(() => {
+    setHoleCardsByPlayerId({});
+    setCurrentSettlement(null);
+    setSettlementLoadedKey(null);
+    holeLoadedHandRef.current = { handKey: '', hasMyCards: false };
+  }, [room?.id, room?.hand_number]);
+
+  // Online mode only: fetch current-hand visible hole cards (strictly via RLS + hand_number)
+  // and current hand settlement, avoiding redundant mid-hand polls once own 2 cards are loaded
   useEffect(() => {
     let active = true;
 
@@ -516,27 +530,73 @@ export function useHoldemRoom() {
           setHoleCardsByPlayerId({});
           setCurrentSettlement(null);
           setSettlementLoadedKey(null);
+          holeLoadedHandRef.current = { handKey: '', hasMyCards: false };
         }
         return;
       }
 
-      const handKey = `${room.id}:${room.hand_number}`;
+      const targetRoomId = room.id;
+      const targetHandNumber = room.hand_number;
+      const handKey = `${targetRoomId}:${targetHandNumber}`;
+      const isShowdownOrFinished = room.street === 'showdown' || room.status === 'finished';
+
+      // During active preflop/flop/turn/river betting, once own 2 cards are loaded,
+      // no other cards can become visible until showdown — skip redundant polls
+      if (
+        !isShowdownOrFinished &&
+        holeLoadedHandRef.current.handKey === handKey &&
+        holeLoadedHandRef.current.hasMyCards
+      ) {
+        return;
+      }
 
       try {
         const [holeRows, settlementRow] = await Promise.all([
-          fetchVisibleHoleCards(room.id, room.hand_number),
-          fetchHandSettlement(room.id, room.hand_number),
+          fetchVisibleHoleCards(targetRoomId, targetHandNumber),
+          isShowdownOrFinished
+            ? fetchHandSettlement(targetRoomId, targetHandNumber)
+            : Promise.resolve(null),
         ]);
 
         if (!active) return;
 
-        const mapped: Record<string, PlayerHoleCards> = {};
-        for (const row of holeRows) {
-          mapped[row.player_id] = row;
+        // Discard stale async response if room/hand advanced while in-flight
+        const latestRoom = roomRef.current;
+        if (
+          !latestRoom ||
+          latestRoom.id !== targetRoomId ||
+          latestRoom.hand_number !== targetHandNumber
+        ) {
+          return;
         }
+
+        const currentUid = userIdRef.current;
+        const mapped: Record<string, PlayerHoleCards> = {};
+        let hasMyCards = false;
+        for (const row of holeRows) {
+          if (row.room_id !== targetRoomId || row.hand_number !== targetHandNumber) {
+            continue;
+          }
+          // Defense-in-depth on client: never accept unrevealed cards belonging to another player/bot
+          const isOwnCard = Boolean(currentUid && row.user_id === currentUid);
+          if (!isOwnCard && !row.is_revealed) {
+            continue;
+          }
+          mapped[row.player_id] = row;
+          if (isOwnCard && Array.isArray(row.cards) && row.cards.length === 2) {
+            hasMyCards = true;
+          }
+        }
+
+        holeLoadedHandRef.current = { handKey, hasMyCards };
         setHoleCardsByPlayerId(mapped);
-        setCurrentSettlement(settlementRow);
-        setSettlementLoadedKey(handKey);
+        if (isShowdownOrFinished) {
+          setCurrentSettlement(settlementRow);
+          setSettlementLoadedKey(handKey);
+        } else {
+          setCurrentSettlement(null);
+          setSettlementLoadedKey(null);
+        }
       } catch (err) {
         console.error('Failed to fetch online hand data:', err);
       }
