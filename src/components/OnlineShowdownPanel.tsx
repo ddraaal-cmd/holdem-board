@@ -119,7 +119,11 @@ export function OnlineShowdownPanel({
   }
 
   const data = settlement.result_json;
-  const nickByUserId = new Map<string, string>(players.map((p) => [p.user_id, p.nickname]));
+  const nickById = new Map<string, string>();
+  for (const p of players) {
+    nickById.set(p.id, p.nickname);
+    if (p.user_id) nickById.set(p.user_id, p.nickname);
+  }
   const uncalledEntries = Object.entries(data.uncalledRefunds ?? {}).filter(([, amt]) => amt > 0);
   const hasMultiplePots = data.potResults.length > 1;
 
@@ -128,7 +132,8 @@ export function OnlineShowdownPanel({
   const activeBestFive = new Set<string>();
   if (data.settlementType === 'showdown' && activePot) {
     for (const c of data.contenders) {
-      if (activeWinnerIds.has(c.userId)) {
+      const cKey = c.playerId ?? c.userId;
+      if (activeWinnerIds.has(cKey) || activeWinnerIds.has(c.userId)) {
         for (const card of c.bestFive) {
           activeBestFive.add(card);
         }
@@ -196,7 +201,7 @@ export function OnlineShowdownPanel({
                 <span className="font-bold text-emerald-200">{pot.potName}</span>
                 <span className="flex items-center gap-1">
                   {pot.winnerUserIds.map((uid) => {
-                    const name = nickByUserId.get(uid) ?? '플레이어';
+                    const name = nickById.get(uid) ?? '플레이어';
                     const amt = pot.payouts[uid] ?? 0;
                     const gotOddChip = pot.oddChipUserIds.includes(uid);
                     return (
@@ -222,7 +227,7 @@ export function OnlineShowdownPanel({
             <span className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-900/80 border border-slate-700/70 text-[10px] font-mono text-sky-300">
               <RotateCcw className="w-3 h-3" />
               {uncalledEntries
-                .map(([uid, amt]) => `${nickByUserId.get(uid) ?? '유저'} +${amt.toLocaleString()}`)
+                .map(([uid, amt]) => `${nickById.get(uid) ?? '유저'} +${amt.toLocaleString()}`)
                 .join(', ')}
             </span>
           )}
@@ -235,10 +240,12 @@ export function OnlineShowdownPanel({
           {data.settlementType === 'showdown' && data.contenders.length > 0 && (
             <div className="space-y-1">
               {data.contenders.map((c) => {
-                const isHighlightedWinner = activeWinnerIds.has(c.userId);
+                const cKey = c.playerId ?? c.userId;
+                const isHighlightedWinner =
+                  activeWinnerIds.has(cKey) || activeWinnerIds.has(c.userId);
                 return (
                   <div
-                    key={c.userId}
+                    key={cKey}
                     className={`flex items-center justify-between gap-2 text-xs py-0.5 px-1 rounded-lg ${
                       isHighlightedWinner ? 'bg-amber-500/10' : ''
                     }`}
@@ -288,7 +295,7 @@ export function OnlineShowdownPanel({
               </span>
               <span className="font-mono font-bold text-sky-300 truncate">
                 {uncalledEntries
-                  .map(([uid, amt]) => `${nickByUserId.get(uid) ?? '플레이어'} +${amt.toLocaleString()}`)
+                  .map(([uid, amt]) => `${nickById.get(uid) ?? '플레이어'} +${amt.toLocaleString()}`)
                   .join(' · ')}
               </span>
             </div>

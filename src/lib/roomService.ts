@@ -32,7 +32,9 @@ function normalizeRoom(raw: Room): Room {
     raw.finish_reason === 'normal' ||
     raw.finish_reason === 'forfeit_leave' ||
     raw.finish_reason === 'forfeit_afk' ||
-    raw.finish_reason === 'all_inactive'
+    raw.finish_reason === 'all_inactive' ||
+    raw.finish_reason === 'humans_eliminated' ||
+    raw.finish_reason === 'humans_left'
       ? raw.finish_reason
       : null;
 
@@ -57,12 +59,20 @@ function normalizeRoom(raw: Room): Room {
 }
 
 function normalizePlayer(raw: Player): Player {
+  const validBotStyle =
+    raw.bot_style === 'tight' || raw.bot_style === 'balanced' || raw.bot_style === 'aggressive'
+      ? raw.bot_style
+      : null;
+
   return {
     ...raw,
+    user_id: typeof raw.user_id === 'string' ? raw.user_id : null,
     consecutive_timeouts:
       typeof raw.consecutive_timeouts === 'number' ? raw.consecutive_timeouts : 0,
     is_sitting_out: Boolean(raw.is_sitting_out),
     has_left: Boolean(raw.has_left),
+    is_bot: Boolean(raw.is_bot),
+    bot_style: validBotStyle,
     lp_before: typeof raw.lp_before === 'number' ? raw.lp_before : null,
     lp_delta: typeof raw.lp_delta === 'number' ? raw.lp_delta : null,
     lp_after: typeof raw.lp_after === 'number' ? raw.lp_after : null,
@@ -463,7 +473,7 @@ export async function fetchVisibleHoleCards(
   const client = requireClient();
   const { data, error } = await client
     .from('player_hole_cards')
-    .select('room_id, hand_number, user_id, cards, is_revealed')
+    .select('room_id, hand_number, player_id, user_id, cards, is_revealed')
     .eq('room_id', roomId)
     .eq('hand_number', handNumber);
 
@@ -472,6 +482,63 @@ export async function fetchVisibleHoleCards(
   }
 
   return (data ?? []) as PlayerHoleCards[];
+}
+
+// ----------------------------------------------------------------------------
+// Step 3-4: Private Friendly Room AI Bot Invite / Remove / Server Turn RPCs
+// ----------------------------------------------------------------------------
+
+export async function addBotToRoom(roomId: string): Promise<Player> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('add_bot_to_room', {
+    p_room_id: roomId,
+  });
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  return normalizePlayer(data as Player);
+}
+
+export async function removeBotFromRoom(roomId: string, playerId: string): Promise<boolean> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('remove_bot_from_room', {
+    p_room_id: roomId,
+    p_player_id: playerId,
+  });
+
+  if (error) {
+    throw new Error(mapRpcError(error.message));
+  }
+
+  return Boolean((data as { removed?: boolean } | null)?.removed);
+}
+
+export async function executeBotTurn(
+  roomId: string,
+  expectedTurnPlayerId: string,
+  expectedHandNumber: number,
+  expectedStreet: Street,
+): Promise<{ status: string; action?: string; reason?: string }> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('execute_bot_turn', {
+    p_room_id: roomId,
+    p_expected_turn_player_id: expectedTurnPlayerId,
+    p_expected_hand_number: expectedHandNumber,
+    p_expected_street: expectedStreet,
+  });
+
+  if (error) {
+    throw new Error(mapRpcError(error.message));
+  }
+
+  const parsed = (data as { status?: string; action?: string; reason?: string } | null) ?? {};
+  return {
+    status: parsed.status ?? 'SKIPPED',
+    action: parsed.action,
+    reason: parsed.reason,
+  };
 }
 
 export async function revealShowdownCards(roomId: string): Promise<boolean> {
@@ -784,6 +851,10 @@ function mapRpcError(message?: string): string {
   if (message.includes('NOT_YOUR_TURN'))
     return '이미 차례가 지나갔거나 본인 차례가 아닙니다. 최신 상태로 동기화합니다.';
   if (message.includes('NOT_RANKED_ROOM')) return '랭크 게임 방이 아닙니다.';
+  if (message.includes('BOTS_NOT_ALLOWED'))
+    return 'AI 봇은 비공개 친선·연습방에서만 이용할 수 있습니다.';
+  if (message.includes('HOST_ONLY')) return '방장만 AI 봇을 초대하거나 제거할 수 있습니다.';
+  if (message.includes('BOT_NOT_FOUND')) return '제거할 AI 봇을 찾을 수 없습니다.';
   if (message.includes('NOT_ROOM_MEMBER')) return '이 방의 참가자가 아닙니다.';
   if (message.includes('NOT_ONLINE_MODE') || message.includes('OFFLINE_MODE_NOT_SUPPORTED'))
     return '공식 랭크 또는 친선·연습방에서만 서버 자동 정산을 호출할 수 있습니다.';

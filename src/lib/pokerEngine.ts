@@ -116,7 +116,7 @@ export function getSeatOrderFromLeftOfButton(players: Player[], dealerSeat: numb
   const sorted = sortBySeat(players);
   const afterDealer = sorted.filter((p) => p.seat_index > dealerSeat);
   const upToDealer = sorted.filter((p) => p.seat_index <= dealerSeat);
-  return [...afterDealer, ...upToDealer].map((p) => p.user_id);
+  return [...afterDealer, ...upToDealer].map((p) => p.user_id ?? p.id);
 }
 
 function cloneState(room: Room, players: Player[]): GameStateSnapshot {

@@ -40,7 +40,7 @@ import { ShowdownPanel } from './ShowdownPanel';
 interface PokerTableProps {
   room: Room;
   players: Player[];
-  holeCardsByUserId: Record<string, PlayerHoleCards>;
+  holeCardsByPlayerId: Record<string, PlayerHoleCards>;
   currentSettlement: HandSettlementRecord | null;
   serverClockOffsetMs: number;
   isSettlingOnline: boolean;
@@ -62,7 +62,7 @@ interface PokerTableProps {
 export function PokerTable({
   room,
   players,
-  holeCardsByUserId,
+  holeCardsByPlayerId,
   currentSettlement,
   serverClockOffsetMs,
   isSettlingOnline,
@@ -119,7 +119,7 @@ export function PokerTable({
     isOnlineMode && typeof room.turn_timer_seconds === 'number' && room.turn_timer_seconds > 0;
   const communityCards = room.community_cards ?? [];
 
-  const myHoleRow = me ? holeCardsByUserId[me.user_id] : undefined;
+  const myHoleRow = me ? holeCardsByPlayerId[me.id] : undefined;
   const myHoleCards = myHoleRow?.cards ?? [];
 
   // Showdown best-five highlight state (only active on online showdown settlement)
@@ -143,7 +143,8 @@ export function PokerTable({
     const bestFiveCards = new Set<string>();
 
     for (const c of result.contenders) {
-      if (winnerIds.has(c.userId)) {
+      const contenderKey = c.playerId ?? c.userId;
+      if (winnerIds.has(contenderKey) || winnerIds.has(c.userId)) {
         for (const code of c.bestFive) {
           bestFiveCards.add(code);
         }
@@ -157,13 +158,30 @@ export function PokerTable({
     };
   }, [isOnlineMode, currentSettlement, selectedPotIndex]);
 
-  const settlementHandNameByUserId = useMemo(
-    () =>
-      new Map<string, string>(
-        (currentSettlement?.result_json.contenders ?? []).map((c) => [c.userId, c.handName]),
-      ),
-    [currentSettlement],
-  );
+  const settlementHandNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of currentSettlement?.result_json.contenders ?? []) {
+      if (c.playerId) map.set(c.playerId, c.handName);
+      map.set(c.userId, c.handName);
+    }
+    return map;
+  }, [currentSettlement]);
+
+  const isPlayerHighlightedWinner = (player: Player): boolean => {
+    if (!showdownHighlight.isActive) return false;
+    return (
+      showdownHighlight.winnerIds.has(player.id) ||
+      (player.user_id !== null && showdownHighlight.winnerIds.has(player.user_id))
+    );
+  };
+
+  const getSettlementHandName = (player: Player): string | undefined => {
+    if (!isOnlineMode) return undefined;
+    return (
+      settlementHandNameById.get(player.id) ??
+      (player.user_id !== null ? settlementHandNameById.get(player.user_id) : undefined)
+    );
+  };
 
   // Real-time live hand rank hint for my own cards (Flop ~ River, read-only evaluateHand)
   const liveMyHand = useMemo(() => {
@@ -355,9 +373,9 @@ export function PokerTable({
     ? `${blind.sb}/${blind.bb} · MAX`
     : `${blind.sb}/${blind.bb} · ${blind.handInLevel}/${blind.handsPerLevel}`;
 
-  const getPlayerCardHighlight = (userId: string, cardCode: string): PlayingCardHighlight => {
+  const getPlayerCardHighlight = (player: Player, cardCode: string): PlayingCardHighlight => {
     if (!showdownHighlight.isActive) return 'none';
-    if (showdownHighlight.winnerIds.has(userId) && showdownHighlight.bestFiveCards.has(cardCode)) {
+    if (isPlayerHighlightedWinner(player) && showdownHighlight.bestFiveCards.has(cardCode)) {
       return 'winner';
     }
     return 'dimmed';
@@ -408,12 +426,11 @@ export function PokerTable({
   const renderSeatCard = (p: Player, variant: 'normal' | 'slim') => {
     const isTurn = room.current_turn_seat === p.seat_index && room.street !== 'showdown';
     const isMe = me?.id === p.id;
-    const isRoomHost = p.user_id === room.host_user_id;
+    const isRoomHost = !p.is_bot && p.user_id === room.host_user_id;
     const isDealer = roles.dealerSeat === p.seat_index && !p.is_eliminated;
     const isSb = roles.sbSeat === p.seat_index && !p.is_eliminated;
     const isBb = roles.bbSeat === p.seat_index && !p.is_eliminated;
-    const isHighlightedWinnerSeat =
-      showdownHighlight.isActive && showdownHighlight.winnerIds.has(p.user_id);
+    const isHighlightedWinnerSeat = isPlayerHighlightedWinner(p);
 
     let cardStyle = 'bg-slate-900/85 border-slate-800';
     if (p.is_eliminated && !isHighlightedWinnerSeat) {
@@ -430,10 +447,10 @@ export function PokerTable({
       cardStyle = 'bg-slate-900/95 border-emerald-600/60';
     }
 
-    const holeRow = holeCardsByUserId[p.user_id];
+    const holeRow = holeCardsByPlayerId[p.id];
     const showSeatHoleCards = isOnlineMode && (!p.is_eliminated || holeRow?.is_revealed === true);
     const seatCardSize = variant === 'slim' ? 'xs' : 'sm';
-    const showdownHandName = isOnlineMode ? settlementHandNameByUserId.get(p.user_id) : undefined;
+    const showdownHandName = getSettlementHandName(p);
 
     const statusBadge = p.is_eliminated ? (
       <span className="font-bold text-slate-400">
@@ -445,6 +462,10 @@ export function PokerTable({
       <span className="font-bold px-1 py-0.2 rounded bg-rose-500/20 text-rose-300">이탈</span>
     ) : isOnlineMode && p.is_sitting_out ? (
       <span className="font-bold px-1 py-0.2 rounded bg-amber-500/20 text-amber-300">자리 비움</span>
+    ) : isTurn && p.is_bot ? (
+      <span className="inline-flex items-center gap-1 font-extrabold text-sky-300 animate-pulse">
+        <span>생각 중...</span>
+      </span>
     ) : isTurn ? (
       <span className="inline-flex items-center gap-0.5 font-extrabold text-amber-300">
         <span>차례</span>
@@ -482,7 +503,7 @@ export function PokerTable({
                 variant="face"
                 size={seatCardSize}
                 deckColorMode={deckColorMode}
-                highlight={getPlayerCardHighlight(p.user_id, code)}
+                highlight={getPlayerCardHighlight(p, code)}
                 animate="flip"
                 animationDelayMs={idx * 65}
               />
@@ -529,10 +550,15 @@ export function PokerTable({
           key={p.id}
           className={`relative rounded-xl border px-1.5 py-1.5 transition-all ${cardStyle}`}
         >
-          {/* Line 1: Name + Role Badges */}
+          {/* Line 1: Name + AI Badge + Role Badges */}
           <div className="flex items-center justify-between gap-0.5">
             <div className="flex items-center gap-0.5 min-w-0">
               <span className="text-[11px] font-bold text-slate-100 truncate">{p.nickname}</span>
+              {p.is_bot && (
+                <span className="px-1 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 text-[8px] font-extrabold shrink-0">
+                  AI
+                </span>
+              )}
               {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
             </div>
             <div className="flex items-center gap-0.5 shrink-0">
@@ -593,12 +619,17 @@ export function PokerTable({
         key={p.id}
         className={`relative rounded-xl border px-2 py-1.5 transition-all ${cardStyle}`}
       >
-        {/* Line 1: Name + Role Badges */}
+        {/* Line 1: Name + AI Badge + Role Badges */}
         <div className="flex items-center justify-between gap-1">
           <div className="flex items-center gap-0.5 min-w-0">
             <span className="text-[11px] sm:text-xs font-bold text-slate-100 truncate">
               {p.nickname}
             </span>
+            {p.is_bot && (
+              <span className="px-1 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 text-[8px] font-extrabold shrink-0">
+                AI
+              </span>
+            )}
             {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
             {isMe && (
               <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
@@ -669,9 +700,9 @@ export function PokerTable({
     const isDealer = roles.dealerSeat === me.seat_index && !me.is_eliminated;
     const isSb = roles.sbSeat === me.seat_index && !me.is_eliminated;
     const isBb = roles.bbSeat === me.seat_index && !me.is_eliminated;
-    const isMyWin = showdownHighlight.isActive && showdownHighlight.winnerIds.has(me.user_id);
+    const isMyWin = isPlayerHighlightedWinner(me);
 
-    const myShowdownHandName = settlementHandNameByUserId.get(me.user_id);
+    const myShowdownHandName = getSettlementHandName(me);
     const displayHandName = showdownHighlight.isActive
       ? myShowdownHandName
       : !effectiveMyCardsHidden
@@ -711,7 +742,7 @@ export function PokerTable({
                 size="lg"
                 deckColorMode={deckColorMode}
                 highlight={
-                  effectiveMyCardsHidden ? 'none' : getPlayerCardHighlight(me.user_id, code)
+                  effectiveMyCardsHidden ? 'none' : getPlayerCardHighlight(me, code)
                 }
                 animate={effectiveMyCardsHidden ? 'none' : 'deal'}
                 animationDelayMs={idx * 65}

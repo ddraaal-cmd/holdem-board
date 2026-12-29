@@ -22,12 +22,14 @@ import {
   prepareAllInRunoutReveal,
 } from '../lib/onlineShowdownService';
 import {
+  addBotToRoom,
   autoStartNextHand,
   commitGameState,
   createRoom,
   dealCommunityCards,
   dealOnlineHand,
   ensurePlayerProfile,
+  executeBotTurn,
   fetchActiveRankedRoom,
   fetchHandSettlement,
   fetchMyProfile,
@@ -42,6 +44,7 @@ import {
   leaveRankedQueue,
   leaveWaitingRoom,
   rejoinRankedRoom,
+  removeBotFromRoom,
   setPlayerSitOut,
   triggerTurnTimeout,
   updateNickname,
@@ -102,7 +105,7 @@ async function runOnlineDealingForTransition(
 export function useHoldemRoom() {
   const [room, setRoom] = useState<Room | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
-  const [holeCardsByUserId, setHoleCardsByUserId] = useState<Record<string, PlayerHoleCards>>({});
+  const [holeCardsByPlayerId, setHoleCardsByPlayerId] = useState<Record<string, PlayerHoleCards>>({});
   const [currentSettlement, setCurrentSettlement] = useState<HandSettlementRecord | null>(null);
   const [settlementLoadedKey, setSettlementLoadedKey] = useState<string | null>(null);
   const [myProfile, setMyProfile] = useState<PlayerProfile | null>(null);
@@ -128,6 +131,7 @@ export function useHoldemRoom() {
   const playersRef = useRef<Player[]>([]);
   const userIdRef = useRef<string | null>(null);
   const orchestratorStepRef = useRef<string | null>(null);
+  const botTurnGuardRef = useRef<string | null>(null);
   const timeoutGuardKeyRef = useRef<string | null>(null);
   const autoNextHandGuardRef = useRef<string | null>(null);
   const actionSubmittingRef = useRef(false);
@@ -145,7 +149,7 @@ export function useHoldemRoom() {
         clearStoredSession();
         setRoom(null);
         setPlayers([]);
-        setHoleCardsByUserId({});
+        setHoleCardsByPlayerId({});
         setCurrentSettlement(null);
         setSettlementLoadedKey(null);
         return;
@@ -195,8 +199,10 @@ export function useHoldemRoom() {
         }
 
         const currentUid = userIdRef.current;
-        const mySeat = currentUid ? snap.players.find((p) => p.user_id === currentUid) : null;
-        if (mySeat) {
+        const mySeat = currentUid
+          ? snap.players.find((p) => !p.is_bot && p.user_id === currentUid)
+          : null;
+        if (mySeat && mySeat.user_id) {
           saveStoredSession({
             roomCode: snap.room.code,
             nickname: mySeat.nickname,
@@ -213,7 +219,7 @@ export function useHoldemRoom() {
         setActiveRankedRoom(null);
         setCurrentSettlement(null);
         setSettlementLoadedKey(null);
-        setHoleCardsByUserId({});
+        setHoleCardsByPlayerId({});
         setRoom(snap.room);
         setPlayers(snap.players);
         setSyncTick((t) => t + 1);
@@ -507,7 +513,7 @@ export function useHoldemRoom() {
     async function loadOnlineHandData() {
       if (!room || room.game_mode !== 'online' || room.hand_number < 1 || room.status === 'waiting') {
         if (active) {
-          setHoleCardsByUserId({});
+          setHoleCardsByPlayerId({});
           setCurrentSettlement(null);
           setSettlementLoadedKey(null);
         }
@@ -526,9 +532,9 @@ export function useHoldemRoom() {
 
         const mapped: Record<string, PlayerHoleCards> = {};
         for (const row of holeRows) {
-          mapped[row.user_id] = row;
+          mapped[row.player_id] = row;
         }
-        setHoleCardsByUserId(mapped);
+        setHoleCardsByPlayerId(mapped);
         setCurrentSettlement(settlementRow);
         setSettlementLoadedKey(handKey);
       } catch (err) {
@@ -606,7 +612,7 @@ export function useHoldemRoom() {
     // Scenario C: All-In Runout (2+ contenders, < 5 community cards)
     if (communityCount < 5) {
       const allContendersRevealed = contenders.every(
-        (c) => holeCardsByUserId[c.user_id]?.is_revealed === true,
+        (c) => holeCardsByPlayerId[c.id]?.is_revealed === true,
       );
 
       if (!allContendersRevealed) {
@@ -696,9 +702,81 @@ export function useHoldemRoom() {
   }, [
     room,
     players,
-    holeCardsByUserId,
+    holeCardsByPlayerId,
     currentSettlement,
     settlementLoadedKey,
+    isHost,
+    syncByRoomId,
+  ]);
+
+  // Private Friendly Practice Room ONLY: natural 1.0~1.8s server AI bot turn trigger
+  useEffect(() => {
+    if (!room || room.game_mode !== 'online' || room.is_ranked) return;
+    if (room.status !== 'playing' || room.street === 'showdown' || room.current_turn_seat === null) {
+      return;
+    }
+
+    const activeBot = players.find(
+      (p) =>
+        p.seat_index === room.current_turn_seat &&
+        p.is_bot &&
+        !p.is_eliminated &&
+        !p.is_folded &&
+        !p.is_all_in,
+    );
+
+    if (!activeBot) return;
+
+    const guardKey = `${room.id}:${room.hand_number}:${room.street}:${room.version}:${activeBot.id}`;
+    if (botTurnGuardRef.current === guardKey) return;
+
+    // Host triggers after a natural 1.0~1.75s thinking pause; other human clients act as fallback
+    const delayMs = isHost
+      ? 1000 + Math.floor(Math.random() * 750)
+      : 2200 + Math.floor(Math.random() * 350);
+
+    const timer = window.setTimeout(() => {
+      const latestRoom = roomRef.current;
+      if (
+        !latestRoom ||
+        latestRoom.id !== room.id ||
+        latestRoom.status !== 'playing' ||
+        latestRoom.street !== room.street ||
+        latestRoom.hand_number !== room.hand_number ||
+        latestRoom.current_turn_seat !== activeBot.seat_index
+      ) {
+        return;
+      }
+
+      botTurnGuardRef.current = guardKey;
+      void executeBotTurn(
+        latestRoom.id,
+        activeBot.id,
+        latestRoom.hand_number,
+        latestRoom.street,
+      )
+        .catch((err) => {
+          console.error('Bot turn execution error:', err);
+        })
+        .finally(() => {
+          if (botTurnGuardRef.current === guardKey) {
+            botTurnGuardRef.current = null;
+          }
+          void syncByRoomId(latestRoom.id);
+        });
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    room?.id,
+    room?.game_mode,
+    room?.is_ranked,
+    room?.status,
+    room?.street,
+    room?.hand_number,
+    room?.current_turn_seat,
+    room?.version,
+    players,
     isHost,
     syncByRoomId,
   ]);
@@ -752,13 +830,15 @@ export function useHoldemRoom() {
     setIsBusy(true);
     try {
       const { room: createdRoom, player, profile } = await createRoom(nickname, gameMode);
-      setUserId(player.user_id);
+      if (player.user_id) {
+        setUserId(player.user_id);
+        saveStoredSession({
+          roomCode: createdRoom.code,
+          nickname: player.nickname,
+          userId: player.user_id,
+        });
+      }
       if (profile) setMyProfile(profile);
-      saveStoredSession({
-        roomCode: createdRoom.code,
-        nickname: player.nickname,
-        userId: player.user_id,
-      });
       const snap = await fetchRoomSnapshotById(createdRoom.id);
       if (snap) {
         setRoom(snap.room);
@@ -877,13 +957,15 @@ export function useHoldemRoom() {
     setIsBusy(true);
     try {
       const { room: joinedRoom, player, profile } = await joinRoomByCode(code, nickname);
-      setUserId(player.user_id);
+      if (player.user_id) {
+        setUserId(player.user_id);
+        saveStoredSession({
+          roomCode: joinedRoom.code,
+          nickname: player.nickname,
+          userId: player.user_id,
+        });
+      }
       if (profile) setMyProfile(profile);
-      saveStoredSession({
-        roomCode: joinedRoom.code,
-        nickname: player.nickname,
-        userId: player.user_id,
-      });
       const snap = await fetchRoomSnapshotById(joinedRoom.id);
       if (snap) {
         setRoom(snap.room);
@@ -898,6 +980,55 @@ export function useHoldemRoom() {
       setIsBusy(false);
     }
   }, []);
+
+  const handleAddBot = useCallback(async () => {
+    const currentRoom = roomRef.current;
+    if (
+      !currentRoom ||
+      currentRoom.status !== 'waiting' ||
+      currentRoom.game_mode !== 'online' ||
+      currentRoom.is_ranked
+    ) {
+      return;
+    }
+
+    setError(null);
+    setIsBusy(true);
+    try {
+      await addBotToRoom(currentRoom.id);
+      await syncByRoomId(currentRoom.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'AI 봇 초대에 실패했습니다.');
+    } finally {
+      setIsBusy(false);
+    }
+  }, [syncByRoomId]);
+
+  const handleRemoveBot = useCallback(
+    async (playerId: string) => {
+      const currentRoom = roomRef.current;
+      if (
+        !currentRoom ||
+        currentRoom.status !== 'waiting' ||
+        currentRoom.game_mode !== 'online' ||
+        currentRoom.is_ranked
+      ) {
+        return;
+      }
+
+      setError(null);
+      setIsBusy(true);
+      try {
+        await removeBotFromRoom(currentRoom.id, playerId);
+        await syncByRoomId(currentRoom.id);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'AI 봇 제거에 실패했습니다.');
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [syncByRoomId],
+  );
 
   const handleStartGame = useCallback(async () => {
     const currentRoom = roomRef.current;
@@ -1009,7 +1140,7 @@ export function useHoldemRoom() {
       const committedRoom = { ...next.room, version: newVersion };
       setCurrentSettlement(null);
       setSettlementLoadedKey(null);
-      setHoleCardsByUserId({});
+      setHoleCardsByPlayerId({});
       setRoom(committedRoom);
       setPlayers(next.players);
 
@@ -1047,7 +1178,7 @@ export function useHoldemRoom() {
         if (res.started) {
           setCurrentSettlement(null);
           setSettlementLoadedKey(null);
-          setHoleCardsByUserId({});
+          setHoleCardsByPlayerId({});
         }
       } catch (err) {
         console.error('Auto start next hand error:', err);
@@ -1148,18 +1279,18 @@ export function useHoldemRoom() {
     clearStoredSession();
     setRoom(null);
     setPlayers([]);
-    setHoleCardsByUserId({});
+    setHoleCardsByPlayerId({});
     setCurrentSettlement(null);
     setSettlementLoadedKey(null);
     void refreshMyProfile();
   }, [userId, refreshMyProfile]);
 
-  const me = players.find((p) => p.user_id === userId) ?? null;
+  const me = players.find((p) => !p.is_bot && p.user_id === userId) ?? null;
 
   return {
     room,
     players,
-    holeCardsByUserId,
+    holeCardsByPlayerId,
     currentSettlement,
     myProfile,
     activeRankedRoom,
@@ -1178,6 +1309,8 @@ export function useHoldemRoom() {
     updateNickname: handleUpdateNickname,
     createRoom: handleCreateRoom,
     joinRoom: handleJoinRoom,
+    addBot: handleAddBot,
+    removeBot: handleRemoveBot,
     joinRankedQueue: handleJoinRankedQueue,
     cancelRankedQueue: handleCancelRankedQueue,
     rejoinActiveRankedRoom: handleRejoinActiveRankedRoom,

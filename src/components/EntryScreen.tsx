@@ -343,18 +343,21 @@ export function EntryScreen({
               친선 · 연습방
             </h2>
             <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-              친구를 코드로 초대해 부담 없이 6-Max를 연습하세요.
+              친구를 초대하거나, 혼자 방을 만들어 AI 봇과 6-Max를 연습하세요.
             </p>
           </div>
         </div>
 
-        {/* Tier 2 Badges (Calm Gray LP-Exempt Contrast) */}
+        {/* Tier 2 Badges (Calm Gray LP-Exempt Contrast + AI Bot Invite Highlight) */}
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="px-2 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-[10px] font-semibold text-slate-300">
             2~6인
           </span>
           <span className="px-2 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-[10px] font-semibold text-slate-300">
             코드 초대
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/45 text-[10px] font-bold text-sky-200">
+            AI 봇 초대 가능
           </span>
           <span className="px-2 py-0.5 rounded-full bg-slate-800/95 border border-slate-600/80 text-[10px] font-bold text-slate-400">
             LP 미반영
@@ -396,10 +399,7 @@ export function EntryScreen({
         </div>
 
         {friendlyTab === 'create' ? (
-          <div className="space-y-2">
-            <div className="text-[11px] text-slate-400 px-0.5">
-              자동 카드 딜링 · 25초 턴 타이머 자동 적용 · 최대 6인
-            </div>
+          <div className="space-y-1.5">
             <button
               type="button"
               disabled={isBusy || !isSupabaseConfigured}
@@ -408,6 +408,9 @@ export function EntryScreen({
             >
               {isBusy ? '연결 중...' : '친선방 만들기'}
             </button>
+            <p className="text-[11px] text-slate-400 px-0.5 leading-snug">
+              혼자 방을 만든 뒤 대기실에서 AI 봇을 초대해 바로 연습할 수 있어요.
+            </p>
           </div>
         ) : (
           <form onSubmit={handleFriendlyJoinSubmit} className="flex items-stretch gap-2">

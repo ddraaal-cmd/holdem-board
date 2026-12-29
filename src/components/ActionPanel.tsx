@@ -105,11 +105,20 @@ export function ActionPanel({
   }
 
   if (!isMyTurn || !bounds) {
-    let statusMsg = currentTurnPlayer
-      ? `${currentTurnPlayer.nickname}님의 차례입니다...`
+    const turnLabel = currentTurnPlayer
+      ? currentTurnPlayer.is_bot
+        ? `${currentTurnPlayer.nickname} 생각 중...`
+        : `${currentTurnPlayer.nickname}님의 차례입니다...`
       : '다음 진행을 기다리는 중...';
+    let statusMsg = turnLabel;
     if (me.is_folded) {
-      statusMsg = `이번 핸드 폴드 · ${currentTurnPlayer ? `${currentTurnPlayer.nickname}님 차례` : '진행 중'}`;
+      statusMsg = `이번 핸드 폴드 · ${
+        currentTurnPlayer
+          ? currentTurnPlayer.is_bot
+            ? `${currentTurnPlayer.nickname} 생각 중...`
+            : `${currentTurnPlayer.nickname}님 차례`
+          : '진행 중'
+      }`;
     } else if (me.is_all_in) {
       statusMsg = '올인 상태입니다 · 쇼다운 대기 중';
     }

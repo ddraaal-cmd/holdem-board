@@ -114,12 +114,22 @@ export function FinalStandings({
             className:
               'bg-amber-500/20 border-amber-400/60 text-amber-200 shadow-sm shadow-amber-950/50',
           }
-        : isOnlineMode && room.finish_reason === 'all_inactive'
+        : isOnlineMode && room.finish_reason === 'humans_eliminated'
           ? {
-              label: '전원 자리비움 종료 (보유 칩 순위)',
-              className: 'bg-slate-800/90 border-slate-600/70 text-slate-200',
+              label: '모든 플레이어 탈락으로 연습 게임이 종료되었습니다.',
+              className: 'bg-sky-950/80 border-sky-400/55 text-sky-200',
             }
-          : null;
+          : isOnlineMode && room.finish_reason === 'humans_left'
+            ? {
+                label: '모든 플레이어 퇴장으로 연습 게임이 종료되었습니다.',
+                className: 'bg-slate-800/90 border-slate-600/70 text-slate-200',
+              }
+            : isOnlineMode && room.finish_reason === 'all_inactive'
+              ? {
+                  label: '전원 자리비움 종료 (보유 칩 순위)',
+                  className: 'bg-slate-800/90 border-slate-600/70 text-slate-200',
+                }
+              : null;
 
   // Check if any rank is shared (relevant for friendly / offline simultaneous bust-outs)
   const rankCounts = new Map<number, number>();
@@ -249,13 +259,14 @@ export function FinalStandings({
               <div className="space-y-1 pt-1 border-t border-slate-800">
                 {lastSettlement.result_json.contenders.map((c) => {
                   const deckMode = loadDeckColorMode();
+                  const cKey = c.playerId ?? c.userId;
                   return (
-                    <div key={c.userId} className="flex items-center justify-between gap-2">
+                    <div key={cKey} className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <div className="flex items-center gap-1 shrink-0">
                           {c.cards.map((code, idx) => (
                             <PlayingCard
-                              key={`${c.userId}-${idx}-${code}`}
+                              key={`${cKey}-${idx}-${code}`}
                               code={code}
                               size="xs"
                               deckColorMode={deckMode}
@@ -325,6 +336,11 @@ export function FinalStandings({
                       <span className="font-bold text-xs sm:text-sm text-slate-100 truncate">
                         {p.nickname}
                       </span>
+                      {p.is_bot && (
+                        <span className="text-[9px] font-extrabold px-1 py-0.5 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 shrink-0">
+                          AI
+                        </span>
+                      )}
                       {isFirst && <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
                       {isMe && (
                         <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 shrink-0">

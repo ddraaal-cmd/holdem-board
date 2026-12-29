@@ -8,7 +8,15 @@ export type CommunityStreet = 'flop' | 'turn' | 'river';
 
 export type ActionType = 'fold' | 'check' | 'call' | 'raise';
 
-export type FinishReason = 'normal' | 'forfeit_leave' | 'forfeit_afk' | 'all_inactive';
+export type FinishReason =
+  | 'normal'
+  | 'forfeit_leave'
+  | 'forfeit_afk'
+  | 'all_inactive'
+  | 'humans_eliminated'
+  | 'humans_left';
+
+export type BotStyle = 'tight' | 'balanced' | 'aggressive';
 
 export interface Room {
   id: string;
@@ -41,7 +49,8 @@ export interface Room {
 export interface PlayerHoleCards {
   room_id: string;
   hand_number: number;
-  user_id: string;
+  player_id: string;
+  user_id: string | null;
   cards: string[];
   is_revealed: boolean;
 }
@@ -49,6 +58,7 @@ export interface PlayerHoleCards {
 export type SettlementType = 'fold_win' | 'showdown';
 
 export interface ShowdownContenderSummary {
+  playerId?: string;
   userId: string;
   nickname: string;
   cards: string[];
@@ -91,7 +101,7 @@ export interface HandSettlementRecord {
 export interface Player {
   id: string;
   room_id: string;
-  user_id: string;
+  user_id: string | null;
   nickname: string;
   seat_index: number;
   chips: number;
@@ -106,6 +116,8 @@ export interface Player {
   consecutive_timeouts: number;
   is_sitting_out: boolean;
   has_left: boolean;
+  is_bot: boolean;
+  bot_style: BotStyle | null;
   lp_before: number | null;
   lp_delta: number | null;
   lp_after: number | null;

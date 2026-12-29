@@ -11,7 +11,7 @@ export function App() {
   const {
     room,
     players,
-    holeCardsByUserId,
+    holeCardsByPlayerId,
     currentSettlement,
     myProfile,
     activeRankedRoom,
@@ -28,6 +28,8 @@ export function App() {
     updateNickname,
     createRoom,
     joinRoom,
+    addBot,
+    removeBot,
     joinRankedQueue,
     cancelRankedQueue,
     rejoinActiveRankedRoom,
@@ -91,6 +93,8 @@ export function App() {
         isHost={isHost}
         isBusy={isBusy}
         error={error}
+        onAddBot={addBot}
+        onRemoveBot={removeBot}
         onStartGame={startGame}
         onLeaveRoom={leaveRoom}
       />
@@ -116,7 +120,7 @@ export function App() {
     <PokerTable
       room={room}
       players={players}
-      holeCardsByUserId={holeCardsByUserId}
+      holeCardsByPlayerId={holeCardsByPlayerId}
       currentSettlement={currentSettlement}
       serverClockOffsetMs={serverClockOffsetMs}
       isSettlingOnline={isSettlingOnline}

@@ -22,22 +22,25 @@ interface DbRoom {
 interface DbPlayer {
   id: string;
   room_id: string;
-  user_id: string;
+  user_id: string | null;
   nickname: string;
   seat_index: number;
   chips: number;
   total_hand_bet: number;
   is_folded: boolean;
   is_eliminated: boolean;
+  is_bot: boolean;
 }
 
 interface DbHoleCardRow {
-  user_id: string;
+  player_id: string;
+  user_id: string | null;
   cards: string[];
   is_revealed: boolean;
 }
 
 interface ShowdownContenderSummary {
+  playerId: string;
   userId: string;
   nickname: string;
   cards: string[];
@@ -84,12 +87,13 @@ function jsonResponse(body: unknown, status = 200): Response {
 /**
  * Computes seat order clockwise starting strictly to the left of `dealerSeat`,
  * ending with `dealerSeat` last (3+ players: SB->BB->...->BTN, Heads-up: BB->BTN(SB)).
+ * Uses `players.id` so both human players and AI bots (user_id IS NULL) are uniquely identified.
  */
 function getSeatOrderFromLeftOfButton(players: DbPlayer[], dealerSeat: number): string[] {
   const sorted = [...players].sort((a, b) => a.seat_index - b.seat_index);
   const afterDealer = sorted.filter((p) => p.seat_index > dealerSeat);
   const upToDealer = sorted.filter((p) => p.seat_index <= dealerSeat);
-  return [...afterDealer, ...upToDealer].map((p) => p.user_id);
+  return [...afterDealer, ...upToDealer].map((p) => p.id);
 }
 
 function mapPotResultsWithOddChips(dist: PotDistributionResult): SettlementPotSummary[] {
@@ -280,7 +284,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     const { data: playersData, error: playersError } = await adminClient
       .from('players')
-      .select('id, room_id, user_id, nickname, seat_index, chips, total_hand_bet, is_folded, is_eliminated')
+      .select('id, room_id, user_id, nickname, seat_index, chips, total_hand_bet, is_folded, is_eliminated, is_bot')
       .eq('room_id', roomId)
       .order('seat_index', { ascending: true });
 
@@ -325,14 +329,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const contributions: PlayerContribution[] = players
       .filter((p) => !p.is_eliminated || p.total_hand_bet > 0)
       .map((p) => ({
-        userId: p.user_id,
+        userId: p.id,
         totalContributed: p.total_hand_bet,
         isFolded: p.is_eliminated || p.is_folded,
       }));
 
     const seatOrderFromLeftOfButton = getSeatOrderFromLeftOfButton(players, room.dealer_seat);
     const communityCards = Array.isArray(room.community_cards) ? room.community_cards : [];
-    const nickByUserId = new Map<string, string>(players.map((p) => [p.user_id, p.nickname]));
+    const nickByPlayerId = new Map<string, string>(players.map((p) => [p.id, p.nickname]));
 
     let settlementType: 'fold_win' | 'showdown';
     let dist: PotDistributionResult;
@@ -350,8 +354,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
       });
 
       const soleWinner = contenders[0];
-      const wonPotAmount = dist.payouts[soleWinner.user_id] ?? 0;
-      const uncalled = dist.uncalledRefunds[soleWinner.user_id] ?? 0;
+      const wonPotAmount = dist.payouts[soleWinner.id] ?? 0;
+      const uncalled = dist.uncalledRefunds[soleWinner.id] ?? 0;
       const summaryText =
         uncalled > 0
           ? `${soleWinner.nickname} 전원 폴드 승리 (팟 ${wonPotAmount.toLocaleString()} + 반환 ${uncalled.toLocaleString()})`
@@ -376,15 +380,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
 
       settlementType = 'showdown';
-      const contenderUserIds = contenders.map((c) => c.user_id);
+      const contenderPlayerIds = contenders.map((c) => c.id);
 
-      // Reveal strictly non-folded contenders ONLY (folded players' hole cards stay hidden forever)
+      // Reveal strictly non-folded contenders ONLY (folded humans & bots stay hidden forever)
       const { error: revealError } = await adminClient
         .from('player_hole_cards')
         .update({ is_revealed: true })
         .eq('room_id', roomId)
         .eq('hand_number', room.hand_number)
-        .in('user_id', contenderUserIds);
+        .in('player_id', contenderPlayerIds);
 
       if (revealError) {
         console.error('[settle-hand] HOLE_CARD_REVEAL_FAILED:', {
@@ -400,10 +404,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       const { data: holeRowsData, error: holeError } = await adminClient
         .from('player_hole_cards')
-        .select('user_id, cards, is_revealed')
+        .select('player_id, user_id, cards, is_revealed')
         .eq('room_id', roomId)
         .eq('hand_number', room.hand_number)
-        .in('user_id', contenderUserIds);
+        .in('player_id', contenderPlayerIds);
 
       if (holeError || !holeRowsData) {
         console.error('[settle-hand] HOLE_CARDS_QUERY_FAILED:', {
@@ -419,22 +423,23 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       const holeMap = new Map<string, DbHoleCardRow>();
       for (const row of holeRowsData as DbHoleCardRow[]) {
-        holeMap.set(row.user_id, row);
+        holeMap.set(row.player_id, row);
       }
 
       const handsByUserId: Record<string, EvaluatedHand> = {};
       const contenderSummaries: ShowdownContenderSummary[] = [];
 
       for (const contender of contenders) {
-        const holeRow = holeMap.get(contender.user_id);
+        const holeRow = holeMap.get(contender.id);
         if (!holeRow || !Array.isArray(holeRow.cards) || holeRow.cards.length !== 2) {
           return jsonResponse({ error: 'HOLE_CARDS_MISSING' }, 409);
         }
 
         const evaluated = evaluateHand([...holeRow.cards, ...communityCards]);
-        handsByUserId[contender.user_id] = evaluated;
+        handsByUserId[contender.id] = evaluated;
         contenderSummaries.push({
-          userId: contender.user_id,
+          playerId: contender.id,
+          userId: contender.id,
           nickname: contender.nickname,
           cards: [...holeRow.cards],
           handRank: evaluated.rank,
@@ -457,7 +462,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       let summaryText = '쇼다운 정산 완료';
       if (mainPot) {
         const winnerNames = mainPot.winnerUserIds
-          .map((uid) => nickByUserId.get(uid) ?? '플레이어')
+          .map((pid) => nickByPlayerId.get(pid) ?? '플레이어')
           .join(', ');
         const handSuffix = mainPot.winningHandName ? ` · ${mainPot.winningHandName}` : '';
         summaryText =

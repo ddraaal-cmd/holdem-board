@@ -61,6 +61,8 @@ function makePlayers(count: number): Player[] {
     consecutive_timeouts: 0,
     is_sitting_out: false,
     has_left: false,
+    is_bot: false,
+    bot_style: null,
     lp_before: null,
     lp_delta: null,
     lp_after: null,
