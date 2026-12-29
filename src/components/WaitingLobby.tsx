@@ -14,7 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
-import type { BotStyle, Player, Room } from '../types/game';
+import type { Player, Room } from '../types/game';
 
 interface WaitingLobbyProps {
   room: Room;
@@ -28,21 +28,6 @@ interface WaitingLobbyProps {
   onStartGame: () => Promise<void>;
   onLeaveRoom: () => Promise<void>;
 }
-
-const BOT_STYLE_BADGE: Record<BotStyle, { label: string; className: string }> = {
-  tight: {
-    label: '타이트',
-    className: 'bg-sky-500/15 border-sky-400/40 text-sky-200',
-  },
-  balanced: {
-    label: '밸런스',
-    className: 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200',
-  },
-  aggressive: {
-    label: '공격적',
-    className: 'bg-rose-500/15 border-rose-400/40 text-rose-200',
-  },
-};
 
 export function WaitingLobby({
   room,
@@ -204,7 +189,6 @@ export function WaitingLobby({
           {players.map((p) => {
             const isRoomHost = !p.is_bot && p.user_id === room.host_user_id;
             const isMe = me?.id === p.id;
-            const botStyleInfo = p.bot_style ? BOT_STYLE_BADGE[p.bot_style] : null;
             return (
               <div
                 key={p.id}
@@ -243,13 +227,6 @@ export function WaitingLobby({
                   {p.is_bot && (
                     <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 border border-sky-400/45 shrink-0">
                       AI
-                    </span>
-                  )}
-                  {p.is_bot && botStyleInfo && (
-                    <span
-                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${botStyleInfo.className}`}
-                    >
-                      {botStyleInfo.label}
                     </span>
                   )}
                 </div>
