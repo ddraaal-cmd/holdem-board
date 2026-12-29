@@ -2,29 +2,57 @@ export type DeckColorMode = '2color' | '4color';
 
 const UI_PREFS_KEY = 'holdem_ui_prefs';
 
-interface StoredUiPrefs {
+export interface StoredUiPrefs {
   deckColorMode: DeckColorMode;
+  timerSoundEnabled: boolean;
 }
 
-export function loadDeckColorMode(): DeckColorMode {
+const DEFAULT_UI_PREFS: StoredUiPrefs = {
+  deckColorMode: '2color',
+  timerSoundEnabled: true,
+};
+
+export function loadUiPrefs(): StoredUiPrefs {
   try {
     const raw = localStorage.getItem(UI_PREFS_KEY);
-    if (!raw) return '2color';
-    const parsed = JSON.parse(raw) as Partial<StoredUiPrefs>;
-    if (parsed.deckColorMode === '4color' || parsed.deckColorMode === '2color') {
-      return parsed.deckColorMode;
-    }
-    return '2color';
+    if (!raw) return { ...DEFAULT_UI_PREFS };
+    const parsed = JSON.parse(raw) as Partial<StoredUiPrefs> | null;
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_UI_PREFS };
+
+    return {
+      deckColorMode: parsed.deckColorMode === '4color' ? '4color' : '2color',
+      timerSoundEnabled:
+        typeof parsed.timerSoundEnabled === 'boolean'
+          ? parsed.timerSoundEnabled
+          : DEFAULT_UI_PREFS.timerSoundEnabled,
+    };
   } catch {
-    return '2color';
+    return { ...DEFAULT_UI_PREFS };
   }
 }
 
-export function saveDeckColorMode(mode: DeckColorMode): void {
+function saveUiPrefs(next: StoredUiPrefs): void {
   try {
-    const payload: StoredUiPrefs = { deckColorMode: mode };
-    localStorage.setItem(UI_PREFS_KEY, JSON.stringify(payload));
+    localStorage.setItem(UI_PREFS_KEY, JSON.stringify(next));
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function loadDeckColorMode(): DeckColorMode {
+  return loadUiPrefs().deckColorMode;
+}
+
+export function saveDeckColorMode(mode: DeckColorMode): void {
+  const current = loadUiPrefs();
+  saveUiPrefs({ ...current, deckColorMode: mode });
+}
+
+export function loadTimerSoundEnabled(): boolean {
+  return loadUiPrefs().timerSoundEnabled;
+}
+
+export function saveTimerSoundEnabled(enabled: boolean): void {
+  const current = loadUiPrefs();
+  saveUiPrefs({ ...current, timerSoundEnabled: enabled });
 }

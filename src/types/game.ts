@@ -24,6 +24,8 @@ export interface Room {
   last_aggressor_seat: number | null;
   last_action_text: string;
   community_cards: string[];
+  turn_timer_seconds: number | null;
+  turn_deadline_at: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -94,7 +96,21 @@ export interface Player {
   has_acted: boolean;
   is_eliminated: boolean;
   finish_rank: number | null;
+  consecutive_timeouts: number;
+  is_sitting_out: boolean;
   joined_at: string;
+}
+
+export interface PlayerProfile {
+  user_id: string;
+  nickname: string;
+  lp: number;
+  games_played: number;
+  first_place_count: number;
+  top3_count: number;
+  equipped_badge_id: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface BlindLevel {

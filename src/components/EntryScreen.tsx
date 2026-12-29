@@ -1,28 +1,37 @@
 import { useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
-import { AlertTriangle, Coins, LogIn, PlusCircle, Spade } from 'lucide-react';
-import type { GameMode } from '../types/game';
+import { AlertTriangle, Award, Coins, LogIn, PlusCircle, Spade, Timer } from 'lucide-react';
+import type { GameMode, PlayerProfile } from '../types/game';
 import { loadLastNickname } from '../lib/storage';
 import { isSupabaseConfigured } from '../lib/supabase';
 
 interface EntryScreenProps {
   initialRoomCode: string;
+  myProfile: PlayerProfile | null;
   isBusy: boolean;
   error: string | null;
-  onCreateRoom: (nickname: string, gameMode: GameMode) => Promise<void>;
+  onSyncProfile: (nickname: string) => Promise<void>;
+  onCreateRoom: (
+    nickname: string,
+    gameMode: GameMode,
+    turnTimerSeconds: number | null,
+  ) => Promise<void>;
   onJoinRoom: (code: string, nickname: string) => Promise<void>;
   onClearError: () => void;
 }
 
 export function EntryScreen({
   initialRoomCode,
+  myProfile,
   isBusy,
   error,
+  onSyncProfile,
   onCreateRoom,
   onJoinRoom,
   onClearError,
 }: EntryScreenProps) {
   const [mode, setMode] = useState<'create' | 'join'>(initialRoomCode ? 'join' : 'create');
   const [gameMode, setGameMode] = useState<GameMode>('offline');
+  const [enableTurnTimer, setEnableTurnTimer] = useState(false);
   const [nickname, setNickname] = useState(() => loadLastNickname());
   const [roomCode, setRoomCode] = useState(() =>
     initialRoomCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6),
@@ -48,7 +57,8 @@ export function EntryScreen({
     const cleanCode = sanitizeRoomCode(roomCode);
     if (!cleanNick) return;
     if (mode === 'create') {
-      await onCreateRoom(cleanNick, gameMode);
+      const timerSeconds = gameMode === 'online' && enableTurnTimer ? 25 : null;
+      await onCreateRoom(cleanNick, gameMode, timerSeconds);
     } else {
       setRoomCode(cleanCode);
       await onJoinRoom(cleanCode, cleanNick);
@@ -58,17 +68,40 @@ export function EntryScreen({
   return (
     <div className="min-h-dvh flex flex-col justify-center px-5 py-8 max-w-md mx-auto">
       {/* Brand Header */}
-      <div className="text-center mb-8">
-        <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-emerald-800/80 to-slate-900 border border-amber-400/40 shadow-lg shadow-emerald-950/60 mb-4">
-          <Spade className="w-8 h-8 text-amber-400 fill-amber-400/20" />
+      <div className="text-center mb-6">
+        <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-800/80 to-slate-900 border border-amber-400/40 shadow-lg shadow-emerald-950/60 mb-3">
+          <Spade className="w-7 h-7 text-amber-400 fill-amber-400/20" />
         </div>
         <h1 className="text-2xl font-bold tracking-tight text-slate-50">
           오프라인 홀덤 베팅 보드
         </h1>
-        <p className="text-sm text-slate-400 mt-1.5">
-          실제 카드로 치고, 칩과 베팅만 실시간 동기화
+        <p className="text-sm text-slate-400 mt-1">
+          오프라인 칩 보드 & 온라인 카드 실시간 동기화
         </p>
       </div>
+
+      {/* Compact My Rank Profile Summary Bar */}
+      {myProfile && (
+        <div className="mb-4 rounded-2xl bg-slate-900/90 border border-amber-500/35 px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-md shadow-black/40">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-8 h-8 rounded-xl bg-amber-400/15 border border-amber-400/40 flex items-center justify-center shrink-0">
+              <Award className="w-4 h-4 text-amber-300" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-slate-100 truncate">
+                {myProfile.nickname}
+              </div>
+              <div className="text-[11px] text-slate-400">
+                {myProfile.games_played}전 {myProfile.first_place_count}승
+              </div>
+            </div>
+          </div>
+
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-400/15 border border-amber-400/45 text-xs font-mono font-extrabold text-amber-300 shrink-0">
+            {myProfile.lp.toLocaleString()} LP
+          </span>
+        </div>
+      )}
 
       {/* Env Warning */}
       {!isSupabaseConfigured && (
@@ -129,6 +162,11 @@ export function EntryScreen({
               type="text"
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
+              onBlur={() => {
+                if (nickname.trim()) {
+                  void onSyncProfile(nickname);
+                }
+              }}
               maxLength={20}
               placeholder="테이블에서 쓸 이름 (예: 민수)"
               required
@@ -171,10 +209,50 @@ export function EntryScreen({
                     <span>온라인 카드</span>
                   </div>
                   <span className="text-[10px] text-slate-400 mt-1 leading-snug">
-                    2단계 개발용 (준비 중)
+                    자동 딜링 + 서버 족보 정산
                   </span>
                 </button>
               </div>
+
+              {/* Online Mode Only: Optional 25s Turn Timer Toggle (default OFF for friendly rooms) */}
+              {gameMode === 'online' && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enableTurnTimer}
+                  onClick={() => setEnableTurnTimer((prev) => !prev)}
+                  className={`mt-2.5 w-full flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-left transition touch-manipulation ${
+                    enableTurnTimer
+                      ? 'bg-sky-950/60 border-sky-400/60 text-sky-100'
+                      : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Timer
+                      className={`w-4 h-4 shrink-0 ${
+                        enableTurnTimer ? 'text-amber-300' : 'text-slate-500'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">턴 타이머 (25초)</div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        시간 초과 시 자동 체크/폴드 · 2회 시 자리 비움
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                      enableTurnTimer ? 'bg-emerald-500' : 'bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                        enableTurnTimer ? 'translate-x-4.5' : 'translate-x-1'
+                      }`}
+                    />
+                  </span>
+                </button>
+              )}
             </div>
           )}
 

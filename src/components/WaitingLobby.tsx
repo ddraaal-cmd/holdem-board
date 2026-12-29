@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Crown, Link2, LogOut, Play, Users } from 'lucide-react';
+import { Check, Copy, Crown, Link2, LogOut, Play, Timer, Users } from 'lucide-react';
 import type { Player, Room } from '../types/game';
 
 interface WaitingLobbyProps {
@@ -54,6 +54,12 @@ export function WaitingLobby({
           >
             {room.game_mode === 'online' ? '온라인 카드' : '오프라인 보드'}
           </span>
+          {room.game_mode === 'online' && room.turn_timer_seconds && (
+            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300">
+              <Timer className="w-3 h-3" />
+              {room.turn_timer_seconds}초
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -165,6 +171,11 @@ export function WaitingLobby({
           <div>• 시작 칩: 1,000 · 시작 블라인드: 5 / 10</div>
           <div>• 매 8핸드 완료마다 블라인드 자동 상승 (최대 100 / 200)</div>
           <div>• 2인부터 시작 가능 (헤즈업 블라인드 반전 규칙 자동 적용)</div>
+          {room.game_mode === 'online' && room.turn_timer_seconds && (
+            <div className="text-amber-300/90">
+              • 턴 제한 {room.turn_timer_seconds}초 · 2회 연속 초과 시 자동 자리 비움
+            </div>
+          )}
         </div>
       </div>
 

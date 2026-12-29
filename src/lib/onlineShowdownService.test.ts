@@ -28,6 +28,8 @@ function makeOnlineRoom(overrides: Partial<Room> = {}): Room {
     last_aggressor_seat: null,
     last_action_text: '',
     community_cards: [],
+    turn_timer_seconds: null,
+    turn_deadline_at: null,
     version: 0,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -51,6 +53,8 @@ function makePlayers(count: number): Player[] {
     has_acted: false,
     is_eliminated: false,
     finish_rank: null,
+    consecutive_timeouts: 0,
+    is_sitting_out: false,
     joined_at: new Date().toISOString(),
   }));
 }

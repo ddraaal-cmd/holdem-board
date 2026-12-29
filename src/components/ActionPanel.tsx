@@ -1,22 +1,34 @@
 import { useEffect, useState } from 'react';
-import { Minus, Plus } from 'lucide-react';
+import { Minus, PlayCircle, Plus, Timer } from 'lucide-react';
 import type { ActionType, Player, Room } from '../types/game';
 import { getActionBounds, getBlindInfo } from '../lib/pokerEngine';
+
+export interface TurnTimerState {
+  active: boolean;
+  secondsLeft: number;
+  progressPercent: number;
+  isUrgentRed: boolean;
+  isWarningYellow: boolean;
+}
 
 interface ActionPanelProps {
   room: Room;
   me: Player | null;
   currentTurnPlayer: Player | null;
+  timerState?: TurnTimerState | null;
   isBusy: boolean;
   onAction: (action: ActionType, raiseTo?: number) => Promise<void>;
+  onToggleSitOut?: (sitOut: boolean) => Promise<void>;
 }
 
 export function ActionPanel({
   room,
   me,
   currentTurnPlayer,
+  timerState,
   isBusy,
   onAction,
+  onToggleSitOut,
 }: ActionPanelProps) {
   const isMyTurn = Boolean(
     me &&
@@ -51,6 +63,26 @@ export function ActionPanel({
     return (
       <div className="rounded-2xl bg-slate-900/95 border border-slate-800 p-3.5 text-center text-sm text-slate-400">
         탈락했습니다 {me.finish_rank ? `(최종 ${me.finish_rank}위)` : ''} · 남은 경기를 관전 중입니다
+      </div>
+    );
+  }
+
+  // Online mode Sit-Out recovery UI (strictly above Safe-Zone)
+  if (room.game_mode === 'online' && me.is_sitting_out && onToggleSitOut) {
+    return (
+      <div className="rounded-2xl bg-amber-950/45 border border-amber-500/45 p-3 space-y-2 text-center">
+        <div className="text-xs font-semibold text-amber-200">
+          자리 비움 상태입니다 · 차례 시 자동 체크/폴드 (블라인드 정상 차감)
+        </div>
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => void onToggleSitOut(false)}
+          className="w-full min-h-[48px] py-2.5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-emerald-400 text-slate-950 shadow-lg shadow-emerald-950/60 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+        >
+          <PlayCircle className="w-4 h-4" />
+          <span>{isBusy ? '복귀 중...' : "게임 복귀 (I'm Back)"}</span>
+        </button>
       </div>
     );
   }
@@ -115,14 +147,46 @@ export function ActionPanel({
   const isAllInRaise = raiseAmount >= bounds.maxRaiseTo;
   const raiseVerb = room.current_bet === 0 ? '벳' : '레이즈';
 
+  const barColorClass = timerState?.isUrgentRed
+    ? 'bg-rose-500'
+    : timerState?.isWarningYellow
+      ? 'bg-amber-400'
+      : 'bg-emerald-400';
+
+  const timerTextClass = timerState?.isUrgentRed
+    ? 'text-rose-400 animate-pulse'
+    : timerState?.isWarningYellow
+      ? 'text-amber-300'
+      : 'text-emerald-300';
+
   return (
     <div className="space-y-1.5">
+      {/* Thin Countdown Progress Bar on My Turn (Online Timed Rooms ONLY) */}
+      {timerState?.active && (
+        <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-[width] duration-100 ease-linear ${barColorClass}`}
+            style={{ width: `${timerState.progressPercent}%` }}
+          />
+        </div>
+      )}
+
       {/* Turn Indicator */}
       <div className="flex items-center justify-between px-1">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
-          <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-          내 차례입니다!
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+            내 차례입니다!
+          </span>
+          {timerState?.active && (
+            <span
+              className={`inline-flex items-center gap-0.5 text-[11px] font-mono font-extrabold ${timerTextClass}`}
+            >
+              <Timer className="w-3 h-3" />
+              {timerState.secondsLeft}초
+            </span>
+          )}
+        </div>
         <span className="text-[11px] font-mono text-slate-300">
           내 칩 <strong className="text-emerald-300">{me.chips.toLocaleString()}</strong>
         </span>

@@ -6,6 +6,7 @@ import type {
   HandSettlementRecord,
   Player,
   PlayerHoleCards,
+  PlayerProfile,
   Room,
 } from '../types/game';
 import { supabase } from './supabase';
@@ -27,6 +28,20 @@ function normalizeRoom(raw: Room): Room {
     ...raw,
     game_mode: raw.game_mode === 'online' ? 'online' : 'offline',
     community_cards: Array.isArray(raw.community_cards) ? raw.community_cards : [],
+    turn_timer_seconds:
+      typeof raw.turn_timer_seconds === 'number' && raw.turn_timer_seconds > 0
+        ? raw.turn_timer_seconds
+        : null,
+    turn_deadline_at: typeof raw.turn_deadline_at === 'string' ? raw.turn_deadline_at : null,
+  };
+}
+
+function normalizePlayer(raw: Player): Player {
+  return {
+    ...raw,
+    consecutive_timeouts:
+      typeof raw.consecutive_timeouts === 'number' ? raw.consecutive_timeouts : 0,
+    is_sitting_out: Boolean(raw.is_sitting_out),
   };
 }
 
@@ -65,10 +80,59 @@ export async function ensureAnonymousAuth(): Promise<string> {
   return data.user.id;
 }
 
+export async function ensurePlayerProfile(nickname: string): Promise<PlayerProfile> {
+  const client = requireClient();
+  await ensureAnonymousAuth();
+  const cleanNick = nickname.trim().slice(0, 20);
+
+  const { data, error } = await client.rpc('ensure_player_profile', {
+    p_nickname: cleanNick,
+  });
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  return data as PlayerProfile;
+}
+
+export async function fetchMyProfile(userId: string): Promise<PlayerProfile | null> {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('player_profiles')
+    .select('*')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error) {
+    return null;
+  }
+
+  return (data as PlayerProfile | null) ?? null;
+}
+
+export async function fetchServerClockOffsetMs(): Promise<number> {
+  const client = requireClient();
+  const t0 = Date.now();
+  const { data, error } = await client.rpc('get_server_time');
+  const t1 = Date.now();
+
+  if (error || typeof data !== 'string') {
+    return 0;
+  }
+
+  const serverMs = new Date(data).getTime();
+  if (!Number.isFinite(serverMs)) return 0;
+
+  const estimatedClientAtServer = t0 + (t1 - t0) / 2;
+  return Math.round(serverMs - estimatedClientAtServer);
+}
+
 export async function createRoom(
   nickname: string,
   gameMode: GameMode = 'offline',
-): Promise<{ room: Room; player: Player }> {
+  turnTimerSeconds: number | null = null,
+): Promise<{ room: Room; player: Player; profile: PlayerProfile | null }> {
   const client = requireClient();
   const userId = await ensureAnonymousAuth();
   const cleanNick = nickname.trim();
@@ -76,6 +140,19 @@ export async function createRoom(
   if (!cleanNick || cleanNick.length > 20) {
     throw new Error('닉네임은 1~20자로 입력해 주세요.');
   }
+
+  let profile: PlayerProfile | null = null;
+  try {
+    profile = await ensurePlayerProfile(cleanNick);
+  } catch {
+    // Do not block room creation if Step 3-1 migration has not been executed yet
+  }
+
+  // Strictly keep timer disabled in offline mode
+  const effectiveTimer =
+    gameMode === 'online' && typeof turnTimerSeconds === 'number' && turnTimerSeconds > 0
+      ? turnTimerSeconds
+      : null;
 
   // Try up to 5 times in the extremely unlikely event of a 6-char code collision
   let createdRoom: Room | null = null;
@@ -87,6 +164,7 @@ export async function createRoom(
         code,
         host_user_id: userId,
         game_mode: gameMode,
+        turn_timer_seconds: effectiveTimer,
         status: 'waiting',
         hand_number: 0,
         street: 'preflop',
@@ -123,13 +201,13 @@ export async function createRoom(
     throw new Error(mapRpcError(joinError?.message));
   }
 
-  return { room: createdRoom, player: playerData as Player };
+  return { room: createdRoom, player: normalizePlayer(playerData as Player), profile };
 }
 
 export async function joinRoomByCode(
   code: string,
   nickname: string,
-): Promise<{ room: Room; player: Player }> {
+): Promise<{ room: Room; player: Player; profile: PlayerProfile | null }> {
   const client = requireClient();
   await ensureAnonymousAuth();
 
@@ -143,6 +221,13 @@ export async function joinRoomByCode(
     throw new Error('닉네임은 1~20자로 입력해 주세요.');
   }
 
+  let profile: PlayerProfile | null = null;
+  try {
+    profile = await ensurePlayerProfile(cleanNick);
+  } catch {
+    // Do not block joining if Step 3-1 migration has not been executed yet
+  }
+
   const { data: playerData, error: joinError } = await client.rpc('join_room_by_code', {
     p_code: cleanCode,
     p_nickname: cleanNick,
@@ -152,7 +237,7 @@ export async function joinRoomByCode(
     throw new Error(mapRpcError(joinError?.message));
   }
 
-  const player = playerData as Player;
+  const player = normalizePlayer(playerData as Player);
   const { data: roomData, error: roomError } = await client
     .from('rooms')
     .select('*')
@@ -163,7 +248,7 @@ export async function joinRoomByCode(
     throw new Error('방 정보를 불러오지 못했습니다.');
   }
 
-  return { room: normalizeRoom(roomData as Room), player };
+  return { room: normalizeRoom(roomData as Room), player, profile };
 }
 
 export async function fetchRoomSnapshotByCode(code: string): Promise<GameStateSnapshot | null> {
@@ -189,7 +274,7 @@ export async function fetchRoomSnapshotByCode(code: string): Promise<GameStateSn
 
   return {
     room: normalizeRoom(roomData as Room),
-    players: (playersData ?? []) as Player[],
+    players: ((playersData ?? []) as Player[]).map(normalizePlayer),
   };
 }
 
@@ -215,7 +300,7 @@ export async function fetchRoomSnapshotById(roomId: string): Promise<GameStateSn
 
   return {
     room: normalizeRoom(roomData as Room),
-    players: (playersData ?? []) as Player[],
+    players: ((playersData ?? []) as Player[]).map(normalizePlayer),
   };
 }
 
@@ -385,6 +470,39 @@ export async function fetchHandSettlement(
   }
 
   return (data as HandSettlementRecord | null) ?? null;
+}
+
+export async function triggerTurnTimeout(
+  roomId: string,
+): Promise<{ acted: boolean; reason?: string }> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('handle_turn_timeout', {
+    p_room_id: roomId,
+  });
+
+  if (error) {
+    throw new Error(mapRpcError(error.message));
+  }
+
+  const parsed = (data as { acted?: boolean; reason?: string } | null) ?? {};
+  return {
+    acted: Boolean(parsed.acted),
+    reason: parsed.reason,
+  };
+}
+
+export async function setPlayerSitOut(roomId: string, sitOut: boolean): Promise<Player> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('toggle_sit_out', {
+    p_room_id: roomId,
+    p_sit_out: sitOut,
+  });
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  return normalizePlayer(data as Player);
 }
 
 export async function leaveWaitingRoom(roomId: string, playerId: string): Promise<void> {

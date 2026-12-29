@@ -12,6 +12,8 @@ export function App() {
     players,
     holeCardsByUserId,
     currentSettlement,
+    myProfile,
+    serverClockOffsetMs,
     isSettlingOnline,
     me,
     isHost,
@@ -20,12 +22,15 @@ export function App() {
     error,
     clearError,
     isRealtimeConnected,
+    syncProfile,
     createRoom,
     joinRoom,
     startGame,
     performAction,
     resolveShowdown,
     startNextHand,
+    triggerTurnTimeout,
+    toggleSitOut,
     leaveRoom,
     refreshRoom,
   } = useHoldemRoom();
@@ -50,8 +55,10 @@ export function App() {
     return (
       <EntryScreen
         initialRoomCode={initialRoomCode}
+        myProfile={myProfile}
         isBusy={isBusy}
         error={error}
+        onSyncProfile={syncProfile}
         onCreateRoom={createRoom}
         onJoinRoom={joinRoom}
         onClearError={clearError}
@@ -95,6 +102,7 @@ export function App() {
       players={players}
       holeCardsByUserId={holeCardsByUserId}
       currentSettlement={currentSettlement}
+      serverClockOffsetMs={serverClockOffsetMs}
       isSettlingOnline={isSettlingOnline}
       me={me}
       isHost={isHost}
@@ -104,6 +112,8 @@ export function App() {
       onAction={performAction}
       onResolveShowdown={resolveShowdown}
       onStartNextHand={startNextHand}
+      onTriggerTurnTimeout={triggerTurnTimeout}
+      onToggleSitOut={toggleSitOut}
       onRefresh={refreshRoom}
       onLeaveRoom={leaveRoom}
     />

@@ -25,6 +25,8 @@ create table if not exists public.rooms (
   last_aggressor_seat integer check (last_aggressor_seat is null or (last_aggressor_seat between 0 and 7)),
   last_action_text text not null default '',
   community_cards text[] not null default '{}'::text[],
+  turn_timer_seconds integer null check (turn_timer_seconds is null or turn_timer_seconds between 5 and 120),
+  turn_deadline_at timestamptz null,
   version integer not null default 0 check (version >= 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -45,6 +47,8 @@ create table if not exists public.players (
   has_acted boolean not null default false,
   is_eliminated boolean not null default false,
   finish_rank integer check (finish_rank is null or finish_rank >= 1),
+  consecutive_timeouts integer not null default 0 check (consecutive_timeouts >= 0),
+  is_sitting_out boolean not null default false,
   joined_at timestamptz not null default now(),
   unique (room_id, seat_index),
   unique (room_id, user_id)

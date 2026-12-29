@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -10,14 +10,24 @@ import {
   Palette,
   RefreshCw,
   Sparkles,
+  Timer,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import type { ActionType, HandSettlementRecord, Player, PlayerHoleCards, Room } from '../types/game';
 import { evaluateHand } from '../lib/poker';
 import { getBlindInfo, getRoleSeats, STREET_LABELS } from '../lib/pokerEngine';
-import { type DeckColorMode, loadDeckColorMode, saveDeckColorMode } from '../lib/uiPrefs';
-import { ActionPanel } from './ActionPanel';
+import { playTimerWarningBeep } from '../lib/timerSound';
+import {
+  type DeckColorMode,
+  loadDeckColorMode,
+  loadTimerSoundEnabled,
+  saveDeckColorMode,
+  saveTimerSoundEnabled,
+} from '../lib/uiPrefs';
+import { ActionPanel, type TurnTimerState } from './ActionPanel';
 import { HandRankingsModal } from './HandRankingsModal';
 import { OnlineShowdownPanel } from './OnlineShowdownPanel';
 import { PlayingCard, type PlayingCardHighlight } from './PlayingCard';
@@ -28,6 +38,7 @@ interface PokerTableProps {
   players: Player[];
   holeCardsByUserId: Record<string, PlayerHoleCards>;
   currentSettlement: HandSettlementRecord | null;
+  serverClockOffsetMs: number;
   isSettlingOnline: boolean;
   me: Player | null;
   isHost: boolean;
@@ -37,6 +48,8 @@ interface PokerTableProps {
   onAction: (action: ActionType, raiseTo?: number) => Promise<void>;
   onResolveShowdown: (winnerIds: string[]) => Promise<void>;
   onStartNextHand: () => Promise<void>;
+  onTriggerTurnTimeout: () => Promise<void>;
+  onToggleSitOut: (sitOut: boolean) => Promise<void>;
   onRefresh: () => Promise<void>;
   onLeaveRoom: () => Promise<void>;
 }
@@ -46,6 +59,7 @@ export function PokerTable({
   players,
   holeCardsByUserId,
   currentSettlement,
+  serverClockOffsetMs,
   isSettlingOnline,
   me,
   isHost,
@@ -55,14 +69,19 @@ export function PokerTable({
   onAction,
   onResolveShowdown,
   onStartNextHand,
+  onTriggerTurnTimeout,
+  onToggleSitOut,
   onRefresh,
   onLeaveRoom,
 }: PokerTableProps) {
   const [copied, setCopied] = useState(false);
   const [deckColorMode, setDeckColorMode] = useState<DeckColorMode>(() => loadDeckColorMode());
+  const [timerSoundEnabled, setTimerSoundEnabled] = useState<boolean>(() => loadTimerSoundEnabled());
   const [isMyCardsHidden, setIsMyCardsHidden] = useState(false);
   const [isRankingsOpen, setIsRankingsOpen] = useState(false);
   const [selectedPotIndex, setSelectedPotIndex] = useState(0);
+  const [timerTickNowMs, setTimerTickNowMs] = useState<number>(() => Date.now());
+  const lastBeepKeyRef = useRef<string | null>(null);
 
   // Reset per-hand UI state when moving to a new hand
   useEffect(() => {
@@ -78,9 +97,19 @@ export function PokerTable({
     });
   };
 
+  const toggleTimerSound = () => {
+    setTimerSoundEnabled((prev) => {
+      const next = !prev;
+      saveTimerSoundEnabled(next);
+      return next;
+    });
+  };
+
   const blind = getBlindInfo(room.hand_number);
   const roles = getRoleSeats(players, room.dealer_seat);
   const isOnlineMode = room.game_mode === 'online';
+  const isTimedOnlineRoom =
+    isOnlineMode && typeof room.turn_timer_seconds === 'number' && room.turn_timer_seconds > 0;
   const communityCards = room.community_cards ?? [];
 
   const myHoleRow = me ? holeCardsByUserId[me.user_id] : undefined;
@@ -146,6 +175,106 @@ export function PokerTable({
     room.current_turn_seat !== null
       ? players.find((p) => p.seat_index === room.current_turn_seat) ?? null
       : null;
+
+  const isTimerActiveNow = Boolean(
+    isTimedOnlineRoom &&
+      room.status === 'playing' &&
+      room.street !== 'showdown' &&
+      room.current_turn_seat !== null &&
+      room.turn_deadline_at,
+  );
+
+  // Smooth 100ms countdown tick (strictly disabled in offline mode or untimed rooms)
+  useEffect(() => {
+    if (!isTimerActiveNow) return;
+    setTimerTickNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      setTimerTickNowMs(Date.now());
+    }, 100);
+    return () => window.clearInterval(interval);
+  }, [isTimerActiveNow, room.turn_deadline_at, room.version]);
+
+  const turnTimerMeta = useMemo<{
+    state: TurnTimerState;
+    remainingMs: number;
+  }>(() => {
+    if (!isTimerActiveNow || !room.turn_deadline_at || !room.turn_timer_seconds) {
+      return {
+        state: {
+          active: false,
+          secondsLeft: 0,
+          progressPercent: 0,
+          isUrgentRed: false,
+          isWarningYellow: false,
+        },
+        remainingMs: 0,
+      };
+    }
+
+    const deadlineMs = new Date(room.turn_deadline_at).getTime();
+    const estimatedServerNow = timerTickNowMs + serverClockOffsetMs;
+    const remainingMs = deadlineMs - estimatedServerNow;
+    const totalSeconds = currentTurnPlayer?.is_sitting_out ? 2 : room.turn_timer_seconds;
+    const totalMs = Math.max(1000, totalSeconds * 1000);
+    const secondsLeft = Math.max(0, Math.ceil(remainingMs / 1000));
+    const progressPercent = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
+
+    return {
+      state: {
+        active: true,
+        secondsLeft,
+        progressPercent,
+        isUrgentRed: secondsLeft <= 5,
+        isWarningYellow: secondsLeft > 5 && secondsLeft <= 10,
+      },
+      remainingMs,
+    };
+  }, [
+    isTimerActiveNow,
+    room.turn_deadline_at,
+    room.turn_timer_seconds,
+    timerTickNowMs,
+    serverClockOffsetMs,
+    currentTurnPlayer?.is_sitting_out,
+  ]);
+
+  const isMyActiveTurn = Boolean(
+    me &&
+      !me.is_eliminated &&
+      !me.is_folded &&
+      !me.is_all_in &&
+      !me.is_sitting_out &&
+      room.street !== 'showdown' &&
+      room.current_turn_seat === me.seat_index,
+  );
+
+  // Play Web Audio warning beep on 5..1s ONLY on my active turn when timerSoundEnabled is ON
+  useEffect(() => {
+    if (!turnTimerMeta.state.active || !isMyActiveTurn || !timerSoundEnabled) return;
+    const sec = turnTimerMeta.state.secondsLeft;
+    if (sec >= 1 && sec <= 5) {
+      const beepKey = `${room.version}:${room.turn_deadline_at}:${sec}`;
+      if (lastBeepKeyRef.current !== beepKey) {
+        lastBeepKeyRef.current = beepKey;
+        playTimerWarningBeep(sec);
+      }
+    }
+  }, [
+    turnTimerMeta.state.active,
+    turnTimerMeta.state.secondsLeft,
+    isMyActiveTurn,
+    timerSoundEnabled,
+    room.version,
+    room.turn_deadline_at,
+  ]);
+
+  // Trigger server-side handle_turn_timeout once 0.5s grace passes after deadline
+  useEffect(() => {
+    if (!turnTimerMeta.state.active) return;
+    if (turnTimerMeta.remainingMs <= -500) {
+      void onTriggerTurnTimeout();
+    }
+  }, [turnTimerMeta.state.active, turnTimerMeta.remainingMs, onTriggerTurnTimeout]);
 
   const copyCode = async () => {
     try {
@@ -307,6 +436,10 @@ export function PokerTable({
                 <span className="text-[11px] font-bold text-slate-400">
                   탈락 {me.finish_rank ? `(${me.finish_rank}위)` : ''}
                 </span>
+              ) : me.is_sitting_out ? (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-300">
+                  자리 비움
+                </span>
               ) : effectiveMyCardsHidden ? (
                 <span className="text-[11px] font-medium text-slate-400 truncate block">
                   가려짐 · 탭하여 확인
@@ -418,6 +551,24 @@ export function PokerTable({
               >
                 <Palette className="w-3 h-3 shrink-0" />
                 <span>{deckColorMode === '4color' ? '4색' : '2색'}</span>
+              </button>
+            )}
+            {isTimedOnlineRoom && (
+              <button
+                type="button"
+                onClick={toggleTimerSound}
+                title={timerSoundEnabled ? '타이머 경고음 끄기' : '타이머 경고음 켜기'}
+                className={`p-1.5 rounded-lg border active:scale-95 transition ${
+                  timerSoundEnabled
+                    ? 'bg-slate-900 border-emerald-600/50 text-emerald-300'
+                    : 'bg-slate-900 border-slate-800 text-slate-500'
+                }`}
+              >
+                {timerSoundEnabled ? (
+                  <Volume2 className="w-3 h-3" />
+                ) : (
+                  <VolumeX className="w-3 h-3" />
+                )}
               </button>
             )}
             <button
@@ -546,8 +697,27 @@ export function PokerTable({
                           </span>
                         ) : isHighlightedWinnerSeat ? (
                           <span className="font-extrabold text-amber-300">WIN</span>
+                        ) : isOnlineMode && p.is_sitting_out ? (
+                          <span className="font-bold px-1 py-0.2 rounded bg-amber-500/20 text-amber-300">
+                            자리 비움
+                          </span>
                         ) : isTurn ? (
-                          <span className="font-extrabold text-amber-300">차례</span>
+                          <span className="inline-flex items-center gap-0.5 font-extrabold text-amber-300">
+                            <span>차례</span>
+                            {turnTimerMeta.state.active && (
+                              <span
+                                className={`font-mono ${
+                                  turnTimerMeta.state.isUrgentRed
+                                    ? 'text-rose-400'
+                                    : turnTimerMeta.state.isWarningYellow
+                                      ? 'text-amber-200'
+                                      : 'text-emerald-300'
+                                }`}
+                              >
+                                {turnTimerMeta.state.secondsLeft}s
+                              </span>
+                            )}
+                          </span>
                         ) : p.is_folded ? (
                           <span className="font-bold text-rose-400">폴드</span>
                         ) : p.is_all_in ? (
@@ -613,6 +783,22 @@ export function PokerTable({
                       {settlementHandNameByUserId.get(p.user_id)}
                     </div>
                   )}
+
+                  {/* Active Turn Countdown Bar on Opponent Card (Online Timed Rooms ONLY) */}
+                  {isTurn && turnTimerMeta.state.active && (
+                    <div className="mt-1.5 h-1 w-full rounded-full bg-slate-800/90 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-100 ease-linear ${
+                          turnTimerMeta.state.isUrgentRed
+                            ? 'bg-rose-500'
+                            : turnTimerMeta.state.isWarningYellow
+                              ? 'bg-amber-400'
+                              : 'bg-emerald-400'
+                        }`}
+                        style={{ width: `${turnTimerMeta.state.progressPercent}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -634,6 +820,12 @@ export function PokerTable({
                 {roles.isHeadsUp && (
                   <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-sky-500/20 text-sky-300 shrink-0">
                     헤즈업
+                  </span>
+                )}
+                {isTimedOnlineRoom && (
+                  <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1 py-0.5 rounded bg-slate-900/80 border border-emerald-600/35 text-emerald-200 shrink-0">
+                    <Timer className="w-2.5 h-2.5 text-amber-300" />
+                    {room.turn_timer_seconds}s
                   </span>
                 )}
                 {isOnlineMode && showdownHighlight.isActive && (
@@ -719,8 +911,10 @@ export function PokerTable({
             room={room}
             me={me}
             currentTurnPlayer={currentTurnPlayer}
+            timerState={isMyActiveTurn ? turnTimerMeta.state : null}
             isBusy={isBusy}
             onAction={onAction}
+            onToggleSitOut={isOnlineMode ? onToggleSitOut : undefined}
           />
         )}
       </footer>

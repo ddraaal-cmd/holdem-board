@@ -5,6 +5,7 @@ import type {
   HandSettlementRecord,
   Player,
   PlayerHoleCards,
+  PlayerProfile,
   Room,
 } from '../types/game';
 import {
@@ -23,14 +24,24 @@ import {
   createRoom,
   dealCommunityCards,
   dealOnlineHand,
+  ensurePlayerProfile,
   fetchHandSettlement,
+  fetchMyProfile,
   fetchRoomSnapshotByCode,
   fetchRoomSnapshotById,
+  fetchServerClockOffsetMs,
   fetchVisibleHoleCards,
   joinRoomByCode,
   leaveWaitingRoom,
+  setPlayerSitOut,
+  triggerTurnTimeout,
 } from '../lib/roomService';
-import { clearStoredSession, loadStoredSession, saveStoredSession } from '../lib/storage';
+import {
+  clearStoredSession,
+  loadLastNickname,
+  loadStoredSession,
+  saveStoredSession,
+} from '../lib/storage';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 const RUNOUT_STEP_DELAY_MS = 1200;
@@ -75,6 +86,8 @@ export function useHoldemRoom() {
   const [holeCardsByUserId, setHoleCardsByUserId] = useState<Record<string, PlayerHoleCards>>({});
   const [currentSettlement, setCurrentSettlement] = useState<HandSettlementRecord | null>(null);
   const [settlementLoadedKey, setSettlementLoadedKey] = useState<string | null>(null);
+  const [myProfile, setMyProfile] = useState<PlayerProfile | null>(null);
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
   const [isSettlingOnline, setIsSettlingOnline] = useState(false);
   const [syncTick, setSyncTick] = useState(0);
   const [userId, setUserId] = useState<string | null>(null);
@@ -86,6 +99,7 @@ export function useHoldemRoom() {
   const roomRef = useRef<Room | null>(null);
   const playersRef = useRef<Player[]>([]);
   const orchestratorStepRef = useRef<string | null>(null);
+  const timeoutGuardKeyRef = useRef<string | null>(null);
   roomRef.current = room;
   playersRef.current = players;
 
@@ -123,6 +137,31 @@ export function useHoldemRoom() {
         const { data } = await supabase.auth.getSession();
         const currentUid = data.session?.user?.id ?? null;
         if (active && currentUid) setUserId(currentUid);
+
+        // Sync server clock offset in background for accurate turn countdown
+        void fetchServerClockOffsetMs()
+          .then((offset) => {
+            if (active) setServerClockOffsetMs(offset);
+          })
+          .catch(() => {});
+
+        // Load or initialize 1,000 LP rank profile if user already signed in
+        if (currentUid) {
+          const existingProfile = await fetchMyProfile(currentUid);
+          if (active && existingProfile) {
+            setMyProfile(existingProfile);
+          } else {
+            const lastNick = loadLastNickname().trim();
+            if (lastNick) {
+              try {
+                const ensured = await ensurePlayerProfile(lastNick);
+                if (active) setMyProfile(ensured);
+              } catch {
+                // ignore if migration not applied yet
+              }
+            }
+          }
+        }
 
         const stored = loadStoredSession();
         if (stored && currentUid && stored.userId === currentUid) {
@@ -188,6 +227,9 @@ export function useHoldemRoom() {
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         void syncByRoomId(roomId);
+        void fetchServerClockOffsetMs()
+          .then((offset) => setServerClockOffsetMs(offset))
+          .catch(() => {});
       }
     };
 
@@ -409,38 +451,63 @@ export function useHoldemRoom() {
     syncByRoomId,
   ]);
 
-  const handleCreateRoom = useCallback(async (nickname: string, gameMode: GameMode = 'offline') => {
-    setError(null);
-    setIsBusy(true);
+  const handleSyncProfile = useCallback(async (nickname: string) => {
+    const cleanNick = nickname.trim();
+    if (!cleanNick || !isSupabaseConfigured) return;
     try {
-      const { room: createdRoom, player } = await createRoom(nickname, gameMode);
-      setUserId(player.user_id);
-      saveStoredSession({
-        roomCode: createdRoom.code,
-        nickname: player.nickname,
-        userId: player.user_id,
-      });
-      const snap = await fetchRoomSnapshotById(createdRoom.id);
-      if (snap) {
-        setRoom(snap.room);
-        setPlayers(snap.players);
-      }
-      if (window.location.search) {
-        window.history.replaceState({}, '', window.location.pathname);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '방 생성에 실패했습니다.');
-    } finally {
-      setIsBusy(false);
+      const profile = await ensurePlayerProfile(cleanNick);
+      setMyProfile(profile);
+      setUserId(profile.user_id);
+    } catch {
+      // fail silently on background lobby nickname blur
     }
   }, []);
+
+  const handleCreateRoom = useCallback(
+    async (
+      nickname: string,
+      gameMode: GameMode = 'offline',
+      turnTimerSeconds: number | null = null,
+    ) => {
+      setError(null);
+      setIsBusy(true);
+      try {
+        const { room: createdRoom, player, profile } = await createRoom(
+          nickname,
+          gameMode,
+          turnTimerSeconds,
+        );
+        setUserId(player.user_id);
+        if (profile) setMyProfile(profile);
+        saveStoredSession({
+          roomCode: createdRoom.code,
+          nickname: player.nickname,
+          userId: player.user_id,
+        });
+        const snap = await fetchRoomSnapshotById(createdRoom.id);
+        if (snap) {
+          setRoom(snap.room);
+          setPlayers(snap.players);
+        }
+        if (window.location.search) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '방 생성에 실패했습니다.');
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [],
+  );
 
   const handleJoinRoom = useCallback(async (code: string, nickname: string) => {
     setError(null);
     setIsBusy(true);
     try {
-      const { room: joinedRoom, player } = await joinRoomByCode(code, nickname);
+      const { room: joinedRoom, player, profile } = await joinRoomByCode(code, nickname);
       setUserId(player.user_id);
+      if (profile) setMyProfile(profile);
       saveStoredSession({
         roomCode: joinedRoom.code,
         nickname: player.nickname,
@@ -576,6 +643,58 @@ export function useHoldemRoom() {
     }
   }, [syncByRoomId]);
 
+  // Online timed rooms only: idempotent server timeout trigger (with duplicate-call guard)
+  const handleTriggerTurnTimeout = useCallback(async () => {
+    const currentRoom = roomRef.current;
+    if (
+      !currentRoom ||
+      currentRoom.game_mode !== 'online' ||
+      !currentRoom.turn_timer_seconds ||
+      !currentRoom.turn_deadline_at ||
+      currentRoom.status !== 'playing' ||
+      currentRoom.street === 'showdown'
+    ) {
+      return;
+    }
+
+    const guardKey = `${currentRoom.id}:${currentRoom.version}:${currentRoom.turn_deadline_at}`;
+    if (timeoutGuardKeyRef.current === guardKey) return;
+    timeoutGuardKeyRef.current = guardKey;
+
+    try {
+      await triggerTurnTimeout(currentRoom.id);
+    } catch (err) {
+      console.error('Turn timeout trigger error:', err);
+    } finally {
+      await syncByRoomId(currentRoom.id);
+      // Allow retry after 1.5s if turn still hasn't moved (e.g. slight clock skew)
+      window.setTimeout(() => {
+        if (timeoutGuardKeyRef.current === guardKey) {
+          timeoutGuardKeyRef.current = null;
+        }
+      }, 1500);
+    }
+  }, [syncByRoomId]);
+
+  const handleToggleSitOut = useCallback(
+    async (sitOut: boolean) => {
+      const currentRoom = roomRef.current;
+      if (!currentRoom || currentRoom.game_mode !== 'online') return;
+
+      setError(null);
+      setIsBusy(true);
+      try {
+        await setPlayerSitOut(currentRoom.id, sitOut);
+        await syncByRoomId(currentRoom.id);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '자리 비움 상태 변경에 실패했습니다.');
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [syncByRoomId],
+  );
+
   const handleLeaveRoom = useCallback(async () => {
     const currentRoom = roomRef.current;
     const me = playersRef.current.find((p) => p.user_id === userId);
@@ -604,6 +723,8 @@ export function useHoldemRoom() {
     players,
     holeCardsByUserId,
     currentSettlement,
+    myProfile,
+    serverClockOffsetMs,
     isSettlingOnline,
     userId,
     me,
@@ -613,12 +734,15 @@ export function useHoldemRoom() {
     error,
     clearError: () => setError(null),
     isRealtimeConnected,
+    syncProfile: handleSyncProfile,
     createRoom: handleCreateRoom,
     joinRoom: handleJoinRoom,
     startGame: handleStartGame,
     performAction: handleAction,
     resolveShowdown: handleResolveShowdown,
     startNextHand: handleStartNextHand,
+    triggerTurnTimeout: handleTriggerTurnTimeout,
+    toggleSitOut: handleToggleSitOut,
     leaveRoom: handleLeaveRoom,
     refreshRoom: () => (room ? syncByRoomId(room.id) : Promise.resolve()),
   };
