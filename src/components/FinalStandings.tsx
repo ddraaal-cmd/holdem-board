@@ -9,6 +9,7 @@ import {
   TrendingUp,
   Trophy,
 } from 'lucide-react';
+import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
 import type { HandSettlementRecord, Player, Room } from '../types/game';
 import { isLpFloorProtectedSnapshot } from '../lib/rankedLp';
 import { loadDeckColorMode } from '../lib/uiPrefs';
@@ -136,16 +137,17 @@ export function FinalStandings({
           <Trophy className="w-6 h-6 text-amber-300" />
         </div>
 
-        <div className="flex items-center justify-center flex-wrap gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-400">
-          {isOfficialRanked ? (
-            <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-400/50 text-amber-300 text-[10px]">
-              RANKED · 6-MAX
-            </span>
-          ) : (
-            <span className="px-2 py-0.5 rounded-full bg-slate-800/95 border border-slate-700 text-slate-300 text-[10px] font-semibold normal-case tracking-normal">
-              친선전 · LP 미반영
-            </span>
-          )}
+        <div className="flex items-center justify-center flex-wrap gap-1.5 text-[11px] font-bold tracking-wider text-emerald-400">
+          {(() => {
+            const badgeKind = getRoomBadgeKind(room.game_mode, room.is_ranked);
+            const badgeClass =
+              badgeKind === 'ranked'
+                ? 'px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400/25 to-emerald-500/20 border border-amber-400/55 text-amber-200 text-[10px] font-extrabold'
+                : badgeKind === 'friendly'
+                  ? 'px-2 py-0.5 rounded-full bg-slate-800/95 border border-slate-700 text-slate-300 text-[10px] font-semibold tracking-normal'
+                  : 'px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-semibold tracking-normal';
+            return <span className={badgeClass}>{MODE_LABELS[badgeKind]}</span>;
+          })()}
           <span>총 {room.hand_number}핸드</span>
         </div>
 

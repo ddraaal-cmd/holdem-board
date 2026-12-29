@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy, Crown, Link2, LogOut, Play, Timer, Users } from 'lucide-react';
+import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
 import type { Player, Room } from '../types/game';
 
 interface WaitingLobbyProps {
@@ -46,15 +47,20 @@ export function WaitingLobby({
         <div className="flex items-center gap-2">
           <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
           <span className="text-sm font-semibold text-slate-200">대기실</span>
-          <span
-            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-              room.game_mode === 'online'
-                ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
-                : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-            }`}
-          >
-            {room.game_mode === 'online' ? '온라인 카드' : '오프라인 보드'}
-          </span>
+          {(() => {
+            const badgeKind = getRoomBadgeKind(room.game_mode, room.is_ranked);
+            const badgeClass =
+              badgeKind === 'ranked'
+                ? 'bg-amber-400/20 border-amber-400/50 text-amber-300'
+                : badgeKind === 'friendly'
+                  ? 'bg-slate-800/90 border-slate-600/80 text-slate-300'
+                  : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300';
+            return (
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${badgeClass}`}>
+                {MODE_LABELS[badgeKind]}
+              </span>
+            );
+          })()}
           {room.game_mode === 'online' && room.turn_timer_seconds && (
             <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300">
               <Timer className="w-3 h-3" />

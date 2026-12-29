@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { Spade } from 'lucide-react';
+import { APP_NAME } from './constants/branding';
 import { EntryScreen } from './components/EntryScreen';
 import { FinalStandings } from './components/FinalStandings';
 import { PokerTable } from './components/PokerTable';
@@ -24,7 +25,7 @@ export function App() {
     error,
     clearError,
     isRealtimeConnected,
-    syncProfile,
+    updateNickname,
     createRoom,
     joinRoom,
     joinRankedQueue,
@@ -52,7 +53,10 @@ export function App() {
         <div className="w-12 h-12 rounded-2xl bg-emerald-950/80 border border-amber-400/40 flex items-center justify-center animate-pulse">
           <Spade className="w-6 h-6 text-amber-400" />
         </div>
-        <p className="text-sm font-medium">테이블에 재접속 중...</p>
+        <div className="text-center">
+          <p className="text-sm font-extrabold text-slate-100">{APP_NAME}</p>
+          <p className="text-xs text-slate-400 mt-0.5">테이블에 재접속 중...</p>
+        </div>
       </div>
     );
   }
@@ -64,9 +68,10 @@ export function App() {
         myProfile={myProfile}
         activeRankedRoom={activeRankedRoom}
         rankedQueue={rankedQueue}
+        serverClockOffsetMs={serverClockOffsetMs}
         isBusy={isBusy}
         error={error}
-        onSyncProfile={syncProfile}
+        onUpdateNickname={updateNickname}
         onCreateRoom={createRoom}
         onJoinRoom={joinRoom}
         onJoinRankedQueue={joinRankedQueue}

@@ -3,18 +3,27 @@ import {
   AlertTriangle,
   ArrowRight,
   Award,
+  ChevronDown,
   Coins,
   LogIn,
+  Pencil,
   PlusCircle,
   RotateCcw,
   Shield,
   Spade,
-  Timer,
+  Trophy,
+  Users,
 } from 'lucide-react';
-import type { ActiveRankedRoomInfo, GameMode, PlayerProfile } from '../types/game';
+import { APP_NAME, APP_NAME_EN, APP_SUBTITLE, MODE_LABELS } from '../constants/branding';
+import type {
+  ActiveRankedRoomInfo,
+  GameMode,
+  PlayerProfile,
+  UpdateNicknameResult,
+} from '../types/game';
 import type { RankedQueueViewState } from '../hooks/useHoldemRoom';
-import { loadLastNickname } from '../lib/storage';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { NicknameEditModal } from './NicknameEditModal';
 import { RankedQueueModal } from './RankedQueueModal';
 
 interface EntryScreenProps {
@@ -22,9 +31,10 @@ interface EntryScreenProps {
   myProfile: PlayerProfile | null;
   activeRankedRoom: ActiveRankedRoomInfo | null;
   rankedQueue: RankedQueueViewState;
+  serverClockOffsetMs: number;
   isBusy: boolean;
   error: string | null;
-  onSyncProfile: (nickname: string) => Promise<void>;
+  onUpdateNickname: (nickname: string) => Promise<UpdateNicknameResult>;
   onCreateRoom: (nickname: string, gameMode: GameMode) => Promise<void>;
   onJoinRoom: (code: string, nickname: string) => Promise<void>;
   onJoinRankedQueue: (nickname: string) => Promise<void>;
@@ -33,14 +43,25 @@ interface EntryScreenProps {
   onClearError: () => void;
 }
 
+type PendingAction =
+  | { type: 'ranked' }
+  | { type: 'create_friendly' }
+  | { type: 'join_friendly'; code: string }
+  | { type: 'create_offline' }
+  | { type: 'join_offline'; code: string };
+
+const sanitizeRoomCode = (raw: string) =>
+  raw.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6);
+
 export function EntryScreen({
   initialRoomCode,
   myProfile,
   activeRankedRoom,
   rankedQueue,
+  serverClockOffsetMs,
   isBusy,
   error,
-  onSyncProfile,
+  onUpdateNickname,
   onCreateRoom,
   onJoinRoom,
   onJoinRankedQueue,
@@ -48,357 +69,543 @@ export function EntryScreen({
   onRejoinActiveRankedRoom,
   onClearError,
 }: EntryScreenProps) {
-  const [mode, setMode] = useState<'create' | 'join'>(initialRoomCode ? 'join' : 'create');
-  const [gameMode, setGameMode] = useState<GameMode>('offline');
-  const [nickname, setNickname] = useState(() => loadLastNickname());
-  const [roomCode, setRoomCode] = useState(() =>
-    initialRoomCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6),
+  const [friendlyTab, setFriendlyTab] = useState<'create' | 'join'>(
+    initialRoomCode ? 'join' : 'create',
   );
-  const nicknameInputRef = useRef<HTMLInputElement | null>(null);
-  const isComposingCodeRef = useRef(false);
+  const [friendlyCode, setFriendlyCode] = useState(() => sanitizeRoomCode(initialRoomCode));
 
-  const sanitizeRoomCode = (raw: string) =>
-    raw.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6);
+  // Tier 3: Offline Chip Board accordion — collapsed by default
+  const [isOfflineOpen, setIsOfflineOpen] = useState(false);
+  const [offlineTab, setOfflineTab] = useState<'create' | 'join'>('create');
+  const [offlineCode, setOfflineCode] = useState('');
 
-  const normalizedRoomCode = sanitizeRoomCode(roomCode);
+  const [isNicknameModalOpen, setIsNicknameModalOpen] = useState(false);
+  const [nicknameContextHint, setNicknameContextHint] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
-  const handleRoomCodePaste = (e: ClipboardEvent<HTMLInputElement>) => {
+  const isComposingFriendlyRef = useRef(false);
+  const isComposingOfflineRef = useRef(false);
+
+  const normalizedFriendlyCode = sanitizeRoomCode(friendlyCode);
+  const normalizedOfflineCode = sanitizeRoomCode(offlineCode);
+  const effectiveNickname = myProfile?.nickname?.trim() ?? '';
+  const hasActiveRankedLock = Boolean(activeRankedRoom?.has_active_room && activeRankedRoom.room_id);
+
+  const runActionWithNickname = (action: PendingAction, nick: string) => {
+    switch (action.type) {
+      case 'ranked':
+        void onJoinRankedQueue(nick);
+        break;
+      case 'create_friendly':
+        void onCreateRoom(nick, 'online');
+        break;
+      case 'join_friendly':
+        setFriendlyCode(action.code);
+        void onJoinRoom(action.code, nick);
+        break;
+      case 'create_offline':
+        void onCreateRoom(nick, 'offline');
+        break;
+      case 'join_offline':
+        setOfflineCode(action.code);
+        void onJoinRoom(action.code, nick);
+        break;
+    }
+  };
+
+  const ensureNickAndRun = (action: PendingAction) => {
+    onClearError();
+    if (effectiveNickname) {
+      runActionWithNickname(action, effectiveNickname);
+      return;
+    }
+    setPendingAction(action);
+    setNicknameContextHint('시작하기 전에 테이블에서 사용할 닉네임(2~12자)을 먼저 설정해 주세요.');
+    setIsNicknameModalOpen(true);
+  };
+
+  const handleOpenNicknameModal = () => {
+    onClearError();
+    setPendingAction(null);
+    setNicknameContextHint(null);
+    setIsNicknameModalOpen(true);
+  };
+
+  const handleFriendlyJoinSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const cleanCode = sanitizeRoomCode(friendlyCode);
+    if (cleanCode.length !== 6) return;
+    ensureNickAndRun({ type: 'join_friendly', code: cleanCode });
+  };
+
+  const handleOfflineJoinSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const cleanCode = sanitizeRoomCode(offlineCode);
+    if (cleanCode.length !== 6) return;
+    ensureNickAndRun({ type: 'join_offline', code: cleanCode });
+  };
+
+  const handleFriendlyPaste = (e: ClipboardEvent<HTMLInputElement>) => {
     const pasted = e.clipboardData.getData('text');
     if (!pasted) return;
     e.preventDefault();
-    isComposingCodeRef.current = false;
-    setRoomCode(sanitizeRoomCode(pasted));
+    isComposingFriendlyRef.current = false;
+    setFriendlyCode(sanitizeRoomCode(pasted));
   };
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleOfflinePaste = (e: ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData('text');
+    if (!pasted) return;
     e.preventDefault();
-    const cleanNick = nickname.trim();
-    const cleanCode = sanitizeRoomCode(roomCode);
-    if (!cleanNick) return;
-    if (mode === 'create') {
-      await onCreateRoom(cleanNick, gameMode);
-    } else {
-      setRoomCode(cleanCode);
-      await onJoinRoom(cleanCode, cleanNick);
-    }
-  };
-
-  const handleRankedMatchClick = () => {
-    const effectiveNick = nickname.trim() || myProfile?.nickname?.trim() || '';
-    if (!effectiveNick) {
-      nicknameInputRef.current?.focus();
-      void onJoinRankedQueue('');
-      return;
-    }
-    if (!nickname.trim()) {
-      setNickname(effectiveNick);
-    }
-    void onJoinRankedQueue(effectiveNick);
+    isComposingOfflineRef.current = false;
+    setOfflineCode(sanitizeRoomCode(pasted));
   };
 
   return (
-    <div className="min-h-dvh flex flex-col justify-center px-5 py-8 max-w-md mx-auto">
-      {/* Brand Header */}
-      <div className="text-center mb-6">
-        <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-800/80 to-slate-900 border border-amber-400/40 shadow-lg shadow-emerald-950/60 mb-3">
-          <Spade className="w-7 h-7 text-amber-400 fill-amber-400/20" />
-        </div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-50">
-          오프라인 홀덤 베팅 보드
-        </h1>
-        <p className="text-sm text-slate-400 mt-1">
-          오프라인 칩 보드 & 온라인 카드 실시간 동기화
-        </p>
-      </div>
-
-      {/* Compact My Rank Profile Summary Bar */}
-      {myProfile && (
-        <div className="mb-4 rounded-2xl bg-slate-900/90 border border-amber-500/35 px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-md shadow-black/40">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-amber-400/15 border border-amber-400/40 flex items-center justify-center shrink-0">
-              <Award className="w-4 h-4 text-amber-300" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-xs font-extrabold text-slate-100 truncate">
-                {myProfile.nickname}
-              </div>
-              <div className="text-[11px] text-slate-400">
-                {myProfile.games_played}전 {myProfile.first_place_count}승 · Top3{' '}
-                {myProfile.top3_count}
-              </div>
-            </div>
+    <div className="min-h-dvh flex flex-col px-3.5 pt-3.5 pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pb-8 max-w-md mx-auto gap-3">
+      {/* Compact Brand Header — Pocket Arena */}
+      <header className="flex items-center justify-between gap-2 px-0.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-800/90 to-slate-900 border border-amber-400/45 shadow-md shadow-emerald-950/60 flex items-center justify-center shrink-0">
+            <Spade className="w-5 h-5 text-amber-400 fill-amber-400/20" />
           </div>
-
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-400/15 border border-amber-400/45 text-xs font-mono font-extrabold text-amber-300 shrink-0">
-            {myProfile.lp.toLocaleString()} LP
-          </span>
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-1.5">
+              <h1 className="text-lg sm:text-xl font-black tracking-tight text-slate-50 leading-none">
+                {APP_NAME}
+              </h1>
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-300/80">
+                {APP_NAME_EN}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-0.5 truncate">{APP_SUBTITLE}</p>
+          </div>
         </div>
-      )}
+      </header>
 
-      {/* Ranked Matchmaking Entry OR Active Ranked Game Rejoin Banner */}
-      {isSupabaseConfigured && (
-        <div className="mb-4">
-          {activeRankedRoom?.has_active_room && activeRankedRoom.room_id ? (
-            <div className="rounded-3xl bg-gradient-to-r from-amber-950/80 via-slate-900 to-rose-950/60 border border-amber-400/60 p-4 shadow-xl shadow-black/50 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-amber-300">
-                  <Shield className="w-4 h-4 shrink-0" />
-                  <span>진행 중인 랭크 게임이 있습니다</span>
-                </div>
-                {activeRankedRoom.room_code && (
-                  <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-lg bg-slate-950/80 border border-amber-400/40 text-amber-200">
-                    {activeRankedRoom.room_code}
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-300 leading-relaxed">
-                진행 중인 랭크 게임이 종료되거나 탈락하기 전까지 새 매칭에 참가할 수 없습니다.
-              </p>
+      {/* Top Profile Bar: Nickname (+ Edit Button), Current LP & Record */}
+      <section className="rounded-2xl bg-slate-900/90 border border-amber-500/35 px-3 py-2.5 flex items-center justify-between gap-2 shadow-md shadow-black/40">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-8 h-8 rounded-xl bg-amber-400/15 border border-amber-400/40 flex items-center justify-center shrink-0">
+            <Award className="w-4 h-4 text-amber-300" />
+          </span>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-xs sm:text-sm font-extrabold text-slate-100 truncate">
+                {myProfile ? myProfile.nickname : '닉네임 미설정'}
+              </span>
               <button
                 type="button"
-                disabled={isBusy}
-                onClick={() => void onRejoinActiveRankedRoom()}
-                className="w-full min-h-[48px] py-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 shadow-lg shadow-amber-950/60 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition"
+                disabled={!isSupabaseConfigured}
+                onClick={handleOpenNicknameModal}
+                className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg border text-[10px] font-bold active:scale-95 disabled:opacity-40 touch-manipulation transition shrink-0 ${
+                  myProfile
+                    ? 'bg-slate-800/90 border-slate-700 text-slate-200 hover:border-amber-400/60'
+                    : 'bg-amber-400/20 border-amber-400/60 text-amber-200 hover:bg-amber-400/30'
+                }`}
               >
-                <RotateCcw className="w-4 h-4" />
-                <span>{isBusy ? '복귀 중...' : '진행 중인 랭크 게임 복귀하기'}</span>
+                <Pencil className="w-2.5 h-2.5" />
+                <span>{myProfile ? '변경' : '설정'}</span>
               </button>
             </div>
-          ) : (
-            <button
-              type="button"
-              disabled={isBusy || rankedQueue.isSubmitting}
-              onClick={handleRankedMatchClick}
-              className="w-full rounded-3xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 p-4 text-left shadow-xl shadow-amber-950/50 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="w-11 h-11 rounded-2xl bg-slate-950/20 border border-slate-950/20 flex items-center justify-center shrink-0">
-                  <Shield className="w-5 h-5 text-slate-950" />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-base font-black text-slate-950 leading-tight">
-                    랭크 매칭 시작 (6인)
-                  </div>
-                  <div className="text-[11px] font-semibold text-slate-900/80 mt-0.5 truncate">
-                    공개 6인 고정 · 25초 턴 타이머 · 1,000칩 시작
-                  </div>
-                </div>
-              </div>
-              <ArrowRight className="w-5 h-5 text-slate-950 shrink-0" />
-            </button>
-          )}
+            <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+              {myProfile ? (
+                <>
+                  {myProfile.games_played}전 {myProfile.first_place_count}승 · Top3{' '}
+                  {myProfile.top3_count}
+                </>
+              ) : (
+                '최초 닉네임 설정 시 1,000 LP 지급'
+              )}
+            </div>
+          </div>
         </div>
-      )}
+
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-400/15 border border-amber-400/45 text-xs font-mono font-extrabold text-amber-300 shrink-0">
+          {(myProfile?.lp ?? 1000).toLocaleString()} LP
+        </span>
+      </section>
 
       {/* Env Warning */}
       {!isSupabaseConfigured && (
-        <div className="mb-5 rounded-2xl border border-amber-500/40 bg-amber-950/40 p-4 text-xs text-amber-200 leading-relaxed">
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-950/40 p-3.5 text-xs text-amber-200 leading-relaxed">
           <div className="flex items-center gap-2 font-semibold text-amber-300 mb-1">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>Supabase 환경 변수 설정 필요</span>
           </div>
           <p>
-            프로젝트 루트에 <code className="px-1 py-0.5 rounded bg-slate-900 text-amber-300">.env</code>{' '}
-            파일을 만들고 <code className="px-1 py-0.5 rounded bg-slate-900">VITE_SUPABASE_URL</code>과{' '}
-            <code className="px-1 py-0.5 rounded bg-slate-900">VITE_SUPABASE_ANON_KEY</code>를 입력한 뒤
-            개발 서버를 다시 시작해 주세요.
+            프로젝트 루트에{' '}
+            <code className="px-1 py-0.5 rounded bg-slate-900 text-amber-300">.env</code> 파일을
+            만들고 <code className="px-1 py-0.5 rounded bg-slate-900">VITE_SUPABASE_URL</code>과{' '}
+            <code className="px-1 py-0.5 rounded bg-slate-900">VITE_SUPABASE_ANON_KEY</code>를
+            입력한 뒤 개발 서버를 다시 시작해 주세요.
           </p>
         </div>
       )}
 
-      {/* Friendly Room Card */}
-      <div className="rounded-3xl bg-slate-900/85 border border-emerald-800/50 shadow-2xl shadow-black/50 p-5 backdrop-blur">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3 px-0.5">
-          친선전 방 만들기 / 코드 입장
+      {/* Global Error Feedback */}
+      {error && (
+        <div className="rounded-2xl bg-rose-950/75 border border-rose-500/45 px-3.5 py-2.5 text-xs text-rose-200 leading-snug">
+          {error}
         </div>
-        {/* Mode Switch */}
-        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-950/80 border border-slate-800 mb-5">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('create');
-              onClearError();
-            }}
-            className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-semibold transition ${
-              mode === 'create'
-                ? 'bg-emerald-700 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <PlusCircle className="w-4 h-4" />
-            방 만들기
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('join');
-              onClearError();
-            }}
-            className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-semibold transition ${
-              mode === 'join'
-                ? 'bg-emerald-700 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <LogIn className="w-4 h-4" />
-            방 입장
-          </button>
-        </div>
+      )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">닉네임</label>
-            <input
-              ref={nicknameInputRef}
-              type="text"
-              value={nickname}
-              onChange={(e) => setNickname(e.target.value)}
-              onBlur={() => {
-                if (nickname.trim()) {
-                  void onSyncProfile(nickname);
-                }
-              }}
-              maxLength={20}
-              placeholder="테이블에서 쓸 이름 (예: 민수)"
-              required
-              className="w-full rounded-2xl bg-slate-950/90 border border-slate-700/80 px-4 py-3.5 text-base text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/25"
-            />
-          </div>
-
-          {mode === 'create' && (
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">게임 모드</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setGameMode('offline')}
-                  className={`flex flex-col items-start rounded-2xl border p-3 text-left transition ${
-                    gameMode === 'offline'
-                      ? 'bg-emerald-950/80 border-emerald-500 text-emerald-100 shadow-sm shadow-emerald-950'
-                      : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <Coins className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>오프라인 보드</span>
-                  </div>
-                  <span className="text-[10px] text-slate-400 mt-1 leading-snug">
-                    실제 카드 + 칩·베팅 동기화
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGameMode('online')}
-                  className={`flex flex-col items-start rounded-2xl border p-3 text-left transition ${
-                    gameMode === 'online'
-                      ? 'bg-sky-950/70 border-sky-400 text-sky-100 shadow-sm shadow-sky-950'
-                      : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <Spade className="w-3.5 h-3.5 text-sky-400" />
-                    <span>온라인 카드</span>
-                  </div>
-                  <span className="text-[10px] text-slate-400 mt-1 leading-snug">
-                    자동 딜링 + 서버 족보 정산
-                  </span>
-                </button>
+      {/* ================================================================= */}
+      {/* TIER 1 (Main Hero Card): 공식 랭크전                              */}
+      {/* ================================================================= */}
+      <section className="rounded-3xl bg-gradient-to-br from-emerald-950/90 via-slate-900/95 to-amber-950/60 border border-amber-400/55 p-4 shadow-xl shadow-black/50 space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-2xl bg-gradient-to-br from-amber-400/25 to-emerald-500/20 border border-amber-400/50 flex items-center justify-center shrink-0">
+              <Trophy className="w-5 h-5 text-amber-300" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-base font-black text-slate-50 leading-tight">공식 랭크전</h2>
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/45 text-[10px] font-extrabold text-amber-300">
+                  {MODE_LABELS.ranked}
+                </span>
               </div>
+              <p className="text-[11px] text-slate-300/95 mt-0.5 leading-snug">
+                6명이 모여 실력을 겨루고 LP와 공식 훈장을 획득합니다.
+              </p>
+            </div>
+          </div>
+        </div>
 
-              {/* Online Mode Only: Mandatory 25s Turn Timer Info Notice */}
-              {gameMode === 'online' && (
-                <div className="mt-2.5 w-full flex items-center gap-2.5 rounded-2xl border border-sky-500/40 bg-sky-950/50 px-3.5 py-2.5 text-left">
-                  <Timer className="w-4 h-4 text-amber-300 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-sky-100">
-                      온라인 모드 턴 타이머 25초 자동 적용
-                    </div>
-                    <div className="text-[10px] text-slate-300/85 truncate">
-                      최대 6인 · 시간 초과 시 자동 체크/폴드 · 5초 자동 다음 핸드
-                    </div>
-                  </div>
-                </div>
+        {/* Tier 1 Feature Badges */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-[10px] font-bold text-emerald-200">
+            6인 자동 매칭
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-200">
+            LP·훈장 반영
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-slate-900/80 border border-emerald-600/40 text-[10px] font-bold text-slate-200">
+            25초 타이머
+          </span>
+        </div>
+
+        {/* Active Ranked Match Rejoin Exception OR Official Ranked Matchmaking CTA */}
+        {hasActiveRankedLock ? (
+          <div className="rounded-2xl bg-slate-950/75 border border-amber-400/50 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-300">
+                <Shield className="w-4 h-4 shrink-0" />
+                <span>진행 중인 랭크 게임이 있습니다</span>
+              </div>
+              {activeRankedRoom?.room_code && (
+                <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-lg bg-slate-900 border border-amber-400/40 text-amber-200">
+                  {activeRankedRoom.room_code}
+                </span>
               )}
             </div>
-          )}
-
-          {mode === 'join' && (
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                방 코드 (6자리)
-              </label>
-              <input
-                type="text"
-                inputMode="text"
-                autoCapitalize="characters"
-                autoCorrect="off"
-                autoComplete="off"
-                spellCheck={false}
-                value={roomCode}
-                onCompositionStart={() => {
-                  isComposingCodeRef.current = true;
-                }}
-                onCompositionEnd={(e) => {
-                  isComposingCodeRef.current = false;
-                  setRoomCode(sanitizeRoomCode(e.currentTarget.value));
-                }}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (isComposingCodeRef.current) {
-                    setRoomCode(val);
-                  } else {
-                    setRoomCode(sanitizeRoomCode(val));
-                  }
-                }}
-                onPaste={handleRoomCodePaste}
-                maxLength={6}
-                placeholder="예: A7K9P2"
-                required
-                className="w-full rounded-2xl bg-slate-950/90 border border-slate-700/80 px-4 py-3.5 text-center text-xl font-mono font-bold uppercase tracking-[0.28em] text-amber-300 placeholder:text-slate-600 placeholder:normal-case placeholder:tracking-normal placeholder:font-sans placeholder:text-sm focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25"
-              />
-            </div>
-          )}
-
-          {error && (
-            <div className="rounded-xl bg-rose-950/70 border border-rose-500/40 px-3.5 py-2.5 text-xs text-rose-200">
-              {error}
-            </div>
-          )}
-
+            <p className="text-[11px] text-slate-300 leading-snug">
+              현재 참가 중인 경기가 종료되거나 탈락하기 전까지 새 매칭에 입장할 수 없습니다.
+            </p>
+            <button
+              type="button"
+              disabled={isBusy || !isSupabaseConfigured}
+              onClick={() => void onRejoinActiveRankedRoom()}
+              className="w-full min-h-[46px] py-2.5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 shadow-lg shadow-amber-950/60 active:scale-[0.99] disabled:opacity-45 touch-manipulation transition"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>{isBusy ? '복귀 중...' : '진행 중인 랭크 게임 복귀하기'}</span>
+            </button>
+          </div>
+        ) : (
           <button
-            type="submit"
-            disabled={
-              isBusy ||
-              !isSupabaseConfigured ||
-              !nickname.trim() ||
-              (mode === 'join' && normalizedRoomCode.length !== 6)
-            }
-            className="w-full py-4 rounded-2xl font-bold text-base bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 active:scale-[0.99] text-white shadow-lg shadow-emerald-950/70 disabled:opacity-45 disabled:pointer-events-none transition"
+            type="button"
+            disabled={isBusy || rankedQueue.isSubmitting || !isSupabaseConfigured}
+            onClick={() => ensureNickAndRun({ type: 'ranked' })}
+            className="w-full min-h-[48px] py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-emerald-400 hover:from-amber-400 hover:to-emerald-300 text-slate-950 font-black text-sm sm:text-base shadow-lg shadow-amber-950/50 active:scale-[0.99] disabled:opacity-45 touch-manipulation transition flex items-center justify-between gap-2"
           >
-            {isBusy
-              ? '연결 중...'
-              : mode === 'create'
-                ? '익명으로 방 만들기'
-                : '1초 만에 입장하기'}
+            <span className="flex items-center gap-2">
+              <Shield className="w-4 h-4 shrink-0" />
+              <span>공식 랭크 매칭 시작</span>
+            </span>
+            <ArrowRight className="w-4 h-4 shrink-0" />
           </button>
-        </form>
-      </div>
+        )}
+      </section>
 
-      {/* Footer Info */}
-      <div className="mt-6 grid grid-cols-3 gap-2 text-center text-[11px] text-slate-400">
-        <div className="rounded-2xl bg-slate-900/50 border border-slate-800/80 py-2.5 px-2">
-          <div className="text-amber-400 font-bold text-xs">1,000 칩</div>
-          <div className="mt-0.5">전원 시작 스택</div>
+      {/* ================================================================= */}
+      {/* TIER 2 (Sub Card): 친선 · 연습방                                  */}
+      {/* ================================================================= */}
+      <section className="rounded-3xl bg-slate-900/85 border border-slate-700/80 p-3.5 shadow-lg shadow-black/40 space-y-2.5">
+        <div className="flex items-start gap-2.5">
+          <span className="w-8 h-8 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0 mt-0.5">
+            <Users className="w-4 h-4 text-slate-300" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-100 leading-tight">
+              친선 · 연습방
+            </h2>
+            <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+              친구를 코드로 초대해 부담 없이 6-Max를 연습하세요.
+            </p>
+          </div>
         </div>
-        <div className="rounded-2xl bg-slate-900/50 border border-slate-800/80 py-2.5 px-2">
-          <div className="text-emerald-400 font-bold text-xs">5 / 10</div>
-          <div className="mt-0.5">매 8핸드 업</div>
+
+        {/* Tier 2 Badges (Calm Gray LP-Exempt Contrast) */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="px-2 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-[10px] font-semibold text-slate-300">
+            2~6인
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-[10px] font-semibold text-slate-300">
+            코드 초대
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-slate-800/95 border border-slate-600/80 text-[10px] font-bold text-slate-400">
+            LP 미반영
+          </span>
         </div>
-        <div className="rounded-2xl bg-slate-900/50 border border-slate-800/80 py-2.5 px-2">
-          <div className="text-slate-200 font-bold text-xs">온라인 6인</div>
-          <div className="mt-0.5">오프라인 최대 8인</div>
+
+        {/* Action Switch: Create Friendly Room vs Join by 6-Char Code */}
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-950/80 border border-slate-800">
+          <button
+            type="button"
+            onClick={() => {
+              setFriendlyTab('create');
+              onClearError();
+            }}
+            className={`min-h-[38px] flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold touch-manipulation transition ${
+              friendlyTab === 'create'
+                ? 'bg-slate-700 text-white shadow'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <PlusCircle className="w-3.5 h-3.5" />
+            <span>방 만들기</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFriendlyTab('join');
+              onClearError();
+            }}
+            className={`min-h-[38px] flex items-center justify-center gap-1.5 rounded-xl text-xs font-bold touch-manipulation transition ${
+              friendlyTab === 'join'
+                ? 'bg-slate-700 text-white shadow'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            <span>방 코드 입장</span>
+          </button>
         </div>
-      </div>
+
+        {friendlyTab === 'create' ? (
+          <div className="space-y-2">
+            <div className="text-[11px] text-slate-400 px-0.5">
+              자동 카드 딜링 · 25초 턴 타이머 자동 적용 · 최대 6인
+            </div>
+            <button
+              type="button"
+              disabled={isBusy || !isSupabaseConfigured}
+              onClick={() => ensureNickAndRun({ type: 'create_friendly' })}
+              className="w-full min-h-[44px] py-2.5 rounded-2xl font-bold text-sm bg-emerald-700 hover:bg-emerald-600 text-white shadow-md shadow-emerald-950/50 active:scale-[0.99] disabled:opacity-45 touch-manipulation transition"
+            >
+              {isBusy ? '연결 중...' : '친선방 만들기'}
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleFriendlyJoinSubmit} className="flex items-stretch gap-2">
+            <input
+              type="text"
+              inputMode="text"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+              value={friendlyCode}
+              onCompositionStart={() => {
+                isComposingFriendlyRef.current = true;
+              }}
+              onCompositionEnd={(e) => {
+                isComposingFriendlyRef.current = false;
+                setFriendlyCode(sanitizeRoomCode(e.currentTarget.value));
+              }}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (isComposingFriendlyRef.current) {
+                  setFriendlyCode(val);
+                } else {
+                  setFriendlyCode(sanitizeRoomCode(val));
+                }
+              }}
+              onPaste={handleFriendlyPaste}
+              maxLength={6}
+              placeholder="방 코드 6자리"
+              aria-label="친선방 코드 6자리"
+              className="flex-1 min-w-0 rounded-2xl bg-slate-950/90 border border-slate-700/80 px-3 py-2.5 text-center text-base font-mono font-bold uppercase tracking-[0.22em] text-amber-300 placeholder:text-slate-500 placeholder:normal-case placeholder:tracking-normal placeholder:font-sans placeholder:text-xs focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+            />
+            <button
+              type="submit"
+              disabled={isBusy || !isSupabaseConfigured || normalizedFriendlyCode.length !== 6}
+              className="min-h-[44px] px-4 rounded-2xl font-bold text-sm bg-emerald-700 hover:bg-emerald-600 text-white shadow-md shadow-emerald-950/50 active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none touch-manipulation transition shrink-0"
+            >
+              입장
+            </button>
+          </form>
+        )}
+      </section>
+
+      {/* ================================================================= */}
+      {/* TIER 3 (Bottom Collapsible Accordion): 오프라인 칩 보드           */}
+      {/* ================================================================= */}
+      <section className="rounded-2xl bg-slate-900/65 border border-slate-800/90 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setIsOfflineOpen((prev) => !prev)}
+          aria-expanded={isOfflineOpen}
+          className="w-full px-3.5 py-3 text-left flex items-center justify-between gap-2 hover:bg-slate-900/90 active:bg-slate-900 touch-manipulation transition"
+        >
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-200">
+                <Coins className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>오프라인 칩 보드</span>
+              </span>
+              <div className="flex items-center gap-1 flex-wrap">
+                <span className="px-1.5 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-700/50 text-[9px] font-semibold text-emerald-300">
+                  실물 카드용
+                </span>
+                <span className="px-1.5 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-[9px] font-semibold text-slate-400">
+                  타이머 없음
+                </span>
+                <span className="px-1.5 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-[9px] font-semibold text-slate-400">
+                  LP 미반영
+                </span>
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-snug">
+              실제 카드로 모여서 칠 때 칩 계산과 블라인드만 대신 관리합니다.
+            </p>
+          </div>
+
+          <ChevronDown
+            className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+              isOfflineOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {isOfflineOpen && (
+          <div className="border-t border-slate-800/80 bg-slate-950/45 px-3.5 py-3 space-y-2.5">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-950/80 border border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setOfflineTab('create');
+                  onClearError();
+                }}
+                className={`min-h-[36px] flex items-center justify-center gap-1 rounded-xl text-xs font-bold touch-manipulation transition ${
+                  offlineTab === 'create'
+                    ? 'bg-emerald-800/80 text-emerald-50 shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <PlusCircle className="w-3.5 h-3.5" />
+                <span>보드 방 만들기</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOfflineTab('join');
+                  onClearError();
+                }}
+                className={`min-h-[36px] flex items-center justify-center gap-1 rounded-xl text-xs font-bold touch-manipulation transition ${
+                  offlineTab === 'join'
+                    ? 'bg-emerald-800/80 text-emerald-50 shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>코드 입장</span>
+              </button>
+            </div>
+
+            {offlineTab === 'create' ? (
+              <div className="space-y-2">
+                <div className="text-[11px] text-slate-400 px-0.5">
+                  2~8인 지원 · 1,000칩 시작 · 매 8핸드 블라인드 상승 · 카드 딜링 없음
+                </div>
+                <button
+                  type="button"
+                  disabled={isBusy || !isSupabaseConfigured}
+                  onClick={() => ensureNickAndRun({ type: 'create_offline' })}
+                  className="w-full min-h-[44px] py-2.5 rounded-2xl font-bold text-sm bg-emerald-800 hover:bg-emerald-700 border border-emerald-600/50 text-emerald-50 active:scale-[0.99] disabled:opacity-45 touch-manipulation transition"
+                >
+                  {isBusy ? '연결 중...' : '오프라인 보드 방 만들기'}
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleOfflineJoinSubmit} className="flex items-stretch gap-2">
+                <input
+                  type="text"
+                  inputMode="text"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={offlineCode}
+                  onCompositionStart={() => {
+                    isComposingOfflineRef.current = true;
+                  }}
+                  onCompositionEnd={(e) => {
+                    isComposingOfflineRef.current = false;
+                    setOfflineCode(sanitizeRoomCode(e.currentTarget.value));
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (isComposingOfflineRef.current) {
+                      setOfflineCode(val);
+                    } else {
+                      setOfflineCode(sanitizeRoomCode(val));
+                    }
+                  }}
+                  onPaste={handleOfflinePaste}
+                  maxLength={6}
+                  placeholder="방 코드 6자리"
+                  aria-label="오프라인 보드 방 코드 6자리"
+                  className="flex-1 min-w-0 rounded-2xl bg-slate-950/90 border border-slate-700/80 px-3 py-2.5 text-center text-base font-mono font-bold uppercase tracking-[0.22em] text-amber-300 placeholder:text-slate-500 placeholder:normal-case placeholder:tracking-normal placeholder:font-sans placeholder:text-xs focus:outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/20"
+                />
+                <button
+                  type="submit"
+                  disabled={isBusy || !isSupabaseConfigured || normalizedOfflineCode.length !== 6}
+                  className="min-h-[44px] px-4 rounded-2xl font-bold text-sm bg-emerald-800 hover:bg-emerald-700 border border-emerald-600/50 text-emerald-50 active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none touch-manipulation transition shrink-0"
+                >
+                  입장
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Nickname Setup / Edit Modal (Zero-Trust update_nickname RPC) */}
+      <NicknameEditModal
+        isOpen={isNicknameModalOpen}
+        myProfile={myProfile}
+        serverClockOffsetMs={serverClockOffsetMs}
+        hasActiveGame={hasActiveRankedLock || rankedQueue.isOpen}
+        contextHint={nicknameContextHint}
+        onClose={() => {
+          setIsNicknameModalOpen(false);
+          setPendingAction(null);
+          setNicknameContextHint(null);
+        }}
+        onSubmitNickname={onUpdateNickname}
+        onSuccess={(savedNickname) => {
+          if (pendingAction) {
+            const actionToRun = pendingAction;
+            setPendingAction(null);
+            setNicknameContextHint(null);
+            runActionWithNickname(actionToRun, savedNickname);
+          }
+        }}
+      />
 
       {/* 6-Player Fixed Ranked Matchmaking Queue Overlay */}
       <RankedQueueModal queue={rankedQueue} onCancel={onCancelRankedQueue} />

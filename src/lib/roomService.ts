@@ -11,6 +11,7 @@ import type {
   RankedQueueResponse,
   Room,
   Street,
+  UpdateNicknameResult,
 } from '../types/game';
 import { supabase } from './supabase';
 
@@ -103,6 +104,14 @@ export async function ensureAnonymousAuth(): Promise<string> {
   return data.user.id;
 }
 
+function normalizeProfile(raw: PlayerProfile): PlayerProfile {
+  return {
+    ...raw,
+    nickname_updated_at:
+      typeof raw.nickname_updated_at === 'string' ? raw.nickname_updated_at : null,
+  };
+}
+
 export async function ensurePlayerProfile(nickname: string): Promise<PlayerProfile> {
   const client = requireClient();
   await ensureAnonymousAuth();
@@ -116,7 +125,36 @@ export async function ensurePlayerProfile(nickname: string): Promise<PlayerProfi
     throw new Error(mapRpcError(error?.message));
   }
 
-  return data as PlayerProfile;
+  return normalizeProfile(data as PlayerProfile);
+}
+
+export async function updateNickname(nickname: string): Promise<UpdateNicknameResult> {
+  const client = requireClient();
+  await ensureAnonymousAuth();
+
+  const { data, error } = await client.rpc('update_nickname', {
+    p_nickname: nickname,
+  });
+
+  if (error || !data || typeof data !== 'object') {
+    return {
+      ok: false,
+      error: error?.message ?? 'UNKNOWN_ERROR',
+    };
+  }
+
+  const parsed = data as Partial<UpdateNicknameResult>;
+  return {
+    ok: Boolean(parsed.ok),
+    nickname: typeof parsed.nickname === 'string' ? parsed.nickname : undefined,
+    nickname_updated_at:
+      typeof parsed.nickname_updated_at === 'string' ? parsed.nickname_updated_at : null,
+    profile: parsed.profile ? normalizeProfile(parsed.profile) : null,
+    error: typeof parsed.error === 'string' ? parsed.error : undefined,
+    next_available_at:
+      typeof parsed.next_available_at === 'string' ? parsed.next_available_at : null,
+    server_now: typeof parsed.server_now === 'string' ? parsed.server_now : null,
+  };
 }
 
 export async function fetchMyProfile(userId: string): Promise<PlayerProfile | null> {
@@ -131,7 +169,7 @@ export async function fetchMyProfile(userId: string): Promise<PlayerProfile | nu
     return null;
   }
 
-  return (data as PlayerProfile | null) ?? null;
+  return data ? normalizeProfile(data as PlayerProfile) : null;
 }
 
 export async function fetchServerClockOffsetMs(): Promise<number> {
@@ -730,8 +768,15 @@ function mapRpcError(message?: string): string {
   if (!message) return '요청 처리 중 오류가 발생했습니다.';
   if (message.includes('ROOM_NOT_FOUND')) return '존재하지 않는 방 코드입니다.';
   if (message.includes('ROOM_ALREADY_STARTED')) return '이미 게임이 시작된 방입니다.';
-  if (message.includes('ROOM_FULL')) return '방이 가득 찼습니다. (온라인 최대 6명 · 오프라인 최대 8명)';
-  if (message.includes('INVALID_NICKNAME')) return '닉네임은 1~20자로 입력해 주세요.';
+  if (message.includes('ROOM_FULL'))
+    return '방이 가득 찼습니다. (6-Max 최대 6명 · 오프라인 보드 최대 8명)';
+  if (message.includes('DUPLICATE_NICKNAME'))
+    return '이미 다른 플레이어가 사용 중인 닉네임입니다. 다른 닉네임을 설정해 주세요.';
+  if (message.includes('IN_ACTIVE_GAME'))
+    return '게임 진행 중이거나 매칭 대기 중에는 닉네임을 변경할 수 없습니다.';
+  if (message.includes('COOLDOWN_ACTIVE'))
+    return '닉네임은 7일에 한 번만 변경할 수 있습니다.';
+  if (message.includes('INVALID_NICKNAME')) return '닉네임은 2~12자로 입력해 주세요.';
   if (message.includes('VERSION_CONFLICT'))
     return '다른 플레이어의 액션과 겹쳤습니다. 최신 상태로 동기화합니다.';
   if (message.includes('STALE_HAND_STATE') || message.includes('STALE_STREET_STATE'))
@@ -741,7 +786,7 @@ function mapRpcError(message?: string): string {
   if (message.includes('NOT_RANKED_ROOM')) return '랭크 게임 방이 아닙니다.';
   if (message.includes('NOT_ROOM_MEMBER')) return '이 방의 참가자가 아닙니다.';
   if (message.includes('NOT_ONLINE_MODE') || message.includes('OFFLINE_MODE_NOT_SUPPORTED'))
-    return '온라인 카드 모드에서만 서버 자동 정산을 호출할 수 있습니다.';
+    return '공식 랭크 또는 친선·연습방에서만 서버 자동 정산을 호출할 수 있습니다.';
   if (message.includes('DECK_NOT_FOUND')) return '덱 정보를 찾을 수 없습니다. 다시 동기화해 주세요.';
   if (message.includes('ZERO_SUM_VIOLATION')) return '칩 총량 정산 검증에 실패했습니다. 다시 동기화해 주세요.';
   if (message.includes('INCOMPLETE_COMMUNITY_CARDS')) return '커뮤니티 카드 5장이 모두 오픈된 뒤 쇼다운 정산이 진행됩니다.';

@@ -120,8 +120,19 @@ export interface PlayerProfile {
   first_place_count: number;
   top3_count: number;
   equipped_badge_id: string | null;
+  nickname_updated_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface UpdateNicknameResult {
+  ok: boolean;
+  nickname?: string;
+  nickname_updated_at?: string | null;
+  profile?: PlayerProfile | null;
+  error?: string;
+  next_available_at?: string | null;
+  server_now?: string | null;
 }
 
 export interface BlindLevel {

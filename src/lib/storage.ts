@@ -54,3 +54,14 @@ export function loadLastNickname(): string {
     return '';
   }
 }
+
+export function saveLastNickname(nickname: string): void {
+  try {
+    const clean = nickname.trim();
+    if (clean) {
+      localStorage.setItem(NICKNAME_KEY, clean);
+    }
+  } catch {
+    // ignore quota errors
+  }
+}

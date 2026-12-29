@@ -1,4 +1,5 @@
 import { Loader2, Shield, Timer, Users, X } from 'lucide-react';
+import { MODE_LABELS } from '../constants/branding';
 import type { RankedQueueViewState } from '../hooks/useHoldemRoom';
 
 interface RankedQueueModalProps {
@@ -33,14 +34,14 @@ export function RankedQueueModal({ queue, onCancel }: RankedQueueModalProps) {
               <Shield className="w-5 h-5 text-amber-300 animate-pulse" />
             </div>
             <div>
-              <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/35">
-                RANKED · 6-MAX
+              <span className="inline-block text-[10px] font-extrabold tracking-wider px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/35">
+                {MODE_LABELS.ranked} · 6-MAX
               </span>
               <h2
                 id="ranked-queue-modal-title"
                 className="text-base font-extrabold text-slate-50 mt-0.5"
               >
-                6인 랭크 매칭 대기 중
+                공식 랭크 매칭 대기 중
               </h2>
             </div>
           </div>

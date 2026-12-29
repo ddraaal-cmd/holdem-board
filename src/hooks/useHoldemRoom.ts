@@ -8,6 +8,7 @@ import type {
   PlayerHoleCards,
   PlayerProfile,
   Room,
+  UpdateNicknameResult,
 } from '../types/game';
 import {
   advanceToNextHand,
@@ -43,11 +44,13 @@ import {
   rejoinRankedRoom,
   setPlayerSitOut,
   triggerTurnTimeout,
+  updateNickname,
 } from '../lib/roomService';
 import {
   clearStoredSession,
   loadLastNickname,
   loadStoredSession,
+  saveLastNickname,
   saveStoredSession,
 } from '../lib/storage';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
@@ -707,10 +710,42 @@ export function useHoldemRoom() {
       const profile = await ensurePlayerProfile(cleanNick);
       setMyProfile(profile);
       setUserId(profile.user_id);
+      saveLastNickname(profile.nickname);
     } catch {
-      // fail silently on background lobby nickname blur
+      // fail silently on background lobby nickname sync
     }
   }, []);
+
+  const handleUpdateNickname = useCallback(
+    async (newNickname: string): Promise<UpdateNicknameResult> => {
+      if (!isSupabaseConfigured) {
+        return { ok: false, error: 'AUTH_REQUIRED' };
+      }
+      const res = await updateNickname(newNickname);
+      if (res.ok) {
+        const cleanNick = res.nickname ?? newNickname.trim();
+        saveLastNickname(cleanNick);
+        if (res.profile) {
+          setMyProfile(res.profile);
+          setUserId(res.profile.user_id);
+          userIdRef.current = res.profile.user_id;
+        } else if (supabase) {
+          const { data } = await supabase.auth.getSession();
+          const uid = data.session?.user?.id ?? null;
+          if (uid) {
+            setUserId(uid);
+            userIdRef.current = uid;
+            const latest = await fetchMyProfile(uid);
+            if (latest) setMyProfile(latest);
+          }
+        }
+      } else if (res.error === 'COOLDOWN_ACTIVE' && userIdRef.current) {
+        void refreshMyProfile();
+      }
+      return res;
+    },
+    [refreshMyProfile],
+  );
 
   const handleCreateRoom = useCallback(async (nickname: string, gameMode: GameMode = 'offline') => {
     setError(null);
@@ -1140,6 +1175,7 @@ export function useHoldemRoom() {
     clearError: () => setError(null),
     isRealtimeConnected,
     syncProfile: handleSyncProfile,
+    updateNickname: handleUpdateNickname,
     createRoom: handleCreateRoom,
     joinRoom: handleJoinRoom,
     joinRankedQueue: handleJoinRankedQueue,

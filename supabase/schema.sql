@@ -1143,9 +1143,13 @@ create table if not exists public.player_profiles (
   first_place_count integer not null default 0 check (first_place_count >= 0),
   top3_count integer not null default 0 check (top3_count >= 0),
   equipped_badge_id text null,
+  nickname_updated_at timestamptz null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+create unique index if not exists idx_player_profiles_nickname_unique
+  on public.player_profiles (lower(btrim(nickname)));
 
 alter table public.player_profiles enable row level security;
 revoke all on table public.player_profiles from public, anon, authenticated;
@@ -1169,32 +1173,44 @@ set search_path = public
 as $$
 declare
   v_uid uuid := auth.uid();
-  v_clean_nick text := left(trim(coalesce(p_nickname, '')), 20);
+  v_clean_nick text := btrim(coalesce(p_nickname, ''));
   v_profile public.player_profiles%rowtype;
 begin
   if v_uid is null then
     raise exception 'AUTH_REQUIRED';
   end if;
 
-  if char_length(v_clean_nick) < 1 then
-    select * into v_profile
-    from public.player_profiles
-    where user_id = v_uid;
+  select * into v_profile
+  from public.player_profiles
+  where user_id = v_uid;
 
-    if found then
-      return v_profile;
-    end if;
+  if found then
+    return v_profile;
+  end if;
 
+  if char_length(v_clean_nick) < 2
+    or char_length(v_clean_nick) > 12
+    or v_clean_nick ~ '[[:cntrl:]]'
+    or regexp_replace(v_clean_nick, '[[:space:]]+', '', 'g') = '' then
     raise exception 'INVALID_NICKNAME';
   end if;
 
-  insert into public.player_profiles (user_id, nickname, lp)
-  values (v_uid, v_clean_nick, 1000)
-  on conflict (user_id) do update
-    set
-      nickname = excluded.nickname,
-      updated_at = now()
-  returning * into v_profile;
+  begin
+    insert into public.player_profiles (user_id, nickname, lp, nickname_updated_at)
+    values (v_uid, v_clean_nick, 1000, null)
+    returning * into v_profile;
+  exception
+    when unique_violation then
+      select * into v_profile
+      from public.player_profiles
+      where user_id = v_uid;
+
+      if found then
+        return v_profile;
+      end if;
+
+      raise exception 'DUPLICATE_NICKNAME';
+  end;
 
   return v_profile;
 end;
@@ -1202,6 +1218,144 @@ $$;
 
 revoke all on function public.ensure_player_profile(text) from public, anon;
 grant execute on function public.ensure_player_profile(text) to authenticated;
+
+create or replace function public.update_nickname(
+  p_nickname text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_now timestamptz := now();
+  v_clean text := btrim(coalesce(p_nickname, ''));
+  v_profile public.player_profiles%rowtype;
+  v_has_profile boolean := false;
+  v_in_queue boolean := false;
+  v_in_room boolean := false;
+  v_next_available_at timestamptz;
+begin
+  if v_uid is null then
+    return jsonb_build_object('ok', false, 'error', 'AUTH_REQUIRED');
+  end if;
+
+  if char_length(v_clean) < 2
+    or char_length(v_clean) > 12
+    or v_clean ~ '[[:cntrl:]]'
+    or regexp_replace(v_clean, '[[:space:]]+', '', 'g') = '' then
+    return jsonb_build_object('ok', false, 'error', 'INVALID_NICKNAME');
+  end if;
+
+  delete from public.ranked_queue
+  where user_id = v_uid
+    and status = 'waiting'
+    and last_seen_at < v_now - interval '20 seconds';
+
+  select exists (
+    select 1
+    from public.ranked_queue q
+    where q.user_id = v_uid
+      and q.status = 'waiting'
+  ) into v_in_queue;
+
+  if v_in_queue then
+    return jsonb_build_object('ok', false, 'error', 'IN_ACTIVE_GAME');
+  end if;
+
+  select exists (
+    select 1
+    from public.players p
+    join public.rooms r on r.id = p.room_id
+    where p.user_id = v_uid
+      and r.status in ('waiting', 'playing')
+      and p.is_eliminated = false
+      and p.finish_rank is null
+  ) into v_in_room;
+
+  if v_in_room then
+    return jsonb_build_object('ok', false, 'error', 'IN_ACTIVE_GAME');
+  end if;
+
+  select * into v_profile
+  from public.player_profiles
+  where user_id = v_uid
+  for update;
+
+  v_has_profile := found;
+
+  if v_has_profile
+    and v_profile.nickname_updated_at is not null
+    and v_now < (v_profile.nickname_updated_at + interval '7 days') then
+    v_next_available_at := v_profile.nickname_updated_at + interval '7 days';
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'COOLDOWN_ACTIVE',
+      'next_available_at', v_next_available_at,
+      'server_now', v_now
+    );
+  end if;
+
+  if v_has_profile
+    and v_profile.nickname_updated_at is not null
+    and btrim(v_profile.nickname) = v_clean then
+    return jsonb_build_object('ok', false, 'error', 'SAME_NICKNAME');
+  end if;
+
+  if exists (
+    select 1
+    from public.player_profiles pp
+    where pp.user_id <> v_uid
+      and lower(btrim(pp.nickname)) = lower(v_clean)
+  ) then
+    return jsonb_build_object('ok', false, 'error', 'DUPLICATE_NICKNAME');
+  end if;
+
+  begin
+    if v_has_profile then
+      update public.player_profiles
+      set
+        nickname = v_clean,
+        nickname_updated_at = v_now,
+        updated_at = v_now
+      where user_id = v_uid
+      returning * into v_profile;
+    else
+      insert into public.player_profiles (
+        user_id,
+        nickname,
+        lp,
+        nickname_updated_at,
+        created_at,
+        updated_at
+      )
+      values (
+        v_uid,
+        v_clean,
+        1000,
+        v_now,
+        v_now,
+        v_now
+      )
+      returning * into v_profile;
+    end if;
+  exception
+    when unique_violation then
+      return jsonb_build_object('ok', false, 'error', 'DUPLICATE_NICKNAME');
+  end;
+
+  return jsonb_build_object(
+    'ok', true,
+    'nickname', v_profile.nickname,
+    'nickname_updated_at', v_profile.nickname_updated_at,
+    'profile', to_jsonb(v_profile)
+  );
+end;
+$$;
+
+revoke all on function public.update_nickname(text) from public, anon;
+grant execute on function public.update_nickname(text) to authenticated;
 
 create or replace function public.get_server_time()
 returns timestamptz
@@ -1225,6 +1379,8 @@ as $$
 declare
   v_room public.rooms%rowtype;
   v_lp_table integer[] := array[30, 15, 5, -5, -15, -30];
+  v_missing record;
+  v_fallback_nick text;
   v_player record;
   v_lp_before integer;
   v_base_delta integer;
@@ -1253,14 +1409,35 @@ begin
     return jsonb_build_object('settled', false, 'reason', 'ALREADY_SETTLED');
   end if;
 
-  insert into public.player_profiles (user_id, nickname, lp)
-  select
-    p.user_id,
-    left(trim(coalesce(nullif(p.nickname, ''), 'Player')), 20),
-    1000
-  from public.players p
-  where p.room_id = p_room_id
-  on conflict (user_id) do nothing;
+  for v_missing in
+    select p.user_id, p.nickname
+    from public.players p
+    where p.room_id = p_room_id
+      and not exists (
+        select 1 from public.player_profiles pp where pp.user_id = p.user_id
+      )
+  loop
+    v_fallback_nick := left(btrim(coalesce(nullif(v_missing.nickname, ''), 'Player')), 12);
+    if char_length(v_fallback_nick) < 2 then
+      v_fallback_nick := 'P_' || substr(replace(v_missing.user_id::text, '-', ''), 1, 8);
+    end if;
+
+    begin
+      insert into public.player_profiles (user_id, nickname, lp, nickname_updated_at)
+      values (v_missing.user_id, v_fallback_nick, 1000, null)
+      on conflict (user_id) do nothing;
+    exception
+      when unique_violation then
+        insert into public.player_profiles (user_id, nickname, lp, nickname_updated_at)
+        values (
+          v_missing.user_id,
+          'P_' || substr(replace(v_missing.user_id::text, '-', ''), 1, 8),
+          1000,
+          null
+        )
+        on conflict (user_id) do nothing;
+    end;
+  end loop;
 
   perform 1
   from public.player_profiles pp
@@ -3268,7 +3445,7 @@ as $$
 declare
   v_uid uuid := auth.uid();
   v_active jsonb;
-  v_clean_nick text := left(trim(coalesce(p_nickname, '')), 20);
+  v_clean_nick text := btrim(coalesce(p_nickname, ''));
   v_profile public.player_profiles%rowtype;
   v_my_row public.ranked_queue%rowtype;
   v_room_code text := null;
@@ -3292,24 +3469,27 @@ begin
   where user_id = v_uid;
 
   if not found then
-    if char_length(v_clean_nick) < 1 then
+    if char_length(v_clean_nick) < 2
+      or char_length(v_clean_nick) > 12
+      or v_clean_nick ~ '[[:cntrl:]]'
+      or regexp_replace(v_clean_nick, '[[:space:]]+', '', 'g') = '' then
       raise exception 'INVALID_NICKNAME';
     end if;
 
-    insert into public.player_profiles (user_id, nickname, lp)
-    values (v_uid, v_clean_nick, 1000)
-    on conflict (user_id) do update
-      set
-        nickname = excluded.nickname,
-        updated_at = now()
-    returning * into v_profile;
-  elsif char_length(v_clean_nick) >= 1 and v_profile.nickname <> v_clean_nick then
-    update public.player_profiles
-    set
-      nickname = v_clean_nick,
-      updated_at = now()
-    where user_id = v_uid
-    returning * into v_profile;
+    begin
+      insert into public.player_profiles (user_id, nickname, lp, nickname_updated_at)
+      values (v_uid, v_clean_nick, 1000, null)
+      returning * into v_profile;
+    exception
+      when unique_violation then
+        select * into v_profile
+        from public.player_profiles
+        where user_id = v_uid;
+
+        if not found then
+          raise exception 'DUPLICATE_NICKNAME';
+        end if;
+    end;
   end if;
 
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('holdem_ranked_queue_match'));

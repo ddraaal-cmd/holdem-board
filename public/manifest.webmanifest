@@ -1,7 +1,7 @@
 {
-  "name": "오프라인 홀덤 베팅 보드",
-  "short_name": "홀덤 보드",
-  "description": "오프라인 텍사스 홀덤 실시간 칩·베팅·블라인드·순위 동기화 보드",
+  "name": "포켓 아레나 | 6-Max 홀덤 랭크",
+  "short_name": "포켓 아레나",
+  "description": "포켓 아레나(Pocket Arena) — 6-Max 홀덤 공식 랭크전, 친선·연습방, 오프라인 칩 보드",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",

@@ -19,6 +19,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
 import type { ActionType, HandSettlementRecord, Player, PlayerHoleCards, Room } from '../types/game';
 import { evaluateHand } from '../lib/poker';
 import { getBlindInfo, getRoleSeats, STREET_LABELS } from '../lib/pokerEngine';
@@ -843,23 +844,28 @@ export function PokerTable({
             <span>{room.code}</span>
           </button>
 
-          {/* Compact Blind & Hand Counter + Mode Pill */}
-          <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-950/80 border border-emerald-700/50 text-[11px] font-semibold text-emerald-200 min-w-0 truncate">
+          {/* Compact Blind & Hand Counter + Unified Mode Pill */}
+          <div className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-700/50 text-[10px] sm:text-[11px] font-semibold text-emerald-200 min-w-0">
             <span className="truncate">
               <span className="hidden sm:inline">블라인드 </span>
               {compactBlindText}
             </span>
-            <span
-              className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded shrink-0 ${
-                room.is_ranked
-                  ? 'bg-amber-400/25 border border-amber-400/50 text-amber-300 tracking-wider'
-                  : isOnlineMode
-                    ? 'bg-sky-500/20 text-sky-300'
-                    : 'bg-emerald-500/20 text-emerald-300'
-              }`}
-            >
-              {room.is_ranked ? 'RANKED' : isOnlineMode ? '온라인' : '오프라인'}
-            </span>
+            {(() => {
+              const badgeKind = getRoomBadgeKind(room.game_mode, room.is_ranked);
+              const badgeStyle =
+                badgeKind === 'ranked'
+                  ? 'bg-amber-400/20 border border-amber-400/50 text-amber-300'
+                  : badgeKind === 'friendly'
+                    ? 'bg-slate-800/95 border border-slate-600/75 text-slate-300'
+                    : 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300';
+              return (
+                <span
+                  className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded whitespace-nowrap shrink-0 ${badgeStyle}`}
+                >
+                  {MODE_LABELS[badgeKind]}
+                </span>
+              );
+            })()}
           </div>
 
           {/* Right Utility Controls: Hand Rankings (Both Modes) + 4-Color (Online ONLY) + Sync + Leave */}
