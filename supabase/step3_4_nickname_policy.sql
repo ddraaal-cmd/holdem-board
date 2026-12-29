@@ -131,7 +131,8 @@ declare
   v_profile public.player_profiles%rowtype;
   v_has_profile boolean := false;
   v_in_queue boolean := false;
-  v_in_room boolean := false;
+  v_in_ranked_room boolean := false;
+  v_in_friendly_room boolean := false;
   v_next_available_at timestamptz;
 begin
   if v_uid is null then
@@ -152,7 +153,8 @@ begin
     );
   end if;
 
-  -- 2. Block while waiting in ranked matchmaking queue (clean stale >20s ghost of self first)
+  -- 2. Block ONLY while actively waiting in ranked matchmaking queue (last_seen_at within 20s)
+  --    Clean caller's stale >20s ghost row first so crashed tabs never cause false blocks
   delete from public.ranked_queue
   where user_id = v_uid
     and status = 'waiting'
@@ -163,6 +165,7 @@ begin
     from public.ranked_queue q
     where q.user_id = v_uid
       and q.status = 'waiting'
+      and q.last_seen_at >= v_now - interval '20 seconds'
   ) into v_in_queue;
 
   if v_in_queue then
@@ -172,18 +175,51 @@ begin
     );
   end if;
 
-  -- 3. Block while seated (non-eliminated) in any waiting or playing room
+  -- 3A. Official Ranked Room (is_ranked = true):
+  --     Strictly block while in waiting/playing and not yet eliminated (prevents abandon + rename)
   select exists (
     select 1
     from public.players p
     join public.rooms r on r.id = p.room_id
     where p.user_id = v_uid
+      and r.is_ranked = true
       and r.status in ('waiting', 'playing')
       and p.is_eliminated = false
       and p.finish_rank is null
-  ) into v_in_room;
+      and (
+        r.status = 'waiting'
+        or p.chips > 0
+        or p.total_hand_bet > 0
+        or p.is_all_in = true
+      )
+  ) into v_in_ranked_room;
 
-  if v_in_room then
+  if v_in_ranked_room then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'IN_ACTIVE_GAME'
+    );
+  end if;
+
+  -- 3B. Friendly / Offline Room (is_ranked = false):
+  --     Block ONLY when actively seated in a live, recently updated playing room
+  --     (never lock lobby users due to abandoned waiting rooms, departed rooms, or stale rooms)
+  select exists (
+    select 1
+    from public.players p
+    join public.rooms r on r.id = p.room_id
+    where p.user_id = v_uid
+      and r.is_ranked = false
+      and r.status = 'playing'
+      and p.has_left = false
+      and p.is_sitting_out = false
+      and p.is_eliminated = false
+      and p.finish_rank is null
+      and p.chips > 0
+      and r.updated_at >= v_now - interval '10 minutes'
+  ) into v_in_friendly_room;
+
+  if v_in_friendly_room then
     return jsonb_build_object(
       'ok', false,
       'error', 'IN_ACTIVE_GAME'

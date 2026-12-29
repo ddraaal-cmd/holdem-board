@@ -1234,7 +1234,8 @@ declare
   v_profile public.player_profiles%rowtype;
   v_has_profile boolean := false;
   v_in_queue boolean := false;
-  v_in_room boolean := false;
+  v_in_ranked_room boolean := false;
+  v_in_friendly_room boolean := false;
   v_next_available_at timestamptz;
 begin
   if v_uid is null then
@@ -1258,6 +1259,7 @@ begin
     from public.ranked_queue q
     where q.user_id = v_uid
       and q.status = 'waiting'
+      and q.last_seen_at >= v_now - interval '20 seconds'
   ) into v_in_queue;
 
   if v_in_queue then
@@ -1269,12 +1271,38 @@ begin
     from public.players p
     join public.rooms r on r.id = p.room_id
     where p.user_id = v_uid
+      and r.is_ranked = true
       and r.status in ('waiting', 'playing')
       and p.is_eliminated = false
       and p.finish_rank is null
-  ) into v_in_room;
+      and (
+        r.status = 'waiting'
+        or p.chips > 0
+        or p.total_hand_bet > 0
+        or p.is_all_in = true
+      )
+  ) into v_in_ranked_room;
 
-  if v_in_room then
+  if v_in_ranked_room then
+    return jsonb_build_object('ok', false, 'error', 'IN_ACTIVE_GAME');
+  end if;
+
+  select exists (
+    select 1
+    from public.players p
+    join public.rooms r on r.id = p.room_id
+    where p.user_id = v_uid
+      and r.is_ranked = false
+      and r.status = 'playing'
+      and p.has_left = false
+      and p.is_sitting_out = false
+      and p.is_eliminated = false
+      and p.finish_rank is null
+      and p.chips > 0
+      and r.updated_at >= v_now - interval '10 minutes'
+  ) into v_in_friendly_room;
+
+  if v_in_friendly_room then
     return jsonb_build_object('ok', false, 'error', 'IN_ACTIVE_GAME');
   end if;
 
