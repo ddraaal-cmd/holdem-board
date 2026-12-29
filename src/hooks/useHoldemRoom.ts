@@ -1248,7 +1248,7 @@ export function useHoldemRoom() {
 
   const handleLeaveRoom = useCallback(async () => {
     const currentRoom = roomRef.current;
-    const me = playersRef.current.find((p) => p.user_id === userId);
+    const me = playersRef.current.find((p) => !p.is_bot && p.user_id === userId);
 
     setError(null);
     if (currentRoom && me) {

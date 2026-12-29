@@ -1,4 +1,5 @@
 import type { ActionType, BlindLevel, GameStateSnapshot, Player, Room, Street } from '../types/game';
+import type { PlayerContribution } from './poker/types';
 
 export const STARTING_CHIPS = 1000;
 export const HANDS_PER_BLIND_LEVEL = 8;
@@ -107,8 +108,41 @@ export function getRoleSeats(players: Player[], dealerSeat: number): RoleSeats {
 }
 
 /**
- * Returns player `user_id`s ordered clockwise starting immediately to the left of `dealerSeat`,
- * with `dealerSeat` itself placed LAST.
+ * Returns the canonical non-empty participant ID (`players.id`) for both human players
+ * and AI bots (whose `user_id` is `null`).
+ */
+export function getParticipantId(player: Pick<Player, 'id'>): string {
+  return player.id;
+}
+
+/**
+ * Returns player `id`s (`players.id`) ordered clockwise starting immediately to the left of
+ * `dealerSeat`, with `dealerSeat` placed LAST. Safe for mixed human + AI bot (`user_id = null`) tables.
+ */
+export function getSeatOrderByPlayerId(players: Player[], dealerSeat: number): string[] {
+  const sorted = sortBySeat(players);
+  const afterDealer = sorted.filter((p) => p.seat_index > dealerSeat);
+  const upToDealer = sorted.filter((p) => p.seat_index <= dealerSeat);
+  return [...afterDealer, ...upToDealer].map((p) => p.id);
+}
+
+/**
+ * Builds `PlayerContribution[]` keyed strictly by `players.id` (never `user_id`),
+ * guaranteeing every human and AI bot (`user_id = null`) has a unique non-empty ID.
+ */
+export function buildPlayerContributions(players: Player[]): PlayerContribution[] {
+  return players
+    .filter((p) => !p.is_eliminated || p.total_hand_bet > 0)
+    .map((p) => ({
+      userId: p.id,
+      totalContributed: p.total_hand_bet,
+      isFolded: p.is_eliminated || p.is_folded,
+    }));
+}
+
+/**
+ * Returns player `user_id`s (falling back to `id` for bots) ordered clockwise starting
+ * immediately to the left of `dealerSeat`, with `dealerSeat` itself placed LAST.
  * - 3+ players: [SB, BB, ..., BTN]
  * - Heads-up (2 players): [BB, BTN(SB)]
  */
@@ -299,7 +333,7 @@ export function applyPlayerAction(
     throw new Error('현재 베팅할 수 있는 상태가 아닙니다.');
   }
 
-  const actor = players.find((p) => p.user_id === actorUserId);
+  const actor = players.find((p) => !p.is_bot && p.user_id === actorUserId);
   if (!actor) {
     throw new Error('참가자를 찾을 수 없습니다.');
   }

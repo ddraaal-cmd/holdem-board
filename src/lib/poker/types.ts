@@ -61,6 +61,7 @@ export interface EvaluatedHand {
  * **해당 핸드 시작(블라인드 포스팅)부터 쇼다운/폴드 시점까지 누적 투입한 총 칩(`total_hand_bet`)**이어야 합니다.
  */
 export interface PlayerContribution {
+  /** 참가자 고유 식별자 (`players.id` 기준 — 인간 유저 및 `user_id = null`인 AI 봇 모두 비어 있지 않은 고유값 보장) */
   userId: string;
   /** 해당 핸드 전체(블라인드 포함, 프리플랍~리버 누적) 투입 총 칩 (0 이상의 정수) */
   totalContributed: number;

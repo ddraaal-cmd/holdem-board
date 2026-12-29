@@ -373,4 +373,55 @@ describe('Step 2-2: 7-Card Hand Evaluator & Multi-Way Side Pot Calculator', () =
     expect(dist.totalReturns).toEqual({ P3_UTG: 415, P4_HJ: 450, P5_CO: 300, P6_BTN: 200 });
     assertZeroSum(contributions, dist);
   });
+
+  it('14. 인간 + AI 봇(user_id = null) 혼합 6인 쇼다운·사이드팟 정산 (player.id 기반 식별자 통일)', () => {
+    // Simulates DB players rows where AI bots have user_id: null and settlement keys strictly use player.id
+    const dbRows = [
+      { id: 'pid-human-0', user_id: 'auth-human-0', is_bot: false, seat_index: 0, total_hand_bet: 200, is_folded: false },
+      { id: 'pid-bot-1', user_id: null, is_bot: true, seat_index: 1, total_hand_bet: 5, is_folded: true },
+      { id: 'pid-bot-2', user_id: null, is_bot: true, seat_index: 2, total_hand_bet: 10, is_folded: true },
+      { id: 'pid-bot-3', user_id: null, is_bot: true, seat_index: 3, total_hand_bet: 120, is_folded: false },
+      { id: 'pid-bot-4', user_id: null, is_bot: true, seat_index: 4, total_hand_bet: 350, is_folded: false },
+      { id: 'pid-bot-5', user_id: null, is_bot: true, seat_index: 5, total_hand_bet: 350, is_folded: true },
+    ];
+
+    const contributions: PlayerContribution[] = dbRows.map((p) => ({
+      userId: p.id, // Strictly player.id — NEVER p.user_id (which is null for bots)
+      totalContributed: p.total_hand_bet,
+      isFolded: p.is_folded,
+    }));
+
+    const board = ['Js', 'Ts', '9s', '2d', '3c'];
+    const seatOrderFromLeftOfButton = dbRows
+      .slice(1)
+      .concat(dbRows[0])
+      .map((p) => p.id);
+
+    const dist = distributePots({
+      contributions,
+      handsByUserId: {
+        'pid-bot-3': evaluateHand(['Qs', '8s', ...board]), // Straight Flush (Q high) -> wins Main Pot!
+        'pid-human-0': evaluateHand(['As', 'Ks', ...board]), // Ace-high Flush -> wins Side Pot 1!
+        'pid-bot-4': evaluateHand(['Jd', 'Jh', ...board]), // Trips J -> claims Side Pot 2 (dead money vs folded bot-5)!
+      },
+      seatOrderFromLeftOfButton,
+    });
+
+    // Main Pot: 5 + 10 + 120*4 = 495 -> pid-bot-3 (Straight Flush)
+    // Side Pot 1: (200 - 120) * 3 (human-0, bot-4, bot-5) = 240 -> pid-human-0 (Flush)
+    // Side Pot 2: (350 - 200) * 2 (bot-4, bot-5 folded) = 300 -> pid-bot-4 (sole eligible)
+    expect(dist.potResults).toHaveLength(3);
+    expect(dist.payouts).toEqual({
+      'pid-bot-3': 495,
+      'pid-human-0': 240,
+      'pid-bot-4': 300,
+    });
+    expect(dist.uncalledRefunds).toEqual({});
+    expect(dist.totalReturns).toEqual({
+      'pid-bot-3': 495,
+      'pid-human-0': 240,
+      'pid-bot-4': 300,
+    });
+    assertZeroSum(contributions, dist);
+  });
 });

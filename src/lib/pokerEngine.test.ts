@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Player, Room } from '../types/game';
+import { distributePots, evaluateHand } from './poker';
 import {
   applyPlayerAction,
+  buildPlayerContributions,
   getBlindInfo,
   getRoleSeats,
+  getSeatOrderByPlayerId,
   resolveShowdown,
   startGame,
 } from './pokerEngine';
@@ -176,5 +179,105 @@ describe('pokerEngine', () => {
     expect(p1.finish_rank).toBe(2);
     expect(p2.finish_rank).toBe(3);
     expect(p3.finish_rank).toBe(3);
+  });
+
+  it('settles mixed human + AI bot (user_id: null) 6-Max showdown and side pots by player.id', () => {
+    const mixedPlayers: Player[] = makePlayers(6).map((p, idx) =>
+      idx === 0
+        ? { ...p, id: 'human-p0', user_id: 'auth-human-0', nickname: '민수', is_bot: false }
+        : {
+            ...p,
+            id: `bot-p${idx}`,
+            user_id: null,
+            nickname: `봇 ${idx}`,
+            is_bot: true,
+            bot_style: idx % 3 === 0 ? 'tight' : idx % 3 === 1 ? 'balanced' : 'aggressive',
+          },
+    );
+
+    // Seat 0 (BTN, human): all-in 250
+    // Seat 1 (SB, bot-1): folded 5
+    // Seat 2 (BB, bot-2): folded 10
+    // Seat 3 (UTG, bot-3): all-in 100 (wins Main Pot with Flush!)
+    // Seat 4 (HJ, bot-4): all-in 400 (loses Side Pot 1 to human, wins Side Pot 2 vs bot-5)
+    // Seat 5 (CO, bot-5): bet 550 (150 uncalled refund, loses showdown)
+    mixedPlayers[0].total_hand_bet = 250;
+    mixedPlayers[0].chips = 0;
+    mixedPlayers[0].is_all_in = true;
+
+    mixedPlayers[1].total_hand_bet = 5;
+    mixedPlayers[1].is_folded = true;
+
+    mixedPlayers[2].total_hand_bet = 10;
+    mixedPlayers[2].is_folded = true;
+
+    mixedPlayers[3].total_hand_bet = 100;
+    mixedPlayers[3].chips = 0;
+    mixedPlayers[3].is_all_in = true;
+
+    mixedPlayers[4].total_hand_bet = 400;
+    mixedPlayers[4].chips = 0;
+    mixedPlayers[4].is_all_in = true;
+
+    mixedPlayers[5].total_hand_bet = 550;
+    mixedPlayers[5].chips = 450;
+
+    const contributions = buildPlayerContributions(mixedPlayers);
+    // Every contribution must have a non-empty player.id even when user_id is null
+    expect(contributions.every((c) => typeof c.userId === 'string' && c.userId.length > 0)).toBe(
+      true,
+    );
+
+    const seatOrder = getSeatOrderByPlayerId(mixedPlayers, 0);
+    expect(seatOrder).toEqual(['bot-p1', 'bot-p2', 'bot-p3', 'bot-p4', 'bot-p5', 'human-p0']);
+
+    const board = ['Ah', '9h', '4h', 'Kd', '2c'];
+    const dist = distributePots({
+      contributions,
+      handsByUserId: {
+        'bot-p3': evaluateHand(['Kh', 'Qh', ...board]), // Ace-high Flush (1st) -> Main Pot 415
+        'human-p0': evaluateHand(['As', 'Ad', ...board]), // Trips A (2nd) -> Side Pot 1 (450)
+        'bot-p4': evaluateHand(['Ks', 'Kc', ...board]), // Trips K (3rd) -> Side Pot 2 (300)
+        'bot-p5': evaluateHand(['Qs', 'Qd', ...board]), // One Pair Q (4th) -> 150 uncalled only
+      },
+      seatOrderFromLeftOfButton: seatOrder,
+    });
+
+    expect(dist.potResults).toHaveLength(3);
+    expect(dist.payouts).toEqual({
+      'bot-p3': 415,
+      'human-p0': 450,
+      'bot-p4': 300,
+    });
+    expect(dist.uncalledRefunds).toEqual({ 'bot-p5': 150 });
+    expect(dist.totalReturns).toEqual({
+      'bot-p3': 415,
+      'human-p0': 450,
+      'bot-p4': 300,
+      'bot-p5': 150,
+    });
+  });
+
+  it('handles mixed human + AI bot (user_id: null) fold-win and odd-chip split cleanly', () => {
+    const players: Player[] = [
+      { ...makePlayers(1)[0], id: 'human-p0', user_id: 'auth-u0', nickname: '민수', seat_index: 0, total_hand_bet: 50 },
+      { ...makePlayers(1)[0], id: 'bot-p1', user_id: null, is_bot: true, bot_style: 'tight', nickname: '봇 알파', seat_index: 1, total_hand_bet: 50 },
+      { ...makePlayers(1)[0], id: 'bot-p2', user_id: null, is_bot: true, bot_style: 'aggressive', nickname: '봇 베타', seat_index: 2, total_hand_bet: 5, is_folded: true },
+    ];
+
+    const board = ['As', 'Kh', 'Qd', 'Jc', 'Ts']; // Board straight -> exact split between human & bot-p1
+    const seatOrder = getSeatOrderByPlayerId(players, 0); // dealer=0 -> left-of-button: bot-p1, bot-p2, human-p0
+    const dist = distributePots({
+      contributions: buildPlayerContributions(players),
+      handsByUserId: {
+        'human-p0': evaluateHand(['2c', '3d', ...board]),
+        'bot-p1': evaluateHand(['4c', '5d', ...board]),
+      },
+      seatOrderFromLeftOfButton: seatOrder,
+    });
+
+    // Pot = 105 -> odd chip goes clockwise from left of button -> bot-p1 gets 53, human-p0 gets 52
+    expect(dist.payouts).toEqual({ 'bot-p1': 53, 'human-p0': 52 });
+    expect(dist.totalReturns).toEqual({ 'bot-p1': 53, 'human-p0': 52 });
   });
 });
