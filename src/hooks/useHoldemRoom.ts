@@ -20,6 +20,7 @@ import {
   prepareAllInRunoutReveal,
 } from '../lib/onlineShowdownService';
 import {
+  autoStartNextHand,
   commitGameState,
   createRoom,
   dealCommunityCards,
@@ -32,6 +33,7 @@ import {
   fetchServerClockOffsetMs,
   fetchVisibleHoleCards,
   joinRoomByCode,
+  leaveOnlineRoom,
   leaveWaitingRoom,
   setPlayerSitOut,
   triggerTurnTimeout,
@@ -100,6 +102,7 @@ export function useHoldemRoom() {
   const playersRef = useRef<Player[]>([]);
   const orchestratorStepRef = useRef<string | null>(null);
   const timeoutGuardKeyRef = useRef<string | null>(null);
+  const autoNextHandGuardRef = useRef<string | null>(null);
   roomRef.current = room;
   playersRef.current = players;
 
@@ -643,13 +646,53 @@ export function useHoldemRoom() {
     }
   }, [syncByRoomId]);
 
-  // Online timed rooms only: idempotent server timeout trigger (with duplicate-call guard)
+  // Timed online rooms only: idempotent 5s server-side auto next hand trigger
+  const handleAutoStartNextHand = useCallback(
+    async (expectedHandNumber: number) => {
+      const currentRoom = roomRef.current;
+      if (
+        !currentRoom ||
+        currentRoom.game_mode !== 'online' ||
+        !currentRoom.turn_timer_seconds ||
+        currentRoom.status !== 'playing' ||
+        currentRoom.street !== 'showdown' ||
+        currentRoom.hand_number !== expectedHandNumber
+      ) {
+        return;
+      }
+
+      const guardKey = `${currentRoom.id}:${expectedHandNumber}`;
+      if (autoNextHandGuardRef.current === guardKey) return;
+      autoNextHandGuardRef.current = guardKey;
+
+      try {
+        const res = await autoStartNextHand(currentRoom.id, expectedHandNumber);
+        if (res.started) {
+          setCurrentSettlement(null);
+          setSettlementLoadedKey(null);
+          setHoleCardsByUserId({});
+        }
+      } catch (err) {
+        console.error('Auto start next hand error:', err);
+      } finally {
+        await syncByRoomId(currentRoom.id);
+        // Allow retry after 1.2s if server cooldown was slightly active or another race occurred
+        window.setTimeout(() => {
+          if (autoNextHandGuardRef.current === guardKey) {
+            autoNextHandGuardRef.current = null;
+          }
+        }, 1200);
+      }
+    },
+    [syncByRoomId],
+  );
+
+  // Online mode only: idempotent server timeout trigger (timed turns + Sit-Out 2s grace)
   const handleTriggerTurnTimeout = useCallback(async () => {
     const currentRoom = roomRef.current;
     if (
       !currentRoom ||
       currentRoom.game_mode !== 'online' ||
-      !currentRoom.turn_timer_seconds ||
       !currentRoom.turn_deadline_at ||
       currentRoom.status !== 'playing' ||
       currentRoom.street === 'showdown'
@@ -700,14 +743,31 @@ export function useHoldemRoom() {
     const me = playersRef.current.find((p) => p.user_id === userId);
 
     setError(null);
-    if (currentRoom && me && currentRoom.status === 'waiting') {
-      try {
-        await leaveWaitingRoom(currentRoom.id, me.id);
-      } catch {
-        // ignore if already removed
+    if (currentRoom && me) {
+      if (currentRoom.status === 'waiting') {
+        try {
+          await leaveOnlineRoom(currentRoom.id);
+        } catch {
+          try {
+            await leaveWaitingRoom(currentRoom.id, me.id);
+          } catch {
+            // ignore if already removed
+          }
+        }
+      } else if (currentRoom.status === 'playing' && currentRoom.game_mode === 'online') {
+        setIsBusy(true);
+        try {
+          await leaveOnlineRoom(currentRoom.id);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : '방 나가기 처리에 실패했습니다.');
+          return;
+        } finally {
+          setIsBusy(false);
+        }
       }
     }
 
+    // Clear ONLY the 1-second reconnect key; preserve holdem_ui_prefs (4-color deck, timer sound)
     clearStoredSession();
     setRoom(null);
     setPlayers([]);
@@ -741,6 +801,7 @@ export function useHoldemRoom() {
     performAction: handleAction,
     resolveShowdown: handleResolveShowdown,
     startNextHand: handleStartNextHand,
+    autoStartNextHand: handleAutoStartNextHand,
     triggerTurnTimeout: handleTriggerTurnTimeout,
     toggleSitOut: handleToggleSitOut,
     leaveRoom: handleLeaveRoom,

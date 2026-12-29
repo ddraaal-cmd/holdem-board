@@ -72,7 +72,7 @@ export function ActionPanel({
     return (
       <div className="rounded-2xl bg-amber-950/45 border border-amber-500/45 p-3 space-y-2 text-center">
         <div className="text-xs font-semibold text-amber-200">
-          자리 비움 상태입니다 · 차례 시 자동 체크/폴드 (블라인드 정상 차감)
+          자리 비움 상태입니다 · 차례 시 자동 폴드 (블라인드 정상 차감)
         </div>
         <button
           type="button"

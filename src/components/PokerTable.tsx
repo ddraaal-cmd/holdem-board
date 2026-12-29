@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   Copy,
@@ -15,6 +16,7 @@ import {
   VolumeX,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import type { ActionType, HandSettlementRecord, Player, PlayerHoleCards, Room } from '../types/game';
 import { evaluateHand } from '../lib/poker';
@@ -48,6 +50,7 @@ interface PokerTableProps {
   onAction: (action: ActionType, raiseTo?: number) => Promise<void>;
   onResolveShowdown: (winnerIds: string[]) => Promise<void>;
   onStartNextHand: () => Promise<void>;
+  onAutoStartNextHand: (expectedHandNumber: number) => Promise<void>;
   onTriggerTurnTimeout: () => Promise<void>;
   onToggleSitOut: (sitOut: boolean) => Promise<void>;
   onRefresh: () => Promise<void>;
@@ -69,6 +72,7 @@ export function PokerTable({
   onAction,
   onResolveShowdown,
   onStartNextHand,
+  onAutoStartNextHand,
   onTriggerTurnTimeout,
   onToggleSitOut,
   onRefresh,
@@ -79,6 +83,7 @@ export function PokerTable({
   const [timerSoundEnabled, setTimerSoundEnabled] = useState<boolean>(() => loadTimerSoundEnabled());
   const [isMyCardsHidden, setIsMyCardsHidden] = useState(false);
   const [isRankingsOpen, setIsRankingsOpen] = useState(false);
+  const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [selectedPotIndex, setSelectedPotIndex] = useState(0);
   const [timerTickNowMs, setTimerTickNowMs] = useState<number>(() => Date.now());
   const lastBeepKeyRef = useRef<string | null>(null);
@@ -177,14 +182,15 @@ export function PokerTable({
       : null;
 
   const isTimerActiveNow = Boolean(
-    isTimedOnlineRoom &&
+    isOnlineMode &&
       room.status === 'playing' &&
       room.street !== 'showdown' &&
       room.current_turn_seat !== null &&
-      room.turn_deadline_at,
+      room.turn_deadline_at &&
+      (isTimedOnlineRoom || currentTurnPlayer?.is_sitting_out),
   );
 
-  // Smooth 100ms countdown tick (strictly disabled in offline mode or untimed rooms)
+  // Smooth 100ms countdown tick (strictly disabled in offline mode or untimed active turns)
   useEffect(() => {
     if (!isTimerActiveNow) return;
     setTimerTickNowMs(Date.now());
@@ -198,7 +204,7 @@ export function PokerTable({
     state: TurnTimerState;
     remainingMs: number;
   }>(() => {
-    if (!isTimerActiveNow || !room.turn_deadline_at || !room.turn_timer_seconds) {
+    if (!isTimerActiveNow || !room.turn_deadline_at) {
       return {
         state: {
           active: false,
@@ -214,7 +220,9 @@ export function PokerTable({
     const deadlineMs = new Date(room.turn_deadline_at).getTime();
     const estimatedServerNow = timerTickNowMs + serverClockOffsetMs;
     const remainingMs = deadlineMs - estimatedServerNow;
-    const totalSeconds = currentTurnPlayer?.is_sitting_out ? 2 : room.turn_timer_seconds;
+    const totalSeconds = currentTurnPlayer?.is_sitting_out
+      ? 2
+      : (room.turn_timer_seconds ?? 25);
     const totalMs = Math.max(1000, totalSeconds * 1000);
     const secondsLeft = Math.max(0, Math.ceil(remainingMs / 1000));
     const progressPercent = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
@@ -286,7 +294,25 @@ export function PokerTable({
     }
   };
 
+  // Close online leave confirmation modal on ESC
+  useEffect(() => {
+    if (!isLeaveModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isBusy) {
+        setIsLeaveModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isLeaveModalOpen, isBusy]);
+
   const confirmLeave = () => {
+    if (isOnlineMode) {
+      setIsLeaveModalOpen(true);
+      return;
+    }
+
+    // Offline mode: 100% preserved Phase 1 leave flow
     if (
       window.confirm(
         '테이블에서 나가시겠습니까? 같은 브라우저에서 방 코드로 다시 돌아올 수 있습니다.',
@@ -294,6 +320,11 @@ export function PokerTable({
     ) {
       void onLeaveRoom();
     }
+  };
+
+  const executeOnlineLeave = async () => {
+    await onLeaveRoom();
+    setIsLeaveModalOpen(false);
   };
 
   const compactBlindText = blind.isMaxLevel
@@ -889,6 +920,7 @@ export function PokerTable({
               room={room}
               players={players}
               settlement={currentSettlement}
+              serverClockOffsetMs={serverClockOffsetMs}
               deckColorMode={deckColorMode}
               selectedPotIndex={selectedPotIndex}
               onSelectPotIndex={setSelectedPotIndex}
@@ -896,6 +928,7 @@ export function PokerTable({
               isBusy={isBusy}
               isSettling={isSettlingOnline}
               onStartNextHand={onStartNextHand}
+              onAutoStartNextHand={onAutoStartNextHand}
             />
           ) : (
             <ShowdownPanel
@@ -918,6 +951,71 @@ export function PokerTable({
           />
         )}
       </footer>
+
+      {/* Online In-Game Leave Confirmation Modal (overlay only — preserves Realtime until confirmed) */}
+      {isOnlineMode && isLeaveModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 pb-[calc(4rem+env(safe-area-inset-bottom))]"
+          onClick={() => {
+            if (!isBusy) setIsLeaveModalOpen(false);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="leave-online-modal-title"
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-slate-900 border border-rose-500/40 p-5 shadow-2xl shadow-black/70 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5 text-rose-400" />
+                </div>
+                <h2
+                  id="leave-online-modal-title"
+                  className="text-base font-extrabold text-slate-100"
+                >
+                  게임에서 나가시겠습니까?
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setIsLeaveModalOpen(false)}
+                aria-label="닫기"
+                className="p-1.5 rounded-xl bg-slate-800/80 text-slate-400 hover:text-slate-200 disabled:opacity-40 touch-manipulation"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs leading-relaxed text-slate-300 bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5">
+              진행 중인 게임에서 나가면 자동 폴드 및 자리비움 처리되며, 칩이 소진될 때까지
+              블라인드가 자동 차감됩니다. 정말 나가시겠습니까?
+            </p>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setIsLeaveModalOpen(false)}
+                className="min-h-[46px] rounded-2xl bg-slate-800 border border-slate-700 text-slate-200 font-bold text-sm active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+              >
+                계속 플레이
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void executeOnlineLeave()}
+                className="min-h-[46px] rounded-2xl bg-rose-600 hover:bg-rose-500 border border-rose-400/50 text-white font-extrabold text-sm shadow-lg shadow-rose-950/60 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+              >
+                {isBusy ? '나가는 중...' : '나가기'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Interactive Hand Rankings Modal Overlay (does not unmount table or disrupt Realtime) */}
       <HandRankingsModal

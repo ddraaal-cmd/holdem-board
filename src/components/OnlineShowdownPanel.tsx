@@ -1,14 +1,17 @@
-import { useState } from 'react';
-import { ArrowRight, ChevronDown, ChevronUp, Loader2, RotateCcw, Trophy } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowRight, ChevronDown, ChevronUp, Loader2, RotateCcw, Timer, Trophy } from 'lucide-react';
 import type { HandSettlementRecord, Player, Room } from '../types/game';
 import { getBlindInfo } from '../lib/pokerEngine';
 import type { DeckColorMode } from '../lib/uiPrefs';
 import { PlayingCard } from './PlayingCard';
 
+const AUTO_NEXT_HAND_MS = 5000;
+
 interface OnlineShowdownPanelProps {
   room: Room;
   players: Player[];
   settlement: HandSettlementRecord | null;
+  serverClockOffsetMs: number;
   deckColorMode: DeckColorMode;
   selectedPotIndex: number;
   onSelectPotIndex: (index: number) => void;
@@ -16,12 +19,14 @@ interface OnlineShowdownPanelProps {
   isBusy: boolean;
   isSettling: boolean;
   onStartNextHand: () => Promise<void>;
+  onAutoStartNextHand: (expectedHandNumber: number) => Promise<void>;
 }
 
 export function OnlineShowdownPanel({
   room,
   players,
   settlement,
+  serverClockOffsetMs,
   deckColorMode,
   selectedPotIndex,
   onSelectPotIndex,
@@ -29,9 +34,59 @@ export function OnlineShowdownPanel({
   isBusy,
   isSettling,
   onStartNextHand,
+  onAutoStartNextHand,
 }: OnlineShowdownPanelProps) {
   // Compact by default so 5 community cards & highlights stay 100% unobstructed on 375x667
   const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const survivorsCount = players.filter((p) => !p.is_eliminated && p.chips > 0).length;
+  const isAutoNextEnabled = Boolean(
+    settlement &&
+      room.game_mode === 'online' &&
+      typeof room.turn_timer_seconds === 'number' &&
+      room.turn_timer_seconds > 0 &&
+      room.status === 'playing' &&
+      survivorsCount >= 2,
+  );
+
+  useEffect(() => {
+    if (!isAutoNextEnabled || !settlement) return;
+    setNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 100);
+    return () => window.clearInterval(interval);
+  }, [isAutoNextEnabled, settlement?.hand_number, settlement?.created_at]);
+
+  const settledAtMs = settlement ? new Date(settlement.created_at).getTime() : 0;
+  const hasValidSettledAt = Number.isFinite(settledAtMs) && settledAtMs > 0;
+  const estimatedServerNow = nowMs + serverClockOffsetMs;
+  const autoNextRemainingMs =
+    isAutoNextEnabled && hasValidSettledAt
+      ? settledAtMs + AUTO_NEXT_HAND_MS - estimatedServerNow
+      : AUTO_NEXT_HAND_MS;
+  const autoNextSeconds = Math.max(0, Math.min(5, Math.ceil(autoNextRemainingMs / 1000)));
+  const autoNextProgressPercent = Math.max(
+    0,
+    Math.min(100, (autoNextRemainingMs / AUTO_NEXT_HAND_MS) * 100),
+  );
+
+  // Trigger idempotent server auto_start_next_hand after 5s (host at 5.0s, others at 5.35s fallback)
+  useEffect(() => {
+    if (!isAutoNextEnabled || !settlement) return;
+    const triggerThresholdMs = isHost ? 0 : -350;
+    if (autoNextRemainingMs <= triggerThresholdMs) {
+      void onAutoStartNextHand(room.hand_number);
+    }
+  }, [
+    isAutoNextEnabled,
+    settlement,
+    isHost,
+    autoNextRemainingMs,
+    room.hand_number,
+    onAutoStartNextHand,
+  ]);
 
   const contenders = players.filter((p) => !p.is_eliminated && !p.is_folded);
   const communityCount = (room.community_cards ?? []).length;
@@ -241,23 +296,63 @@ export function OnlineShowdownPanel({
         </div>
       )}
 
-      {/* Next Hand Action */}
+      {/* Next Hand Action (with 5s Auto Next Hand Countdown in Timed Online Rooms) */}
       {isHost ? (
-        <button
-          type="button"
-          disabled={isBusy}
-          onClick={() => void onStartNextHand()}
-          className="w-full min-h-[46px] py-2.5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 shadow-lg shadow-amber-950/60 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition"
-        >
-          <span>
-            {isBusy
-              ? '다음 핸드 준비 중...'
-              : isBlindUpNext
-                ? `다음 핸드 시작 (블라인드 업 ${nextBlind.sb}/${nextBlind.bb})`
-                : '다음 핸드 시작'}
-          </span>
-          <ArrowRight className="w-4 h-4" />
-        </button>
+        <div className="space-y-1.5">
+          {isAutoNextEnabled && (
+            <div className="space-y-1 px-0.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                <span className="inline-flex items-center gap-1 text-emerald-300">
+                  <Timer className="w-3 h-3 text-amber-300 shrink-0" />
+                  <span>
+                    {autoNextSeconds > 0
+                      ? `${autoNextSeconds}초 후 다음 핸드 자동 시작`
+                      : '다음 핸드 자동 시작 중...'}
+                  </span>
+                </span>
+                <span className="text-[10px] text-slate-400 shrink-0">바로 시작 가능</span>
+              </div>
+              <div className="h-1 w-full rounded-full bg-slate-800/90 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-amber-400 transition-[width] duration-100 ease-linear"
+                  style={{ width: `${autoNextProgressPercent}%` }}
+                />
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void onStartNextHand()}
+            className="w-full min-h-[46px] py-2.5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 shadow-lg shadow-amber-950/60 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition"
+          >
+            <span>
+              {isBusy
+                ? '다음 핸드 준비 중...'
+                : isBlindUpNext
+                  ? `다음 핸드 시작 (블라인드 업 ${nextBlind.sb}/${nextBlind.bb})`
+                  : '다음 핸드 시작'}
+            </span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      ) : isAutoNextEnabled ? (
+        <div className="w-full min-h-[46px] flex flex-col justify-center rounded-2xl px-3 py-2 bg-slate-900/90 border border-emerald-700/50 space-y-1.5">
+          <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-emerald-300">
+            <Timer className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>
+              {autoNextSeconds > 0
+                ? `${autoNextSeconds}초 후 다음 핸드 자동 시작`
+                : '다음 핸드 자동 시작 중...'}
+            </span>
+          </div>
+          <div className="h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-emerald-400 transition-[width] duration-100 ease-linear"
+              style={{ width: `${autoNextProgressPercent}%` }}
+            />
+          </div>
+        </div>
       ) : (
         <div className="w-full min-h-[44px] flex items-center justify-center rounded-2xl text-center text-xs font-medium text-slate-300 bg-slate-900/90 border border-slate-800">
           정산 완료 · 방장이 다음 핸드를 시작하면 진행됩니다

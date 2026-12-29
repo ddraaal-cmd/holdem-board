@@ -505,6 +505,46 @@ export async function setPlayerSitOut(roomId: string, sitOut: boolean): Promise<
   return normalizePlayer(data as Player);
 }
 
+export async function autoStartNextHand(
+  roomId: string,
+  expectedHandNumber: number,
+): Promise<{ started: boolean; reason?: string }> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('auto_start_next_hand', {
+    p_room_id: roomId,
+    p_expected_hand_number: expectedHandNumber,
+  });
+
+  if (error) {
+    throw new Error(mapRpcError(error.message));
+  }
+
+  const parsed = (data as { started?: boolean; reason?: string } | null) ?? {};
+  return {
+    started: Boolean(parsed.started),
+    reason: parsed.reason,
+  };
+}
+
+export async function leaveOnlineRoom(
+  roomId: string,
+): Promise<{ left: boolean; mode?: string }> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('leave_online_room', {
+    p_room_id: roomId,
+  });
+
+  if (error) {
+    throw new Error(mapRpcError(error.message));
+  }
+
+  const parsed = (data as { left?: boolean; mode?: string } | null) ?? {};
+  return {
+    left: Boolean(parsed.left),
+    mode: parsed.mode,
+  };
+}
+
 export async function leaveWaitingRoom(roomId: string, playerId: string): Promise<void> {
   const client = requireClient();
   const { error } = await client

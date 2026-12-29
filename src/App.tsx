@@ -29,6 +29,7 @@ export function App() {
     performAction,
     resolveShowdown,
     startNextHand,
+    autoStartNextHand,
     triggerTurnTimeout,
     toggleSitOut,
     leaveRoom,
@@ -112,6 +113,7 @@ export function App() {
       onAction={performAction}
       onResolveShowdown={resolveShowdown}
       onStartNextHand={startNextHand}
+      onAutoStartNextHand={autoStartNextHand}
       onTriggerTurnTimeout={triggerTurnTimeout}
       onToggleSitOut={toggleSitOut}
       onRefresh={refreshRoom}
