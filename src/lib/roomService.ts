@@ -7,7 +7,6 @@ import type {
   Player,
   PlayerHoleCards,
   Room,
-  SettlementType,
 } from '../types/game';
 import { supabase } from './supabase';
 
@@ -332,27 +331,41 @@ export async function revealShowdownCards(roomId: string): Promise<boolean> {
   return Boolean(data);
 }
 
-export async function settleOnlineHand(
+/**
+ * Invokes the Zero-Trust `settle-hand` Supabase Edge Function.
+ * Client sends ONLY `{ roomId }`; the server evaluates hands, computes side pots,
+ * reveals non-folded cards on showdown, and commits chips via `service_role`.
+ */
+export async function invokeSettleHandEdgeFunction(
   roomId: string,
-  handNumber: number,
-  settlementType: SettlementType,
-  totalReturns: Record<string, number>,
-  resultPayload: HandSettlementPayload,
 ): Promise<HandSettlementPayload> {
   const client = requireClient();
-  const { data, error } = await client.rpc('settle_online_hand', {
-    p_room_id: roomId,
-    p_hand_number: handNumber,
-    p_settlement_type: settlementType,
-    p_total_returns: totalReturns,
-    p_result_json: resultPayload,
+  const { data, error } = await client.functions.invoke('settle-hand', {
+    body: { roomId },
   });
 
   if (error) {
-    throw new Error(mapRpcError(error.message));
+    let serverErrorCode = error.message;
+    try {
+      const ctx = (error as { context?: Response }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const parsed = (await ctx.json()) as { error?: string };
+        if (parsed?.error) {
+          serverErrorCode = parsed.error;
+        }
+      }
+    } catch {
+      // keep fallback error message
+    }
+    throw new Error(mapRpcError(serverErrorCode));
   }
 
-  return data as HandSettlementPayload;
+  const settlement = (data as { settlement?: HandSettlementPayload } | null)?.settlement;
+  if (!settlement) {
+    throw new Error('서버 정산 응답을 받지 못했습니다.');
+  }
+
+  return settlement;
 }
 
 export async function fetchHandSettlement(
@@ -393,11 +406,16 @@ function mapRpcError(message?: string): string {
   if (message.includes('VERSION_CONFLICT'))
     return '다른 플레이어의 액션과 겹쳤습니다. 최신 상태로 동기화합니다.';
   if (message.includes('NOT_ROOM_MEMBER')) return '이 방의 참가자가 아닙니다.';
-  if (message.includes('NOT_ONLINE_MODE')) return '온라인 카드 모드에서만 카드를 딜링할 수 있습니다.';
+  if (message.includes('NOT_ONLINE_MODE') || message.includes('OFFLINE_MODE_NOT_SUPPORTED'))
+    return '온라인 카드 모드에서만 서버 자동 정산을 호출할 수 있습니다.';
   if (message.includes('DECK_NOT_FOUND')) return '덱 정보를 찾을 수 없습니다. 다시 동기화해 주세요.';
   if (message.includes('ZERO_SUM_VIOLATION')) return '칩 총량 정산 검증에 실패했습니다. 다시 동기화해 주세요.';
   if (message.includes('INCOMPLETE_COMMUNITY_CARDS')) return '커뮤니티 카드 5장이 모두 오픈된 뒤 쇼다운 정산이 진행됩니다.';
+  if (message.includes('HAND_NOT_READY_FOR_SETTLEMENT') || message.includes('POT_NOT_SETTLEABLE'))
+    return '정산 상태를 최신으로 동기화하고 있습니다.';
   if (message.includes('HAND_MISMATCH')) return '핸드 상태가 변경되었습니다. 최신 상태로 동기화합니다.';
-  if (message.includes('AUTH_REQUIRED')) return '로그인이 필요합니다. 새로고침 후 다시 시도해 주세요.';
+  if (message.includes('SERVICE_ROLE_ONLY')) return '허용되지 않은 정산 요청입니다.';
+  if (message.includes('AUTH_REQUIRED') || message.includes('UNAUTHORIZED'))
+    return '로그인이 필요합니다. 새로고침 후 다시 시도해 주세요.';
   return message;
 }

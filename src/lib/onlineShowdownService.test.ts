@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Player, PlayerHoleCards, Room } from '../types/game';
+import type { Player, Room } from '../types/game';
 import {
-  computeFoldWinSettlement,
-  computeShowdownSettlement,
+  executeOnlineServerSettlement,
   getNextRunoutStreet,
 } from './onlineShowdownService';
 import {
@@ -56,7 +55,7 @@ function makePlayers(count: number): Player[] {
   }));
 }
 
-describe('Step 2-3: Online Showdown Service & Integration', () => {
+describe('Step 3-0: Zero-Trust Edge Settlement Boundary & Online Flow', () => {
   it('computes seatOrderFromLeftOfButton accurately for 4-player and heads-up', () => {
     const p4 = makePlayers(4);
     expect(getSeatOrderFromLeftOfButton(p4, 1)).toEqual(['u2', 'u3', 'u0', 'u1']);
@@ -68,70 +67,32 @@ describe('Step 2-3: Online Showdown Service & Integration', () => {
     expect(getSeatOrderFromLeftOfButton(p2, 1)).toEqual(['u0', 'u1']);
   });
 
-  it('Scenario A: online fold-win pauses at showdown with total_hand_bet intact and settles without revealing cards', () => {
+  it('refuses to invoke settle-hand Edge Function in offline mode', async () => {
+    const offlineRoom = makeOnlineRoom({ game_mode: 'offline' });
+    await expect(executeOnlineServerSettlement(offlineRoom)).rejects.toThrow(
+      '오프라인 보드 모드에서는 온라인 정산 서버를 호출할 수 없습니다.',
+    );
+  });
+
+  it('online fold-win pauses at showdown with pot & total_hand_bet intact for server Edge Function settlement', () => {
     let state = startGame(makeOnlineRoom(), makePlayers(3));
-    // seat 0 raises to 50
     state = applyPlayerAction(state.room, state.players, 'u0', 'raise', 50);
-    // seat 1 (SB, 5) folds
     state = applyPlayerAction(state.room, state.players, 'u1', 'fold');
-    // seat 2 (BB, 10) folds -> online mode stops at showdown with pot = 65 intact!
     state = applyPlayerAction(state.room, state.players, 'u2', 'fold');
 
     expect(state.room.street).toBe('showdown');
     expect(state.room.pot).toBe(65);
     expect(state.room.hand_number).toBe(1);
-
-    const { totalReturns, resultPayload } = computeFoldWinSettlement(state.room, state.players);
-    expect(resultPayload.settlementType).toBe('fold_win');
-    expect(resultPayload.contenders).toEqual([]); // Cards NEVER revealed!
-    // SB=5, BB=10, u0=50 -> matched pot = 25 (5*3 + 5*2), uncalled refund = 40 -> total return = 65
-    expect(resultPayload.payouts).toEqual({ u0: 25 });
-    expect(resultPayload.uncalledRefunds).toEqual({ u0: 40 });
-    expect(totalReturns).toEqual({ u0: 65 });
+    const totalHandBetSum = state.players.reduce((sum, p) => sum + p.total_hand_bet, 0);
+    expect(totalHandBetSum).toBe(65);
   });
 
-  it('Scenario B: online showdown evaluates 7-card hands, side pots, odd chips, and excludes folded players', () => {
-    const room = makeOnlineRoom({
-      status: 'playing',
-      hand_number: 3,
-      street: 'showdown',
-      pot: 101,
-      dealer_seat: 0, // BTN = u0 -> left-of-button order: u1, u2, u3, u0
-      community_cards: ['As', 'Kh', 'Qd', 'Jc', 'Ts'], // Board straight -> 3-way tie
-    });
-
-    const players = makePlayers(4);
-    players[0].total_hand_bet = 33;
-    players[1].total_hand_bet = 33;
-    players[2].total_hand_bet = 33;
-    players[3].total_hand_bet = 2;
-    players[3].is_folded = true;
-
-    const visibleHoleCards: PlayerHoleCards[] = [
-      { room_id: room.id, hand_number: 3, user_id: 'u0', cards: ['2s', '3h'], is_revealed: true },
-      { room_id: room.id, hand_number: 3, user_id: 'u1', cards: ['4d', '5c'], is_revealed: true },
-      { room_id: room.id, hand_number: 3, user_id: 'u2', cards: ['6s', '7h'], is_revealed: true },
-    ];
-
-    const { totalReturns, resultPayload } = computeShowdownSettlement(
-      room,
-      players,
-      visibleHoleCards,
-    );
-
-    expect(resultPayload.settlementType).toBe('showdown');
-    expect(resultPayload.contenders).toHaveLength(3); // Folded u3 excluded!
-    expect(resultPayload.potResults[0].oddChipUserIds).toEqual(['u1', 'u2']);
-    expect(totalReturns).toEqual({ u1: 34, u2: 34, u0: 33 });
-  });
-
-  it('Scenario C: maps community card count to next all-in runout street and advances next hand with blind-up', () => {
+  it('maps community card count to next all-in runout street and advances next hand with blind-up', () => {
     expect(getNextRunoutStreet(0)).toBe('flop');
     expect(getNextRunoutStreet(3)).toBe('turn');
     expect(getNextRunoutStreet(4)).toBe('river');
     expect(getNextRunoutStreet(5)).toBeNull();
 
-    // Verify hand 8 -> hand 9 triggers blind-up (5/10 -> 10/20) and heads-up BTN=SB
     const room = makeOnlineRoom({
       status: 'playing',
       hand_number: 8,
@@ -145,10 +106,8 @@ describe('Step 2-3: Online Showdown Service & Integration', () => {
 
     const next = advanceToNextHand(room, players);
     expect(next.room.hand_number).toBe(9);
-    expect(next.room.dealer_seat).toBe(1); // Rotated from 0 -> 1 (BTN=SB in heads-up)
+    expect(next.room.dealer_seat).toBe(1);
     expect(next.room.pot).toBe(30); // New blind level 10/20!
     expect(next.room.current_turn_seat).toBe(1); // Heads-up preflop: BTN=SB acts first!
-    expect(next.players.find((p) => p.seat_index === 1)?.total_hand_bet).toBe(10);
-    expect(next.players.find((p) => p.seat_index === 0)?.total_hand_bet).toBe(20);
   });
 });

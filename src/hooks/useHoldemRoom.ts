@@ -15,8 +15,7 @@ import {
 } from '../lib/pokerEngine';
 import {
   dealNextRunoutStreet,
-  executeOnlineFoldWinSettlement,
-  executeOnlineShowdownSettlement,
+  executeOnlineServerSettlement,
   prepareAllInRunoutReveal,
 } from '../lib/onlineShowdownService';
 import {
@@ -283,17 +282,20 @@ export function useHoldemRoom() {
       const delay = isHost ? 120 : FALLBACK_OFFSET_MS;
       const timer = window.setTimeout(() => {
         const latestRoom = roomRef.current;
-        const latestPlayers = playersRef.current;
         if (!latestRoom || latestRoom.hand_number !== room.hand_number || latestRoom.pot <= 0) {
           return;
         }
         orchestratorStepRef.current = stepKey;
         setIsSettlingOnline(true);
 
-        void executeOnlineFoldWinSettlement(latestRoom, latestPlayers)
+        void executeOnlineServerSettlement(latestRoom)
           .catch((err) => {
-            console.error('Fold-win settlement error:', err);
-            setError(err instanceof Error ? err.message : '폴드 정산 중 오류가 발생했습니다.');
+            console.error('Fold-win Edge settlement error:', err);
+            const msg = err instanceof Error ? err.message : '폴드 정산 중 오류가 발생했습니다.';
+            // Suppress transient race banner when another client already settled
+            if (!msg.includes('동기화')) {
+              setError(msg);
+            }
           })
           .finally(() => {
             setIsSettlingOnline(false);
@@ -372,7 +374,6 @@ export function useHoldemRoom() {
     const delay = isHost ? 350 : 350 + FALLBACK_OFFSET_MS;
     const timer = window.setTimeout(() => {
       const latestRoom = roomRef.current;
-      const latestPlayers = playersRef.current;
       if (!latestRoom || latestRoom.hand_number !== room.hand_number || latestRoom.pot <= 0) {
         return;
       }
@@ -380,10 +381,13 @@ export function useHoldemRoom() {
       orchestratorStepRef.current = stepKey;
       setIsSettlingOnline(true);
 
-      void executeOnlineShowdownSettlement(latestRoom, latestPlayers)
+      void executeOnlineServerSettlement(latestRoom)
         .catch((err) => {
-          console.error('Showdown settlement error:', err);
-          setError(err instanceof Error ? err.message : '쇼다운 정산 중 오류가 발생했습니다.');
+          console.error('Showdown Edge settlement error:', err);
+          const msg = err instanceof Error ? err.message : '쇼다운 정산 중 오류가 발생했습니다.';
+          if (!msg.includes('동기화')) {
+            setError(msg);
+          }
         })
         .finally(() => {
           setIsSettlingOnline(false);

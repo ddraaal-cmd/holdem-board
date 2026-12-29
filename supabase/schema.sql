@@ -89,9 +89,9 @@ alter table public.rooms enable row level security;
 alter table public.players enable row level security;
 
 -- Explicit grants for Data API (safe because RLS is enabled)
-grant usage on schema public to authenticated;
-grant select, insert, update, delete on public.rooms to authenticated;
-grant select, insert, update, delete on public.players to authenticated;
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on public.rooms to authenticated, service_role;
+grant select, insert, update, delete on public.players to authenticated, service_role;
 
 -- Rooms policies
 drop policy if exists "Authenticated users can view rooms" on public.rooms;
@@ -375,6 +375,7 @@ create table if not exists public.hand_decks (
 
 alter table public.hand_decks enable row level security;
 revoke all on table public.hand_decks from public, anon, authenticated;
+grant select, insert, update, delete on table public.hand_decks to service_role;
 
 create table if not exists public.player_hole_cards (
   room_id uuid not null references public.rooms(id) on delete cascade,
@@ -392,6 +393,7 @@ create index if not exists idx_player_hole_cards_room_hand
 alter table public.player_hole_cards enable row level security;
 revoke all on table public.player_hole_cards from public, anon, authenticated;
 grant select on table public.player_hole_cards to authenticated;
+grant select, insert, update, delete on table public.player_hole_cards to service_role;
 
 drop policy if exists "Players can view own or revealed hole cards" on public.player_hole_cards;
 create policy "Players can view own or revealed hole cards"
@@ -648,6 +650,7 @@ create table if not exists public.hand_settlements (
 alter table public.hand_settlements enable row level security;
 revoke all on table public.hand_settlements from public, anon, authenticated;
 grant select on table public.hand_settlements to authenticated;
+grant select, insert, update, delete on table public.hand_settlements to service_role;
 
 drop policy if exists "Room members can view hand settlements" on public.hand_settlements;
 create policy "Room members can view hand settlements"
@@ -700,6 +703,10 @@ begin
     raise exception 'HAND_NOT_ACTIVE';
   end if;
 
+  if v_room.street <> 'showdown' then
+    raise exception 'SHOWDOWN_NOT_REACHED';
+  end if;
+
   select count(*)
   into v_contender_count
   from public.players
@@ -750,7 +757,7 @@ security definer
 set search_path = public
 as $$
 declare
-  v_uid uuid := auth.uid();
+  v_jwt_role text := coalesce(auth.jwt() ->> 'role', current_setting('request.jwt.claim.role', true), '');
   v_room public.rooms%rowtype;
   v_existing_result jsonb;
   v_contender_count integer;
@@ -768,17 +775,8 @@ declare
   v_assigned_rank integer;
   v_next_status text;
 begin
-  if v_uid is null then
-    raise exception 'AUTH_REQUIRED';
-  end if;
-
-  if not exists (
-    select 1
-    from public.players
-    where room_id = p_room_id
-      and user_id = v_uid
-  ) then
-    raise exception 'NOT_ROOM_MEMBER';
+  if v_jwt_role <> 'service_role' then
+    raise exception 'SERVICE_ROLE_ONLY';
   end if;
 
   if p_settlement_type not in ('fold_win', 'showdown') then
@@ -973,8 +971,10 @@ begin
 end;
 $$;
 
-revoke all on function public.settle_online_hand(uuid, integer, text, jsonb, jsonb) from public, anon;
-grant execute on function public.settle_online_hand(uuid, integer, text, jsonb, jsonb) to authenticated;
+revoke execute on function public.settle_online_hand(uuid, integer, text, jsonb, jsonb)
+  from public, anon, authenticated;
+grant execute on function public.settle_online_hand(uuid, integer, text, jsonb, jsonb)
+  to service_role;
 
 create or replace function private.cleanup_finished_room_cards()
 returns trigger
