@@ -7,10 +7,19 @@ export function loadStoredSession(): StoredSession | null {
   try {
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredSession>;
-    if (parsed.roomCode && parsed.nickname && parsed.userId) {
+    const parsed = JSON.parse(raw) as Partial<StoredSession> | null;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      typeof parsed.roomCode === 'string' &&
+      typeof parsed.nickname === 'string' &&
+      typeof parsed.userId === 'string' &&
+      parsed.roomCode.trim().length > 0 &&
+      parsed.nickname.trim().length > 0 &&
+      parsed.userId.trim().length > 0
+    ) {
       return {
-        roomCode: parsed.roomCode.toUpperCase(),
+        roomCode: parsed.roomCode.trim().toUpperCase(),
         nickname: parsed.nickname,
         userId: parsed.userId,
       };

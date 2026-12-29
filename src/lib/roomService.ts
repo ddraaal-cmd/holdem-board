@@ -1,4 +1,14 @@
-import type { GameStateSnapshot, Player, Room } from '../types/game';
+import type {
+  CommunityStreet,
+  GameMode,
+  GameStateSnapshot,
+  HandSettlementPayload,
+  HandSettlementRecord,
+  Player,
+  PlayerHoleCards,
+  Room,
+  SettlementType,
+} from '../types/game';
 import { supabase } from './supabase';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -11,6 +21,14 @@ export function generateRoomCode(): string {
     code += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
   }
   return code;
+}
+
+function normalizeRoom(raw: Room): Room {
+  return {
+    ...raw,
+    game_mode: raw.game_mode === 'online' ? 'online' : 'offline',
+    community_cards: Array.isArray(raw.community_cards) ? raw.community_cards : [],
+  };
 }
 
 function requireClient() {
@@ -48,7 +66,10 @@ export async function ensureAnonymousAuth(): Promise<string> {
   return data.user.id;
 }
 
-export async function createRoom(nickname: string): Promise<{ room: Room; player: Player }> {
+export async function createRoom(
+  nickname: string,
+  gameMode: GameMode = 'offline',
+): Promise<{ room: Room; player: Player }> {
   const client = requireClient();
   const userId = await ensureAnonymousAuth();
   const cleanNick = nickname.trim();
@@ -66,6 +87,7 @@ export async function createRoom(nickname: string): Promise<{ room: Room; player
       .insert({
         code,
         host_user_id: userId,
+        game_mode: gameMode,
         status: 'waiting',
         hand_number: 0,
         street: 'preflop',
@@ -79,7 +101,7 @@ export async function createRoom(nickname: string): Promise<{ room: Room; player
       .single();
 
     if (!error && data) {
-      createdRoom = data as Room;
+      createdRoom = normalizeRoom(data as Room);
       break;
     }
 
@@ -142,12 +164,12 @@ export async function joinRoomByCode(
     throw new Error('방 정보를 불러오지 못했습니다.');
   }
 
-  return { room: roomData as Room, player };
+  return { room: normalizeRoom(roomData as Room), player };
 }
 
 export async function fetchRoomSnapshotByCode(code: string): Promise<GameStateSnapshot | null> {
   const client = requireClient();
-  const cleanCode = code.trim().toUpperCase();
+  const cleanCode = code.trim().replace(/\s+/g, '').toUpperCase();
 
   const { data: roomData, error: roomError } = await client
     .from('rooms')
@@ -167,7 +189,7 @@ export async function fetchRoomSnapshotByCode(code: string): Promise<GameStateSn
   if (playersError) throw playersError;
 
   return {
-    room: roomData as Room,
+    room: normalizeRoom(roomData as Room),
     players: (playersData ?? []) as Player[],
   };
 }
@@ -193,7 +215,7 @@ export async function fetchRoomSnapshotById(roomId: string): Promise<GameStateSn
   if (playersError) throw playersError;
 
   return {
-    room: roomData as Room,
+    room: normalizeRoom(roomData as Room),
     players: (playersData ?? []) as Player[],
   };
 }
@@ -244,6 +266,114 @@ export async function commitGameState(
   return data as number;
 }
 
+export async function dealOnlineHand(roomId: string): Promise<boolean> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('deal_online_hand', {
+    p_room_id: roomId,
+  });
+
+  if (error) {
+    throw new Error(mapRpcError(error.message));
+  }
+
+  return Boolean(data);
+}
+
+export async function dealCommunityCards(
+  roomId: string,
+  targetStreet: CommunityStreet,
+): Promise<string[]> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('deal_community_cards', {
+    p_room_id: roomId,
+    p_target_street: targetStreet,
+  });
+
+  if (error) {
+    throw new Error(mapRpcError(error.message));
+  }
+
+  return Array.isArray(data) ? (data as string[]) : [];
+}
+
+/**
+ * Fetches hole cards visible to the current authenticated user via RLS
+ * (strictly own 2 cards during play; additionally revealed cards at showdown).
+ * Never persisted to localStorage or sessionStorage.
+ */
+export async function fetchVisibleHoleCards(
+  roomId: string,
+  handNumber: number,
+): Promise<PlayerHoleCards[]> {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('player_hole_cards')
+    .select('room_id, hand_number, user_id, cards, is_revealed')
+    .eq('room_id', roomId)
+    .eq('hand_number', handNumber);
+
+  if (error) {
+    throw error;
+  }
+
+  return (data ?? []) as PlayerHoleCards[];
+}
+
+export async function revealShowdownCards(roomId: string): Promise<boolean> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('reveal_showdown_cards', {
+    p_room_id: roomId,
+  });
+
+  if (error) {
+    throw new Error(mapRpcError(error.message));
+  }
+
+  return Boolean(data);
+}
+
+export async function settleOnlineHand(
+  roomId: string,
+  handNumber: number,
+  settlementType: SettlementType,
+  totalReturns: Record<string, number>,
+  resultPayload: HandSettlementPayload,
+): Promise<HandSettlementPayload> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('settle_online_hand', {
+    p_room_id: roomId,
+    p_hand_number: handNumber,
+    p_settlement_type: settlementType,
+    p_total_returns: totalReturns,
+    p_result_json: resultPayload,
+  });
+
+  if (error) {
+    throw new Error(mapRpcError(error.message));
+  }
+
+  return data as HandSettlementPayload;
+}
+
+export async function fetchHandSettlement(
+  roomId: string,
+  handNumber: number,
+): Promise<HandSettlementRecord | null> {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('hand_settlements')
+    .select('room_id, hand_number, settlement_type, result_json, created_at')
+    .eq('room_id', roomId)
+    .eq('hand_number', handNumber)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  return (data as HandSettlementRecord | null) ?? null;
+}
+
 export async function leaveWaitingRoom(roomId: string, playerId: string): Promise<void> {
   const client = requireClient();
   const { error } = await client
@@ -263,6 +393,11 @@ function mapRpcError(message?: string): string {
   if (message.includes('VERSION_CONFLICT'))
     return '다른 플레이어의 액션과 겹쳤습니다. 최신 상태로 동기화합니다.';
   if (message.includes('NOT_ROOM_MEMBER')) return '이 방의 참가자가 아닙니다.';
+  if (message.includes('NOT_ONLINE_MODE')) return '온라인 카드 모드에서만 카드를 딜링할 수 있습니다.';
+  if (message.includes('DECK_NOT_FOUND')) return '덱 정보를 찾을 수 없습니다. 다시 동기화해 주세요.';
+  if (message.includes('ZERO_SUM_VIOLATION')) return '칩 총량 정산 검증에 실패했습니다. 다시 동기화해 주세요.';
+  if (message.includes('INCOMPLETE_COMMUNITY_CARDS')) return '커뮤니티 카드 5장이 모두 오픈된 뒤 쇼다운 정산이 진행됩니다.';
+  if (message.includes('HAND_MISMATCH')) return '핸드 상태가 변경되었습니다. 최신 상태로 동기화합니다.';
   if (message.includes('AUTH_REQUIRED')) return '로그인이 필요합니다. 새로고침 후 다시 시도해 주세요.';
   return message;
 }

@@ -106,6 +106,19 @@ export function getRoleSeats(players: Player[], dealerSeat: number): RoleSeats {
   };
 }
 
+/**
+ * Returns player `user_id`s ordered clockwise starting immediately to the left of `dealerSeat`,
+ * with `dealerSeat` itself placed LAST.
+ * - 3+ players: [SB, BB, ..., BTN]
+ * - Heads-up (2 players): [BB, BTN(SB)]
+ */
+export function getSeatOrderFromLeftOfButton(players: Player[], dealerSeat: number): string[] {
+  const sorted = sortBySeat(players);
+  const afterDealer = sorted.filter((p) => p.seat_index > dealerSeat);
+  const upToDealer = sorted.filter((p) => p.seat_index <= dealerSeat);
+  return [...afterDealer, ...upToDealer].map((p) => p.user_id);
+}
+
 function cloneState(room: Room, players: Player[]): GameStateSnapshot {
   return {
     room: { ...room },
@@ -206,6 +219,7 @@ function setupNewHand(
   room.min_raise = blind.bb;
   room.dealer_seat = roles.dealerSeat;
   room.last_aggressor_seat = roles.bbSeat;
+  room.community_cards = [];
 
   const blindLabel = `핸드 #${handNumber} 시작 (블라인드 ${blind.sb}/${blind.bb})`;
   room.last_action_text = prefixActionText ? `${prefixActionText} · ${blindLabel}` : blindLabel;
@@ -375,9 +389,17 @@ export function applyPlayerAction(
 
   room.last_action_text = actionText;
 
-  // 1. Check if only 1 non-folded contender remains -> auto-win!
+  // 1. Check if only 1 non-folded contender remains
   const contenders = players.filter((p) => !p.is_eliminated && !p.is_folded);
   if (contenders.length === 1) {
+    if (room.game_mode === 'online') {
+      // Online mode: leave pot & total_hand_bet intact for server-side atomic settle_online_hand
+      room.street = 'showdown';
+      room.current_turn_seat = null;
+      room.last_action_text = `${actionText} · 전원 폴드 정산 중...`;
+      return { room, players };
+    }
+
     const winner = contenders[0];
     return settleHandAndAdvance(
       room,
@@ -412,11 +434,18 @@ function advanceStreet(room: Room, players: Player[], lastActionText: string): G
   const contenders = players.filter((p) => !p.is_eliminated && !p.is_folded);
   const actionable = contenders.filter((p) => !p.is_all_in);
 
-  // If <= 1 player can still bet (everyone else is all-in), go straight to showdown
+  // If <= 1 player can still bet (everyone else is all-in), go straight to showdown / all-in runout
   if (actionable.length <= 1 || room.street === 'river') {
+    const isEarlyRunout = room.street !== 'river' && actionable.length <= 1;
     room.street = 'showdown';
     room.current_turn_seat = null;
-    room.last_action_text = `${lastActionText} · 쇼다운! 방장이 승자를 선택하세요`;
+    if (room.game_mode === 'online') {
+      room.last_action_text = isEarlyRunout
+        ? `${lastActionText} · 올인 런아웃 진행 중...`
+        : `${lastActionText} · 쇼다운 카드 공개 중...`;
+    } else {
+      room.last_action_text = `${lastActionText} · 쇼다운! 방장이 승자를 선택하세요`;
+    }
     return { room, players };
   }
 
@@ -449,6 +478,29 @@ function advanceStreet(room: Room, players: Player[], lastActionText: string): G
   room.last_action_text = `${lastActionText} · ${STREET_LABELS[nextStreet]} 진행`;
 
   return { room, players };
+}
+
+/**
+ * Advances a settled online hand (`pot === 0`, `street === 'showdown'`) to the next hand:
+ * rotates dealer button clockwise among survivors, increments hand_number (auto blind-up every 8 hands),
+ * and posts SB/BB (auto heads-up BTN=SB reversal).
+ */
+export function advanceToNextHand(baseRoom: Room, basePlayers: Player[]): GameStateSnapshot {
+  const { room, players } = cloneState(baseRoom, basePlayers);
+
+  if (room.status !== 'playing') {
+    throw new Error('진행 중인 게임에서만 다음 핸드를 시작할 수 있습니다.');
+  }
+
+  const survivors = players.filter((p) => !p.is_eliminated && p.chips > 0);
+  if (survivors.length < 2) {
+    throw new Error('생존 플레이어가 2명 미만입니다.');
+  }
+
+  const nextDealer = findNextClockwise(survivors, room.dealer_seat)!;
+  const nextHandNumber = room.hand_number + 1;
+
+  return setupNewHand(room, players, nextDealer.seat_index, nextHandNumber);
 }
 
 /**
@@ -554,6 +606,7 @@ function settleHandAndAdvance(
     room.pot = 0;
     room.current_bet = 0;
     room.current_turn_seat = null;
+    room.community_cards = [];
     room.last_action_text = `${summaryText} · 게임 종료!`;
     return { room, players };
   }
