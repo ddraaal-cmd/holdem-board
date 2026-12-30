@@ -1,4 +1,8 @@
-import { formatHoleCardsDisplay } from './scoring.ts';
+import {
+  formatBetSizeKoreanSpeech,
+  formatHandNameKoreanSpeech,
+  formatHoleCardsKoreanSpeech,
+} from './cardSpeech.ts';
 import type {
   GodEyeAiHighlight,
   GodEyeAiJson,
@@ -10,99 +14,111 @@ import type {
 function formatStreetKo(street: string | null): string {
   switch (street) {
     case 'preflop':
-      return '첫 베팅 단계';
+      return '첫 베팅 순간';
     case 'flop':
-      return '플랍(카드 3장 공개)';
+      return '공용 카드 석 장이 깔린 순간';
     case 'turn':
-      return '턴(4번째 카드)';
+      return '네 번째 카드가 열린 순간';
     case 'river':
-      return '리버(마지막 카드)';
+      return '마지막 카드가 열린 승부처';
     default:
-      return '승부처';
+      return '결정적 승부처';
   }
 }
 
+function getHighlightPressurePhrase(h: GodEyeHighlightFact): string {
+  const aggressive = [...h.key_actions]
+    .reverse()
+    .find((a) => a.is_all_in || a.action === 'all_in' || a.action === 'bet' || a.action === 'raise');
+  if (!aggressive) return '과감한 승부수';
+  return formatBetSizeKoreanSpeech(aggressive.pot_ratio_pct, aggressive.is_all_in);
+}
+
 function buildSingleFallbackHighlight(h: GodEyeHighlightFact): GodEyeAiHighlight {
-  const heroName = h.hero.nickname;
-  const villainName = h.villain?.nickname ?? '상대';
-  const heroCards = formatHoleCardsDisplay(h.hero.hole_cards);
-  const villainCards = h.villain ? formatHoleCardsDisplay(h.villain.hole_cards) : '';
-  const heroHandLabel = h.hero.final_hand_name ? `(${h.hero.final_hand_name})` : '';
-  const villainHandLabel = h.villain?.final_hand_name ? `(${h.villain.final_hand_name})` : '';
-  const potText = `${h.pot_size.toLocaleString()}칩(${h.pot_in_bb}BB)`;
+  const heroName = `${h.hero.nickname} 님`;
+  const villainName = h.villain ? `${h.villain.nickname} 님` : '상대방';
+  const heroCards = formatHoleCardsKoreanSpeech(h.hero.hole_cards);
+  const villainCards = h.villain ? formatHoleCardsKoreanSpeech(h.villain.hole_cards) : '';
+  const heroHand = formatHandNameKoreanSpeech(h.hero.final_hand_name);
+  const villainHand = formatHandNameKoreanSpeech(h.villain?.final_hand_name);
+  const heroCardWithHand = heroHand ? `${heroCards}, ${heroHand}` : heroCards;
+  const villainCardWithHand = villainHand ? `${villainCards}, ${villainHand}` : villainCards;
+  const potChips = `${Math.round(h.pot_size).toLocaleString()}칩`;
   const foldStreetText = formatStreetKo(h.villain?.folded_street ?? null);
+  const pressurePhrase = getHighlightPressurePhrase(h);
 
   switch (h.category_code) {
     case 'BLUFF_SHOCK':
       return {
         highlight_id: h.highlight_id,
-        witty_title: `${heroName}의 배짱 뻥카 승부`,
-        spoiler_teaser: `${potText} 판돈을 끝까지 밀어붙인 ${heroName}, 과연 진짜 좋은 패였을까?`,
-        commentary: `${h.hand_no}핸드에서 ${heroName}이(가) ${potText} 규모로 과감히 압박해 ${villainName}의 폴드를 끌어냈습니다. 숨겨진 패를 열어 보니 ${heroName}은 ${heroCards}${heroHandLabel}였고${
-          villainCards ? `, ${foldStreetText}에서 물러선 ${villainName}의 패는 ${villainCards}${villainHandLabel}였습니다.` : '습니다.'
-        } 끝까지 흔들리지 않은 배짱이 그대로 판을 가져왔네요!`,
+        witty_title: `${h.hero.nickname} 님의 배짱 뻥카 승부`,
+        spoiler_teaser: `${potChips} 판돈을 끝까지 밀어붙인 ${heroName}, 과연 진짜 좋은 패였을까요?`,
+        commentary: `와, ${h.hand_no}번째 판에서 진짜 간 큰 한 방이 나왔어요! ${heroName}이 ${pressurePhrase}로 ${potChips} 판돈을 밀어붙여 ${villainName}의 폴드를 끌어냈죠. 숨겨진 패를 뒤집어 보니 ${heroName}의 손에는 ${heroCardWithHand}뿐이었고${
+          villainCardWithHand ? `, ${foldStreetText}에 물러선 ${villainName}은 ${villainCardWithHand}를 들고 있었네요.` : '네요.'
+        } 끝까지 표정 하나 안 바꾼 배짱이 테이블을 완전히 접수했습니다!`,
         mvp_reaction: '강심장 뻥카 대성공',
       };
 
     case 'HERO_FOLD':
       return {
         highlight_id: h.highlight_id,
-        witty_title: `${villainName}, 눈물의 큰 패 접기`,
-        spoiler_teaser: `${foldStreetText}에서 한참 고민하다 패를 덮은 ${villainName}, 대체 뭘 버린 걸까?`,
-        commentary: `${h.hand_no}핸드 ${potText} 승부에서 ${villainName}이(가) ${foldStreetText}에 결국 카드를 내려놓았습니다. 덮어 둔 패를 뒤집어 보니 ${villainCards}${villainHandLabel}였고, ${heroName}은 ${heroCards}${heroHandLabel}로 팟을 가져갔습니다. 이 선택이 신의 한 수였을지 아쉬운 후퇴였을지 두고두고 이야기 나올 장면이네요!`,
+        witty_title: `${h.villain?.nickname ?? '상대'} 님, 눈물의 큰 패 접기`,
+        spoiler_teaser: `${foldStreetText}에 한참 고민하다 패를 덮은 ${villainName}, 대체 뭘 버린 걸까요?`,
+        commentary: `이 장면은 다시 봐도 탄성이 절로 나옵니다! ${h.hand_no}번째 판 ${potChips} 승부에서 ${villainName}이 ${foldStreetText}에 끝내 카드를 내려놓았어요. 덮어 둔 패를 열어 보니 무려 ${villainCardWithHand}였고, 판을 챙긴 ${heroName}의 손에는 ${heroCardWithHand}가 들어 있었죠. 이걸 참고 접었다니 정말 잊지 못할 심리전이네요!`,
         mvp_reaction: '이걸 참고 눕네',
       };
 
     case 'ICE_HEART_SNIPE':
       return {
         highlight_id: h.highlight_id,
-        witty_title: `❄️ ${heroName}의 얼음심장 저격`,
-        spoiler_teaser: `세 판 연속 꾹 참고 기다리던 ${heroName}, 마침내 방아쇠를 당겼다!`,
-        commentary: `${h.hand_no}핸드에서 세 판 연속 침착하게 패를 버리며 기회를 엿보던 ${heroName}이(가) ${heroCards}${heroHandLabel}로 ${potText} 팟을 정확히 낚아챘습니다.${
-          villainCards ? ` 맞섰던 ${villainName}의 패는 ${villainCards}${villainHandLabel}였네요.` : ''
-        } 인내심이 폭발한 교과서 같은 한 방이었습니다!`,
-        mvp_reaction: '냉혈 저격 성공',
+        witty_title: `${h.hero.nickname} 님의 차가운 얼음심장 저격`,
+        spoiler_teaser: `세 판 연속 꾹 참고 기다리던 ${heroName}, 마침내 방아쇠를 당겼습니다!`,
+        commentary: `기다림의 미학이 뭔지 제대로 보여준 ${h.hand_no}번째 판이었어요! 세 판 연속 흔들리지 않고 숨을 고르던 ${heroName}이 ${heroCardWithHand}로 딱 타이밍을 잡아 ${potChips} 판돈을 깔끔하게 낚아챘죠.${
+          villainCardWithHand ? ` 정면으로 맞섰던 ${villainName}의 패는 ${villainCardWithHand}였네요.` : ''
+        } 꾹 참다 터뜨린 한 방이라 타격감이 배로 짜릿했습니다!`,
+        mvp_reaction: '냉혈 저격 대성공',
       };
 
     case 'ALLIN_CLASH':
       return {
         highlight_id: h.highlight_id,
-        witty_title: `${potText} 정면 올인 충돌`,
-        spoiler_teaser: `전부 걸고 부딪힌 ${h.hand_no}핸드! 테이블 분위기가 한순간에 뒤집혔다.`,
-        commentary: `${h.hand_no}핸드에서 모든 칩을 쏟아부은 ${potText} 대형 올인 승부가 터졌습니다. ${heroName}의 ${heroCards}${heroHandLabel}이(가)${
-          villainCards ? ` ${villainName}의 ${villainCards}${villainHandLabel}을(를) 제압하며` : ''
-        } 칩을 쓸어 담았고, 이 한 판이 전체 순위 판도를 크게 갈라놓았습니다!`,
+        witty_title: `${potChips} 정면 올인 대충돌`,
+        spoiler_teaser: `칩을 전부 걸고 부딪힌 ${h.hand_no}번째 판! 테이블 공기가 한순간에 얼어붙었습니다.`,
+        commentary: `드디어 터질 게 터졌습니다! ${h.hand_no}번째 판에서 남은 칩을 전부 건 올인 승부가 벌어지며 순식간에 ${potChips}이 한가운데 쌓였어요. 결과는 ${heroCardWithHand}를 쥔 ${heroName}의 완승${
+          villainCardWithHand ? `, 맞불을 놓았던 ${villainName}의 ${villainCardWithHand}는 아쉽게 고개를 숙였네요.` : '이었죠.'
+        } 경기 흐름을 단숨에 뒤바꾼 묵직한 한 판이었습니다!`,
         mvp_reaction: '올인 정면 돌파',
       };
 
     case 'COOLER_REVERSAL':
       return {
         highlight_id: h.highlight_id,
-        witty_title: `끝까지 알 수 없던 대역전 쇼다운`,
-        spoiler_teaser: `마지막 카드 한 장에 운명이 갈린 ${potText} 명승부!`,
-        commentary: `${h.hand_no}핸드 ${potText} 쇼다운에서 양쪽 모두 만만치 않은 패로 정면 충돌했습니다. ${heroName}이(가) ${heroCards}${heroHandLabel}로 웃었고${
-          villainCards ? `, ${villainName}은 ${villainCards}${villainHandLabel}로 아쉽게 고개를 숙였습니다.` : '습니다.'
-        } 누구도 쉽게 접을 수 없었던 드라마틱한 한 판이었네요!`,
-        mvp_reaction: '리버 드라마 작렬',
+        witty_title: `마지막까지 심장 쫄깃한 대역전극`,
+        spoiler_teaser: `마지막 카드 한 장에 희비가 갈린 ${potChips} 명승부! 절대 놓치지 마세요.`,
+        commentary: `이건 진짜 영화 한 편 찍었네요! ${h.hand_no}번째 판 ${potChips} 정면 승부에서 두 사람 모두 쉽게 물러설 수 없는 패로 맞부딪혔어요. 끝내 ${heroCardWithHand}를 완성한 ${heroName}이 활짝 웃었고${
+          villainCardWithHand ? `, ${villainCardWithHand}를 들었던 ${villainName}은 마지막 순간 아쉬움을 삼켰습니다.` : '습니다.'
+        } 누구라도 칩을 밀어 넣을 수밖에 없던 짜릿한 명장면이네요!`,
+        mvp_reaction: '극장판 대역전 작렬',
       };
 
     case 'BIG_POT':
     default:
       return {
         highlight_id: h.highlight_id,
-        witty_title: `${h.hand_no}핸드 ${potText} 빅팟 승부`,
-        spoiler_teaser: `테이블에서 가장 뜨거운 판돈이 쌓였던 순간, 승자의 패는 무엇이었을까?`,
-        commentary: `${h.hand_no}핸드에서 ${potText} 규모의 큰 팟이 형성되며 치열한 눈치 싸움이 벌어졌습니다. 결국 ${heroName}이(가) ${heroCards}${heroHandLabel}로 승리를 챙겼고${
-          villainCards ? `, 맞붙었던 ${villainName}의 패는 ${villainCards}${villainHandLabel}였습니다.` : '습니다.'
-        } 경기 흐름을 바꾼 핵심 승부처였네요!`,
-        mvp_reaction: '승부처 장악 완료',
+        witty_title: `${h.hand_no}번째 판 ${potChips} 대형 승부`,
+        spoiler_teaser: `테이블에서 가장 뜨거운 판돈이 쌓였던 순간, 승자의 패는 무엇이었을까요?`,
+        commentary: `${h.hand_no}번째 판에서 ${potChips} 규모의 큼직한 판돈이 걸리며 치열한 눈치 싸움이 펼쳐졌어요! 결국 ${heroCardWithHand}를 앞세운 ${heroName}이 승기를 잡았고${
+          villainCardWithHand ? `, 끝까지 버텼던 ${villainName}의 패는 ${villainCardWithHand}였네요.` : '네요.'
+        } 경기 판도를 확 기울인 핵심 승부처였습니다!`,
+        mvp_reaction: '승부처 완벽 장악',
       };
   }
 }
 
 /**
  * Deterministic rule-based fallback commentary matching the exact Gemini `ai_json`
- * schema 1:1 (zero jargon, strict fact fidelity, spoiler-free teasers).
+ * schema 1:1 with natural Korean variety-show caster narration (zero symbols, zero jargon,
+ * zero position abbreviations, zero bot mentions, spoiler-free teasers).
  */
 export function buildRuleBasedFallbackAiJson(
   facts: GodEyeFactsJson,
@@ -110,16 +126,18 @@ export function buildRuleBasedFallbackAiJson(
 ): GodEyeAiJson {
   const winner = facts.match_summary.players.find((p) => p.final_rank === 1);
   const topHighlight = facts.highlights[0];
-  const winnerName = winner?.nickname ?? topHighlight?.hero.nickname ?? '우승자';
+  const winnerNick = winner?.nickname ?? topHighlight?.hero.nickname ?? '우승자';
+  const winnerName = `${winnerNick} 님`;
   const matchLabel = facts.match_summary.match_type === 'ranked' ? '공식 랭크전' : '친선전';
+  const topPotChips = topHighlight ? `${Math.round(topHighlight.pot_size).toLocaleString()}칩` : '';
 
   const matchHeadline = topHighlight
-    ? `${winnerName} 우승! ${facts.match_summary.valid_hands}핸드 명승부`
-    : `${winnerName}이(가) 제압한 ${matchLabel}`;
+    ? `${winnerNick} 님 우승! 손에 땀 쥔 명승부`
+    : `${winnerNick} 님이 접수한 ${matchLabel}`;
 
   const matchOneLiner = topHighlight
-    ? `총 ${facts.match_summary.valid_hands}번의 치열한 승부 끝에 ${winnerName}이(가) 최후의 승자가 됐습니다. 특히 ${topHighlight.hand_no}핸드 ${topHighlight.pot_size.toLocaleString()}칩(${topHighlight.pot_in_bb}BB) 승부에서 숨겨진 패를 꼭 뒤집어 보세요!`
-    : `총 ${facts.match_summary.valid_hands}핸드 끝에 ${winnerName}이(가) 테이블을 접수한 한 판이었습니다. 아래 명장면 카드를 쪼여 비하인드를 확인해 보세요!`;
+    ? `총 ${facts.match_summary.valid_hands}번의 치열한 눈치 싸움 끝에 ${winnerName}이 최후의 승자가 됐어요! 특히 ${topHighlight.hand_no}번째 판 ${topPotChips} 승부에 숨어 있던 패를 지금 바로 뒤집어 보세요.`
+    : `총 ${facts.match_summary.valid_hands}번의 승부 끝에 ${winnerName}이 테이블을 접수한 한 판이었어요! 아래 명장면 카드를 쪼여 비하인드를 확인해 보세요.`;
 
   return {
     match_headline: matchHeadline,

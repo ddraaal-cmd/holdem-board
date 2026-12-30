@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import {
+  formatBetSizeKoreanSpeech,
+  formatHandNameKoreanSpeech,
+  formatHoleCardsKoreanSpeech,
+  formatTablePosKoreanSpeech,
+} from '../../supabase/functions/analyze-god-eye/cardSpeech.ts';
 import { buildRuleBasedFallbackAiJson } from '../../supabase/functions/analyze-god-eye/fallback.ts';
 import {
   GeminiCommentaryError,
+  SYSTEM_INSTRUCTION,
+  buildGeminiPromptPayload,
   buildThinkingConfigForModel,
   generateGeminiGodEyeCommentary,
   validateAndNormalizeAiJson,
@@ -226,7 +234,30 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     ).toThrow('INSUFFICIENT_HANDS');
   });
 
-  it('builds rule-based fallback commentary matching exact AI schema with zero jargon and spoiler-free teasers', () => {
+  it('builds rule-based fallback commentary in Korean caster speech with zero symbols, zero abbreviations, zero bots & spoiler-free teasers', () => {
+    // 1. Direct unit tests for Korean card/hand/pos/bet narration helper
+    expect(formatHoleCardsKoreanSpeech(['As', 'Ad'])).toBe('에이스 포켓');
+    expect(formatHoleCardsKoreanSpeech(['Ks', 'Kd'])).toBe('킹 포켓');
+    expect(formatHoleCardsKoreanSpeech(['Qc', 'Qh'])).toBe('퀸 포켓');
+    expect(formatHoleCardsKoreanSpeech(['Js', 'Jd'])).toBe('잭 포켓');
+    expect(formatHoleCardsKoreanSpeech(['Ts', 'Td'])).toBe('텐 포켓');
+    expect(formatHoleCardsKoreanSpeech(['9s', '9d'])).toBe('9 포켓');
+    expect(formatHoleCardsKoreanSpeech(['2c', '2h'])).toBe('2 포켓');
+    expect(formatHoleCardsKoreanSpeech(['Ks', 'As'])).toBe('같은 무늬 에이스-킹');
+    expect(formatHoleCardsKoreanSpeech(['Kd', 'As'])).toBe('에이스-킹');
+    expect(formatHoleCardsKoreanSpeech(['7s', '2d'])).toBe('최악의 패 7-2');
+    expect(formatHoleCardsKoreanSpeech(['7s', '2s'])).toBe('같은 무늬 7-2');
+
+    expect(formatHandNameKoreanSpeech('원페어 (A)')).toBe('에이스 원페어');
+    expect(formatHandNameKoreanSpeech('투페어 (A, 9)')).toBe('에이스와 9 투페어');
+    expect(formatHandNameKoreanSpeech('트리플 (K)')).toBe('킹 트리플');
+    expect(formatHandNameKoreanSpeech('스트레이트 (J 하이)')).toBe('잭 하이 스트레이트');
+    expect(formatTablePosKoreanSpeech('UTG')).toBe('맨 앞자리');
+    expect(formatTablePosKoreanSpeech('BTN')).toBe('가장 유리한 마지막 차례');
+    expect(formatTablePosKoreanSpeech('BB')).toBe('기본 판돈을 낸 자리');
+    expect(formatBetSizeKoreanSpeech(120, false)).toBe('판돈보다 훨씬 큰 승부수');
+    expect(formatBetSizeKoreanSpeech(40, true)).toBe('남은 칩을 전부 건 올인');
+
     const facts = buildGodEyeFactsJson({
       roomId: ROOM_ID,
       matchType: 'ranked',
@@ -234,6 +265,20 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
       players: STANDINGS,
     });
 
+    // 2. Prompt payload sent to Gemini strips `is_bot` and raw position abbreviations
+    const promptJson = JSON.stringify(buildGeminiPromptPayload(facts));
+    expect(promptJson).not.toContain('is_bot');
+    expect(promptJson).not.toMatch(/"(UTG|BTN|SB|BB|CO|MP)"/);
+    expect(promptJson).toContain('최악의 패 7-2');
+    expect(promptJson).toContain('킹 포켓');
+
+    // 3. System prompt enforces all 5 caster/voice-actor narration principles
+    expect(SYSTEM_INSTRUCTION).toContain('킹 포켓');
+    expect(SYSTEM_INSTRUCTION).toContain('포지션 약어 금지');
+    expect(SYSTEM_INSTRUCTION).toContain('봇 언급 금지');
+    expect(SYSTEM_INSTRUCTION).toContain('spoiler_teaser');
+
+    // 4. Rule-based fallback commentary passes strict caster-speech audit
     const fb = buildRuleBasedFallbackAiJson(facts, 'RATE_LIMITED');
     expect(fb.is_fallback).toBe(true);
     expect(fb.fallback_reason).toBe('RATE_LIMITED');
@@ -245,17 +290,27 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     const normalized = validateAndNormalizeAiJson(fb, facts);
     expect(normalized.highlights.map((h) => h.highlight_id)).toEqual(['h1', 'h2', 'h3', 'h4']);
 
-    // Zero banned poker jargon & spoiler-free teasers (never reveal suit symbols in teaser)
-    const bannedJargon = /\b(GTO|EV|3-Bet|4-Bet|C-Bet|ICM|VPIP)\b|에쿼티|레인지|팟 오즈|스퀴즈|블로커|폴라라이즈드|넛 어드밴티지/i;
     const allText = [
       fb.match_headline,
       fb.match_one_liner,
       ...fb.highlights.flatMap((h) => [h.witty_title, h.spoiler_teaser, h.commentary, h.mvp_reaction]),
     ].join(' ');
-    expect(allText).not.toMatch(bannedJargon);
 
+    // Zero poker jargon, zero card symbols/codes, zero position abbreviations, zero prose punctuation, zero bot mentions!
+    expect(allText).not.toMatch(
+      /\b(GTO|EV|3-Bet|4-Bet|C-Bet|ICM|VPIP|UTG|HJ|CO|BTN|SB|BB|AI|vs)\b|에쿼티|레인지|팟 오즈|스퀴즈|블로커|폴라라이즈드|넛 어드밴티지|봇|컴퓨터/i,
+    );
+    expect(allText).not.toMatch(/[♠♥♦♣()\/]|->|\d+\.\d+|\b[2-9TJQKA][shdc]\b|\b(AKs|72o)\b/);
+
+    // Contains natural Korean caster card speech
+    expect(allText).toContain('최악의 패 7-2');
+    expect(allText).toContain('에이스 포켓');
+    expect(allText).toContain('킹 포켓');
+    expect(allText).toContain('퀸 포켓');
+
+    // Spoiler-free teasers: never leak hole card names or suits before peeling
     for (const h of fb.highlights) {
-      expect(h.spoiler_teaser).not.toMatch(/[♠♥♦♣]/);
+      expect(h.spoiler_teaser).not.toMatch(/[♠♥♦♣]|포켓|7-2|에이스-|킹-|퀸-|원페어|투페어|트리플/);
     }
   });
 

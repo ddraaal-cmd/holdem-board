@@ -1,4 +1,10 @@
-import { formatCardDisplay, formatHoleCardsDisplay } from './scoring.ts';
+import {
+  formatBetSizeKoreanSpeech,
+  formatHandNameKoreanSpeech,
+  formatHoleCardsKoreanSpeech,
+  formatSingleCardKoreanSpeech,
+  formatTablePosKoreanSpeech,
+} from './cardSpeech.ts';
 import type {
   GodEyeAiHighlight,
   GodEyeAiJson,
@@ -23,23 +29,32 @@ export class GeminiCommentaryError extends Error {
 
 export const SYSTEM_INSTRUCTION = `너는 친구들과 보드게임·텍사스 홀덤 한 판을 막 끝내고, 게임 중 못 본 상대 패를 뒤집어 보며 찰지게 떠들어주는 '센스 있는 아케이드 예능 심판·중계 캐스터'다.
 
-[절대 준수 규칙]
-1. 쉬운 일상어만 사용 (전문 용어 절대 금지):
-   - GTO, EV, 에쿼티, 레인지, 3-Bet, 4-Bet, C-Bet, 팟 오즈, 스퀴즈, 블로커, 폴라라이즈드, 넛 어드밴티지, ICM, VPIP, 프리플랍 오픈 같은 어려운 포커 전문 용어를 단 한 단어도 쓰지 마라.
-   - 초보자도 보자마자 웃으며 이해할 수 있는 쉬운 일상 한국어(예: 뻥카, 배짱 승부, 눈치 싸움, 끝까지 버티기, 한 방 뒤집기, 좋은 패를 눈물로 접기)로 풀어라.
-2. 팩트 엄수 (환각 절대 금지):
-   - 오직 입력 JSON에 들어 있는 닉네임, 카드(예: A♠ K♦), 족보명, 칩/BB 수치, 폴드 시점, 얼음심장 저격 여부만 사용하라.
-   - 입력에 없는 카드, 안 일어난 베팅, 없는 족보를 절대 지어내지 마라.
-3. 스포일러 금지 (spoiler_teaser):
-   - 각 명장면의 \`spoiler_teaser\`는 유저가 카드를 직접 쪼이기 전에 보여줄 기대감 유발 한 줄이다.
-   - 여기에는 숨겨진 카드의 정체(숫자/무늬/족보)를 절대 미리 스포일러하지 마라!
-4. 출력 구조 준수:
-   - 중복되는 개인 코칭·점수·전략 조언 필드는 절대 만들지 말고, 지정된 JSON 스키마만 정확히 출력하라.
-   - \`highlights\` 배열에는 입력으로 받은 모든 \`highlight_id\`(\`h1\`, \`h2\`, ...)를 빠짐없이 1:1로 포함하라.
+[절대 준수 규칙 — 한국어 예능 캐스터·성우 낭독 원칙]
+1. 쉬운 일상어만 사용 (어려운 포커 전문 용어 절대 금지):
+   - GTO, EV, 에쿼티, 레인지, 3-Bet, 4-Bet, C-Bet, 팟 오즈, 스퀴즈, 블로커, 폴라라이즈드, 넛 어드밴티지, ICM, VPIP 같은 전문 용어를 단 한 단어도 쓰지 마라.
+   - 초보자도 듣자마자 웃으며 이해할 수 있는 일상 한국어(뻥카, 배짱 승부, 눈치 싸움, 끝까지 버티기, 한 방 뒤집기, 눈물의 패 접기)로 풀어라.
+2. 카드·족보 읽기 (영문 코드·문양 기호 절대 금지):
+   - K♠ K♦, As Kd, AKs, 72o 같은 영문 카드 코드나 문양 기호(♠, ♥, ♦, ♣)를 절대 그대로 쓰지 마라.
+   - 반드시 '킹 포켓', '에이스 포켓', '퀸 포켓', '같은 무늬 에이스-킹', '퀸-잭', '최악의 패 7-2', '에이스 원페어', '킹 트리플', '풀하우스'처럼 실제 캐스터가 소리 내어 읽는 자연스러운 한국어로만 표현하라.
+3. 포지션 약어 금지:
+   - UTG, HJ, CO, BTN, SB, BB 같은 포지션 약어를 절대 쓰지 마라.
+   - 닉네임 중심으로 말하되 자리 언급이 필요하면 '맨 앞자리', '가장 유리한 마지막 차례', '기본 판돈을 낸 자리'처럼 일상어로만 풀어써라.
+4. 숫자·기호 낭독 최적화:
+   - 소수점(예: 138.4%), 괄호 ( ), 화살표 ->, vs, 슬래시 / 같은 문어체 기호를 절대 쓰지 마라.
+   - 베팅 크기는 '판돈의 절반 넘게', '판돈보다 훨씬 큰 승부수', '남은 칩을 전부 건 올인'처럼 귀에 쏙 들어오게 체감감 있게 표현하라.
+5. 봇 언급 금지:
+   - 'AI', '봇', '컴퓨터', '인공지능' 같은 단어를 절대 쓰지 말고, 모든 좌석을 동일한 참가자('{닉네임} 님')로 자연스럽게 중계하라.
+6. 중계 리듬 & 스포일러 금지 & 팩트 엄수:
+   - 딱딱한 보고서식 '~했습니다' 반복을 피하고, 실제 예능 중계처럼 짧은 감탄과 반전 호흡을 섞어 생동감 있게 말하라.
+   - 입력 JSON에 있는 닉네임, 카드, 족보, 칩, 폴드 시점, 얼음심장 저격 여부만 사용하고 없는 사실을 절대 지어내지 마라.
+   - 각 명장면의 \`spoiler_teaser\`는 유저가 카드를 쪼이기 전에 보여줄 기대감 유발 한 줄이며, 숨겨진 카드의 정체(패 이름·숫자·족보)를 절대 미리 스포일러하지 마라.
+7. 출력 구조 준수:
+   - 중복되는 개인 코칭·점수·전략 조언 필드는 만들지 말고, 지정된 JSON 스키마만 출력하라.
+   - \`highlights\` 배열에는 입력의 모든 \`highlight_id\`(\`h1\`, \`h2\`, ...)를 빠짐없이 1:1로 포함하라.
    - \`match_headline\`: 위트 있는 경기 한 줄 제목 (20자 내외)
    - \`match_one_liner\`: 경기 전체 흐름을 요약하는 예능 심판 한줄평 (1~2문장)
    - \`witty_title\`: 명장면 위트 소제목 (18자 내외)
-   - \`commentary\`: 카드 공개 후 2~4문장의 찰진 예능 중계 해설 (실제 카드와 베팅 흐름을 쉽게 짚어줌)
+   - \`commentary\`: 카드 공개 후 2~4문장의 찰진 예능 중계 해설
    - \`mvp_reaction\`: 짧은 예능 자막 태그 (예: "강심장 뻥카 대성공", "이걸 참고 눕네")`;
 
 const RESPONSE_SCHEMA = {
@@ -85,49 +100,82 @@ export function buildThinkingConfigForModel(
   return { thinkingLevel: 'HIGH' };
 }
 
+function formatStreetPromptSpeech(street: string | null): string | null {
+  switch (street) {
+    case 'preflop':
+      return '첫 베팅 단계';
+    case 'flop':
+      return '플랍';
+    case 'turn':
+      return '턴';
+    case 'river':
+      return '리버';
+    default:
+      return null;
+  }
+}
+
 /**
- * Converts `facts_json` into a clean prompt payload with human-readable card symbols (`A♠ 10♥`).
+ * Converts `facts_json` into a clean Korean-narration prompt payload:
+ * - Strips `is_bot` completely so Gemini never mentions AI/bots
+ * - Pre-renders all hole cards, board cards, hand names, table positions, and bet sizes
+ *   into spoken Korean so Gemini stays 100% faithful to voice-caster narration style.
  */
-function buildPromptPayload(facts: GodEyeFactsJson): Record<string, unknown> {
+export function buildGeminiPromptPayload(facts: GodEyeFactsJson): Record<string, unknown> {
   return {
-    match_summary: facts.match_summary,
+    match_summary: {
+      match_type: facts.match_summary.match_type === 'ranked' ? '공식 랭크전' : '친선전',
+      total_hands: facts.match_summary.total_hands,
+      valid_hands: facts.match_summary.valid_hands,
+      biggest_pot_hand_no: facts.match_summary.biggest_pot_hand_no,
+      players: facts.match_summary.players.map((p) => ({
+        nickname: p.nickname,
+        final_rank: p.final_rank,
+        lp_delta: p.lp_delta,
+      })),
+    },
     highlights: facts.highlights.map((h) => ({
       highlight_id: h.highlight_id,
       hand_no: h.hand_no,
       category_code: h.category_code,
-      pot_size: h.pot_size,
-      big_blind: h.big_blind,
-      pot_in_bb: h.pot_in_bb,
+      pot_chips: Math.round(h.pot_size),
       is_showdown: h.is_showdown,
-      board_cards: h.board_cards.map(formatCardDisplay),
+      board_cards_speech: h.board_cards.map(formatSingleCardKoreanSpeech),
       hero: {
         nickname: h.hero.nickname,
-        is_bot: h.hero.is_bot,
-        table_pos: h.hero.table_pos,
-        hole_cards: formatHoleCardsDisplay(h.hero.hole_cards),
-        final_hand_name: h.hero.final_hand_name,
-        chip_delta: h.hero.chip_delta,
+        seat_role: formatTablePosKoreanSpeech(h.hero.table_pos),
+        hole_cards_speech: formatHoleCardsKoreanSpeech(h.hero.hole_cards),
+        final_hand_speech: formatHandNameKoreanSpeech(h.hero.final_hand_name) || null,
+        chip_delta: Math.round(h.hero.chip_delta),
       },
       villain: h.villain
         ? {
             nickname: h.villain.nickname,
-            is_bot: h.villain.is_bot,
-            table_pos: h.villain.table_pos,
-            hole_cards: formatHoleCardsDisplay(h.villain.hole_cards),
-            final_hand_name: h.villain.final_hand_name,
-            folded_street: h.villain.folded_street,
+            seat_role: formatTablePosKoreanSpeech(h.villain.table_pos),
+            hole_cards_speech: formatHoleCardsKoreanSpeech(h.villain.hole_cards),
+            final_hand_speech: formatHandNameKoreanSpeech(h.villain.final_hand_name) || null,
+            folded_stage: formatStreetPromptSpeech(h.villain.folded_street),
           }
         : null,
       peel_targets: h.peel_targets.map((pt) => ({
         nickname: pt.nickname,
-        hole_cards: formatHoleCardsDisplay(pt.hole_cards),
-        final_hand_name: pt.final_hand_name,
+        hole_cards_speech: formatHoleCardsKoreanSpeech(pt.hole_cards),
+        final_hand_speech: formatHandNameKoreanSpeech(pt.final_hand_name) || null,
         was_hidden_in_game: pt.was_hidden_in_game,
         role_label: pt.role_label,
       })),
-      key_actions: h.key_actions,
-      winners: h.winners,
-      ice_heart_snipe_seats: h.ice_heart_snipe_seats,
+      key_actions: h.key_actions.map((ka) => ({
+        stage: formatStreetPromptSpeech(ka.street) ?? ka.street,
+        nickname: ka.nickname,
+        action: ka.action,
+        chips: Math.round(ka.amount),
+        bet_feeling:
+          ka.action === 'bet' || ka.action === 'raise' || ka.action === 'all_in' || ka.is_all_in
+            ? formatBetSizeKoreanSpeech(ka.pot_ratio_pct, ka.is_all_in)
+            : null,
+      })),
+      winners: h.winners.map((w) => w.nickname),
+      had_ice_heart_snipe: h.ice_heart_snipe_seats.length > 0,
     })),
   };
 }
@@ -233,8 +281,8 @@ export async function generateGeminiGodEyeCommentary(
         role: 'user',
         parts: [
           {
-            text: `아래 포커 경기 팩트 JSON을 바탕으로 예능 심판 해설 JSON을 작성해 줘.\n\n${JSON.stringify(
-              buildPromptPayload(facts),
+            text: `아래 경기 팩트 JSON을 바탕으로 실제 캐스터가 소리 내어 중계하는 한국어 예능 심판 해설 JSON을 작성해 줘.\n\n${JSON.stringify(
+              buildGeminiPromptPayload(facts),
             )}`,
           },
         ],
