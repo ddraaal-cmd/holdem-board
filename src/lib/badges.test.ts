@@ -12,6 +12,7 @@ import {
   isTopHalfFinish,
   isWeeklyBadgeActive,
   OFFICIAL_BADGES,
+  resolveIceHeartHudTransition,
   TIER_BANDS,
 } from '../constants/badges';
 import { evaluateHand } from './poker';
@@ -153,6 +154,38 @@ describe('Step 3-5 Final: 18 Official Badges, Trump Card Tiers & Formatting', ()
       wonPot: false,
     });
     expect(state).toEqual({ consecutivePreflopFolds: 0, snipeCount: 1 });
+  });
+
+  it('classifies personal Ice Heart HUD transitions cleanly (BB Walk steady, snipe toast, loss fade-out, F5 reload safe)', () => {
+    const fold0 = { consecutive_preflop_folds: 0, ice_heart_snipe_count: 0, is_armed: false };
+    const fold2 = { consecutive_preflop_folds: 2, ice_heart_snipe_count: 0, is_armed: false };
+    const armed3 = { consecutive_preflop_folds: 3, ice_heart_snipe_count: 0, is_armed: true };
+    const armed4 = { consecutive_preflop_folds: 4, ice_heart_snipe_count: 0, is_armed: true };
+    const sniped1 = { consecutive_preflop_folds: 0, ice_heart_snipe_count: 1, is_armed: false };
+
+    // Non-ranked or offline rooms ALWAYS suppress HUD events
+    expect(resolveIceHeartHudTransition(fold2, armed3, false)).toBe('none');
+    expect(resolveIceHeartHudTransition(armed3, sniped1, false)).toBe('none');
+
+    // Initial hydration (mount / F5 reload): never fires a false snipe toast or spurious transition
+    expect(resolveIceHeartHudTransition(null, armed3, true)).toBe('none');
+    expect(resolveIceHeartHudTransition(null, sniped1, true)).toBe('none');
+
+    // 1~2 folds stay silent/hidden
+    expect(resolveIceHeartHudTransition(fold0, fold2, true)).toBe('none');
+
+    // Crossing to 3 consecutive folds arms the pill with a 1-shot pulse
+    expect(resolveIceHeartHudTransition(fold2, armed3, true)).toBe('armed');
+
+    // BB Walk (3 -> 3) or 4th preflop fold (3 -> 4) keeps pill steady with NO re-pulse or flicker
+    expect(resolveIceHeartHudTransition(armed3, armed3, true)).toBe('none');
+    expect(resolveIceHeartHudTransition(armed3, armed4, true)).toBe('none');
+
+    // Armed -> participated and WON pot -> fires 2.5s snipe success toast!
+    expect(resolveIceHeartHudTransition(armed3, sniped1, true)).toBe('snipe_success');
+
+    // Armed -> participated and LOST pot -> silent fade-out (NO toast)
+    expect(resolveIceHeartHudTransition(armed3, fold0, true)).toBe('disarmed_fade');
   });
 
   it('maps LP boundaries accurately to all 6 trump card tiers', () => {

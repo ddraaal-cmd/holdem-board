@@ -15,10 +15,12 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { resolveIceHeartHudTransition } from '../constants/badges';
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
 import type {
   ActionType,
   HandSettlementRecord,
+  MyIceHeartStatus,
   Player,
   PlayerHoleCards,
   Room,
@@ -44,6 +46,7 @@ import {
 import { ActionPanel, type TurnTimerState } from './ActionPanel';
 import { BadgeMiniPill } from './BadgeMiniPill';
 import { HandRankingsModal } from './HandRankingsModal';
+import { IceHeartArmedPill, IceHeartSuccessToast } from './IceHeartHud';
 import { OnlineShowdownPanel } from './OnlineShowdownPanel';
 import { PlayerBadgePopover } from './PlayerBadgePopover';
 import { PlayingCard, type PlayingCardHighlight } from './PlayingCard';
@@ -56,6 +59,7 @@ interface PokerTableProps {
   players: Player[];
   holeCardsByPlayerId: Record<string, PlayerHoleCards>;
   currentSettlement: HandSettlementRecord | null;
+  myIceHeartStatus: MyIceHeartStatus | null;
   roomPlayerMetaByUserId: Record<string, RoomPlayerPublicMeta>;
   serverClockOffsetMs: number;
   isSettlingOnline: boolean;
@@ -79,6 +83,7 @@ export function PokerTable({
   players,
   holeCardsByPlayerId,
   currentSettlement,
+  myIceHeartStatus,
   roomPlayerMetaByUserId,
   serverClockOffsetMs,
   isSettlingOnline,
@@ -107,13 +112,77 @@ export function PokerTable({
   } | null>(null);
   const [selectedPotIndex, setSelectedPotIndex] = useState(0);
   const [timerTickNowMs, setTimerTickNowMs] = useState<number>(() => Date.now());
+  const [iceHeartPulseNonce, setIceHeartPulseNonce] = useState(0);
+  const [showIceHeartSuccessToast, setShowIceHeartSuccessToast] = useState(false);
   const lastBeepKeyRef = useRef<string | null>(null);
+  const prevIceHeartRef = useRef<{ roomId: string; status: MyIceHeartStatus | null }>({
+    roomId: '',
+    status: null,
+  });
+  const iceHeartToastTimerRef = useRef<number | null>(null);
 
   // Reset per-hand UI state when moving to a new hand
   useEffect(() => {
     setSelectedPotIndex(0);
     setIsMyCardsHidden(false);
   }, [room.hand_number]);
+
+  const isOfficialRankedPlaying =
+    room.game_mode === 'online' && room.is_ranked === true && room.status === 'playing';
+  const isMyIceHeartArmed = isOfficialRankedPlaying && Boolean(myIceHeartStatus?.is_armed);
+
+  // Detect personal Ice Heart sniper transitions (arming 1-shot pulse / 2.5s snipe-win toast)
+  useEffect(() => {
+    if (!isOfficialRankedPlaying) {
+      prevIceHeartRef.current = { roomId: '', status: null };
+      setShowIceHeartSuccessToast(false);
+      if (iceHeartToastTimerRef.current !== null) {
+        window.clearTimeout(iceHeartToastTimerRef.current);
+        iceHeartToastTimerRef.current = null;
+      }
+      return;
+    }
+
+    const prevForRoom =
+      prevIceHeartRef.current.roomId === room.id ? prevIceHeartRef.current.status : null;
+
+    if (prevIceHeartRef.current.roomId !== room.id) {
+      setShowIceHeartSuccessToast(false);
+      if (iceHeartToastTimerRef.current !== null) {
+        window.clearTimeout(iceHeartToastTimerRef.current);
+        iceHeartToastTimerRef.current = null;
+      }
+    }
+
+    const event = resolveIceHeartHudTransition(
+      prevForRoom,
+      myIceHeartStatus,
+      isOfficialRankedPlaying,
+    );
+
+    if (event === 'armed') {
+      setIceHeartPulseNonce((n) => n + 1);
+    } else if (event === 'snipe_success') {
+      setShowIceHeartSuccessToast(true);
+      if (iceHeartToastTimerRef.current !== null) {
+        window.clearTimeout(iceHeartToastTimerRef.current);
+      }
+      iceHeartToastTimerRef.current = window.setTimeout(() => {
+        setShowIceHeartSuccessToast(false);
+        iceHeartToastTimerRef.current = null;
+      }, 2500);
+    }
+
+    prevIceHeartRef.current = { roomId: room.id, status: myIceHeartStatus };
+  }, [room.id, isOfficialRankedPlaying, myIceHeartStatus]);
+
+  useEffect(() => {
+    return () => {
+      if (iceHeartToastTimerRef.current !== null) {
+        window.clearTimeout(iceHeartToastTimerRef.current);
+      }
+    };
+  }, []);
 
   const toggleDeckColorMode = () => {
     setDeckColorMode((prev) => {
@@ -1082,21 +1151,30 @@ export function PokerTable({
             </div>
           </div>
 
-          {/* Optional My Equipped Badge Pill (1-line compressed, tappable) */}
-          {myPublicMeta?.equipped_badge_id && (
-            <button
-              type="button"
-              onClick={openMyPopover}
-              className="max-w-full flex items-center focus:outline-none active:opacity-80 touch-manipulation"
-            >
-              <BadgeMiniPill
-                badgeId={myPublicMeta.equipped_badge_id}
-                metadata={myPublicMeta.equipped_badge_metadata}
-                size="xs"
-                nowMs={heroServerNowMs}
+          {/* Optional My Equipped Badge Pill + Personal Official-Ranked '❄️ 저격 장전' HUD Pill */}
+          <div className="flex items-center justify-between gap-1.5 min-w-0 empty:hidden">
+            {myPublicMeta?.equipped_badge_id && (
+              <button
+                type="button"
+                onClick={openMyPopover}
+                className="min-w-0 max-w-full flex items-center focus:outline-none active:opacity-80 touch-manipulation"
+              >
+                <BadgeMiniPill
+                  badgeId={myPublicMeta.equipped_badge_id}
+                  metadata={myPublicMeta.equipped_badge_metadata}
+                  size="xs"
+                  nowMs={heroServerNowMs}
+                />
+              </button>
+            )}
+            {isOfficialRankedPlaying && (
+              <IceHeartArmedPill
+                isArmed={isMyIceHeartArmed}
+                pulseNonce={iceHeartPulseNonce}
+                className="ml-auto"
               />
-            </button>
-          )}
+            )}
+          </div>
 
           {/* Bottom line: Live Hand Rank / Status + Privacy Peek Button */}
           <div className="flex items-center justify-between gap-1.5">
@@ -1485,6 +1563,9 @@ export function PokerTable({
           </div>
         </div>
       )}
+
+      {/* Personal Ice Heart Snipe Success Mini Toast (Official Ranked ONLY, 2.5s auto-dismiss) */}
+      <IceHeartSuccessToast visible={isOfficialRankedPlaying && showIceHeartSuccessToast} />
 
       {/* Interactive Hand Rankings Modal Overlay (does not unmount table or disrupt Realtime) */}
       <HandRankingsModal

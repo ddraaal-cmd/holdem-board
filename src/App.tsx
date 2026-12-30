@@ -23,6 +23,7 @@ export function App() {
     myBadges,
     myBadgeProgress,
     myRankedStanding,
+    myIceHeartStatus,
     roomPlayerMetaByUserId,
     activeRankedRoom,
     rankedQueue,
@@ -230,6 +231,7 @@ export function App() {
         players={players}
         holeCardsByPlayerId={holeCardsByPlayerId}
         currentSettlement={currentSettlement}
+        myIceHeartStatus={myIceHeartStatus}
         roomPlayerMetaByUserId={roomPlayerMetaByUserId}
         serverClockOffsetMs={serverClockOffsetMs}
         isSettlingOnline={isSettlingOnline}

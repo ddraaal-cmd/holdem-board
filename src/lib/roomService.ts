@@ -8,6 +8,7 @@ import type {
   HandSettlementRecord,
   LeaderboardEntry,
   LeaderboardResponse,
+  MyIceHeartStatus,
   MyRankedStanding,
   Player,
   PlayerHoleCards,
@@ -1226,6 +1227,53 @@ export async function fetchMyRankedStanding(): Promise<MyRankedStanding | null> 
     my_rank: myRank !== null && myRank >= 1 ? Math.floor(myRank) : null,
     total_ranked_players: Math.max(0, toInt(raw.total_ranked_players, 0)),
     top_percent: topPercent !== null ? topPercent : null,
+  };
+}
+
+export async function fetchMyIceHeartStatus(roomId: string): Promise<MyIceHeartStatus> {
+  const empty: MyIceHeartStatus = {
+    consecutive_preflop_folds: 0,
+    ice_heart_snipe_count: 0,
+    is_armed: false,
+  };
+
+  if (!roomId) return empty;
+  const client = requireClient();
+  const { data: sessionData } = await client.auth.getSession();
+  if (!sessionData.session?.user?.id) {
+    return empty;
+  }
+
+  const { data, error } = await client.rpc('get_my_ice_heart_status', {
+    p_room_id: roomId,
+  });
+
+  if (error || !data) {
+    return empty;
+  }
+
+  const raw = data as {
+    consecutive_preflop_folds?: unknown;
+    ice_heart_snipe_count?: unknown;
+    is_armed?: unknown;
+  };
+
+  const toNonNegInt = (v: unknown): number => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+  };
+
+  const consecutivePreflopFolds = toNonNegInt(raw.consecutive_preflop_folds);
+  const snipeCount = toNonNegInt(raw.ice_heart_snipe_count);
+  const isArmed =
+    typeof raw.is_armed === 'boolean'
+      ? raw.is_armed
+      : consecutivePreflopFolds >= 3 && snipeCount === 0;
+
+  return {
+    consecutive_preflop_folds: consecutivePreflopFolds,
+    ice_heart_snipe_count: snipeCount,
+    is_armed: isArmed,
   };
 }
 

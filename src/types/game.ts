@@ -220,6 +220,12 @@ export interface MyRankedStanding {
   top_percent: number | null;
 }
 
+export interface MyIceHeartStatus {
+  consecutive_preflop_folds: number;
+  ice_heart_snipe_count: number;
+  is_armed: boolean;
+}
+
 export interface MatchLpPlayerSettlement {
   player_id: string;
   user_id: string | null;

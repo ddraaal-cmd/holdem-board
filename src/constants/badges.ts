@@ -881,6 +881,50 @@ export function advanceIceHeartSniperState(
   };
 }
 
+export interface IceHeartStatusSnapshot {
+  consecutive_preflop_folds: number;
+  ice_heart_snipe_count: number;
+  is_armed: boolean;
+}
+
+export type IceHeartHudTransitionEvent = 'none' | 'armed' | 'snipe_success' | 'disarmed_fade';
+
+/**
+ * Classifies UI feedback transitions for the personal '❄️ 저격 장전' HUD:
+ * - Only active in Official Ranked playing rooms.
+ * - Initial hydration (`prev === null`, e.g., mount / F5 reconnect) NEVER fires a false snipe toast.
+ * - BB Walk (`is_armed: true -> true`) returns `'none'` so the pill stays steady without flickering.
+ * - `is_armed: false -> true` returns `'armed'` (triggers gentle one-shot pulse).
+ * - `is_armed: true` -> `snipe_count` increased returns `'snipe_success'` (2.5s toast + hide pill).
+ * - `is_armed: true -> false` with unchanged `snipe_count` returns `'disarmed_fade'` (silent fade-out).
+ */
+export function resolveIceHeartHudTransition(
+  prev: IceHeartStatusSnapshot | null,
+  next: IceHeartStatusSnapshot | null,
+  isOfficialRankedPlaying: boolean,
+): IceHeartHudTransitionEvent {
+  if (!isOfficialRankedPlaying || !next) return 'none';
+  if (!prev) return 'none';
+
+  if (!prev.is_armed && next.is_armed) {
+    return 'armed';
+  }
+
+  if (prev.is_armed && next.ice_heart_snipe_count > prev.ice_heart_snipe_count) {
+    return 'snipe_success';
+  }
+
+  if (
+    prev.is_armed &&
+    !next.is_armed &&
+    next.ice_heart_snipe_count === prev.ice_heart_snipe_count
+  ) {
+    return 'disarmed_fade';
+  }
+
+  return 'none';
+}
+
 export interface WeeklyCountdownInfo {
   days: number;
   hours: number;

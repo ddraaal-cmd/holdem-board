@@ -5,6 +5,7 @@ import type {
   ActiveRankedRoomInfo,
   GameMode,
   HandSettlementRecord,
+  MyIceHeartStatus,
   MyRankedStanding,
   Player,
   PlayerHoleCards,
@@ -46,6 +47,7 @@ import {
   fetchHandSettlement,
   fetchMyBadgeProgress,
   fetchMyBadges,
+  fetchMyIceHeartStatus,
   fetchMyProfile,
   fetchMyRankedStanding,
   fetchRoomPlayerPublicMeta,
@@ -141,6 +143,7 @@ export function useHoldemRoom() {
   const [myBadges, setMyBadges] = useState<UserBadge[]>([]);
   const [myBadgeProgress, setMyBadgeProgress] = useState<UserBadgeProgress[]>([]);
   const [myRankedStanding, setMyRankedStanding] = useState<MyRankedStanding | null>(null);
+  const [myIceHeartStatus, setMyIceHeartStatus] = useState<MyIceHeartStatus | null>(null);
   const [roomPlayerMetaByUserId, setRoomPlayerMetaByUserId] = useState<
     Record<string, RoomPlayerPublicMeta>
   >({});
@@ -196,6 +199,8 @@ export function useHoldemRoom() {
   } | null>(null);
   const timeoutGuardKeyRef = useRef<string | null>(null);
   const autoNextHandGuardRef = useRef<string | null>(null);
+  const iceHeartRoomIdRef = useRef<string | null>(null);
+  const iceHeartReqSeqRef = useRef<number>(0);
   const holeLoadedHandRef = useRef<{ handKey: string; hasMyCards: boolean }>({
     handKey: '',
     hasMyCards: false,
@@ -848,6 +853,85 @@ export function useHoldemRoom() {
     room?.hand_number,
     room?.street,
     room?.updated_at,
+    syncTick,
+  ]);
+
+  const settlementSyncKey = currentSettlement
+    ? `${currentSettlement.room_id}:${currentSettlement.hand_number}`
+    : null;
+
+  // Official Ranked ONLY: sync personal Ice Heart sniper status via Zero-Trust RPC
+  // on table mount / reconnect and immediately after each hand settlement completes.
+  // Never clears mid-hand so BB Walk preserves `❄️ 저격 장전` without flickering.
+  useEffect(() => {
+    let active = true;
+
+    const isOfficialRankedPlaying = Boolean(
+      room &&
+        userId &&
+        room.game_mode === 'online' &&
+        room.is_ranked === true &&
+        room.status === 'playing',
+    );
+
+    if (!isOfficialRankedPlaying || !room) {
+      iceHeartRoomIdRef.current = null;
+      setMyIceHeartStatus(null);
+      return;
+    }
+
+    const targetRoomId = room.id;
+    if (iceHeartRoomIdRef.current !== targetRoomId) {
+      iceHeartRoomIdRef.current = targetRoomId;
+      setMyIceHeartStatus(null);
+    }
+
+    const reqSeq = ++iceHeartReqSeqRef.current;
+
+    async function syncIceHeartStatus() {
+      try {
+        const status = await fetchMyIceHeartStatus(targetRoomId);
+        if (!active || iceHeartReqSeqRef.current !== reqSeq) return;
+
+        const latestRoom = roomRef.current;
+        if (
+          !latestRoom ||
+          latestRoom.id !== targetRoomId ||
+          latestRoom.game_mode !== 'online' ||
+          !latestRoom.is_ranked ||
+          latestRoom.status !== 'playing'
+        ) {
+          return;
+        }
+
+        setMyIceHeartStatus((prev) => {
+          if (
+            prev &&
+            prev.consecutive_preflop_folds === status.consecutive_preflop_folds &&
+            prev.ice_heart_snipe_count === status.ice_heart_snipe_count &&
+            prev.is_armed === status.is_armed
+          ) {
+            return prev;
+          }
+          return status;
+        });
+      } catch (err) {
+        console.error('Failed to fetch personal Ice Heart status:', err);
+      }
+    }
+
+    void syncIceHeartStatus();
+    return () => {
+      active = false;
+    };
+  }, [
+    room?.id,
+    room?.game_mode,
+    room?.is_ranked,
+    room?.status,
+    room?.hand_number,
+    settlementSyncKey,
+    userId,
     syncTick,
   ]);
 
@@ -1885,11 +1969,13 @@ export function useHoldemRoom() {
 
     // Clear ONLY the 1-second reconnect key; preserve holdem_ui_prefs (4-color deck, timer sound)
     clearStoredSession();
+    iceHeartRoomIdRef.current = null;
     setRoom(null);
     setPlayers([]);
     setHoleCardsByPlayerId({});
     setCurrentSettlement(null);
     setSettlementLoadedKey(null);
+    setMyIceHeartStatus(null);
     void refreshMyProfile();
   }, [userId, refreshMyProfile]);
 
@@ -1904,6 +1990,7 @@ export function useHoldemRoom() {
     myBadges,
     myBadgeProgress,
     myRankedStanding,
+    myIceHeartStatus,
     roomPlayerMetaByUserId,
     activeRankedRoom,
     rankedQueue,
