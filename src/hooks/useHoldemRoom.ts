@@ -1305,6 +1305,7 @@ export function useHoldemRoom() {
         latestRoom.status !== 'playing' ||
         latestRoom.street !== room.street ||
         latestRoom.hand_number !== room.hand_number ||
+        latestRoom.version !== room.version ||
         latestRoom.current_turn_seat !== activeBot.seat_index
       ) {
         return;
@@ -1316,6 +1317,7 @@ export function useHoldemRoom() {
         activeBot.id,
         latestRoom.hand_number,
         latestRoom.street,
+        latestRoom.version,
       )
         .then((res) => {
           if (res.status === 'ACTED') {

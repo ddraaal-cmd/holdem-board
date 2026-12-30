@@ -164,6 +164,8 @@ export const BOT_POSTFLOP_MIN_DELAY_MS = 1800;
 export const BOT_FAST_FOLD_THRESHOLD_MS = 1800;
 export const BOT_CHAIN_BREAK_MIN_DELAY_MS = 1900;
 export const BOT_PREFLOP_FAST_FOLD_PROB = 0.22;
+export const BOT_FAILOVER_SECOND_HUMAN_OFFSET_MS = 1500;
+export const BOT_FAILOVER_THIRD_PLUS_HUMAN_OFFSET_MS = 3000;
 
 export interface HumanizedBotDelayInput {
   street: Street;
@@ -292,7 +294,11 @@ export function getHumanizedBotDelayMs(input: HumanizedBotDelayInput): number {
   baseDelay = Math.max(BOT_ABSOLUTE_MIN_DELAY_MS, baseDelay);
 
   const failoverOffset =
-    input.executorRank > 0 ? 1800 + (input.executorRank - 1) * 900 : 0;
+    input.executorRank <= 0
+      ? 0
+      : input.executorRank === 1
+        ? BOT_FAILOVER_SECOND_HUMAN_OFFSET_MS
+        : BOT_FAILOVER_THIRD_PLUS_HUMAN_OFFSET_MS;
 
   const rawTotal = baseDelay + failoverOffset;
 

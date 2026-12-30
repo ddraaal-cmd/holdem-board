@@ -759,6 +759,7 @@ export async function executeBotTurn(
   expectedTurnPlayerId: string,
   expectedHandNumber: number,
   expectedStreet: Street,
+  expectedVersion?: number,
 ): Promise<{ status: string; action?: string; reason?: string }> {
   const client = requireClient();
   const { data, error } = await client.rpc('execute_bot_turn', {
@@ -766,6 +767,7 @@ export async function executeBotTurn(
     p_expected_turn_player_id: expectedTurnPlayerId,
     p_expected_hand_number: expectedHandNumber,
     p_expected_street: expectedStreet,
+    p_expected_version: expectedVersion ?? null,
   });
 
   if (error) {

@@ -193,8 +193,19 @@ describe('Step 3-6: Ranked AI Bot Engine, Failover & Zero-AI Exposure Helpers', 
     expect(tankMin).toBe(3800);
     expect(tankMax).toBeLessThanOrEqual(5500);
 
-    // 6. Failover offset + strict timeout cap (never drops below 1,100ms absolute floor!)
-    const backupDelay = getHumanizedBotDelayMs({
+    // 6. Multi-human staggered failover offsets (+0ms / +1.5s / +3.0s) + strict timeout cap
+    const primaryDelay = getHumanizedBotDelayMs({
+      street: 'preflop',
+      facingBet: 10,
+      actorChips: 1000,
+      pot: 15,
+      hasPreflopRaise: false,
+      executorRank: 0,
+      rhythmRng: () => 0.5,
+      rng: () => 0,
+      bufferRng: () => 0,
+    });
+    const backupSecondDelay = getHumanizedBotDelayMs({
       street: 'preflop',
       facingBet: 10,
       actorChips: 1000,
@@ -205,7 +216,32 @@ describe('Step 3-6: Ranked AI Bot Engine, Failover & Zero-AI Exposure Helpers', 
       rng: () => 0,
       bufferRng: () => 0,
     });
-    expect(backupDelay).toBe(2000 + 1800);
+    const backupThirdDelay = getHumanizedBotDelayMs({
+      street: 'preflop',
+      facingBet: 10,
+      actorChips: 1000,
+      pot: 15,
+      hasPreflopRaise: false,
+      executorRank: 2,
+      rhythmRng: () => 0.5,
+      rng: () => 0,
+      bufferRng: () => 0,
+    });
+    const backupFourthDelay = getHumanizedBotDelayMs({
+      street: 'preflop',
+      facingBet: 10,
+      actorChips: 1000,
+      pot: 15,
+      hasPreflopRaise: false,
+      executorRank: 3,
+      rhythmRng: () => 0.5,
+      rng: () => 0,
+      bufferRng: () => 0,
+    });
+    expect(primaryDelay).toBe(2000);
+    expect(backupSecondDelay).toBe(2000 + 1500);
+    expect(backupThirdDelay).toBe(2000 + 3000);
+    expect(backupFourthDelay).toBe(2000 + 3000);
 
     const tightDeadline = getHumanizedBotDelayMs({
       street: 'river',
