@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Award, Calendar, Check, Crown, Eye, Lock, Sparkles, X } from 'lucide-react';
+import { Award, Calendar, Check, Crown, Eye, HelpCircle, Lock, Sparkles, X } from 'lucide-react';
 import {
   type BadgeRarity,
   formatBadgeCollectionCount,
@@ -12,6 +12,7 @@ import {
 import type { PlayerProfile, UserBadge, UserBadgeProgress } from '../types/game';
 import { BadgeIcon } from './BadgeMiniPill';
 import { TierEmblem } from './TierEmblem';
+import { TierGuideModal, TierProgressBar } from './TierGuideModal';
 
 interface BadgeCollectionModalProps {
   isOpen: boolean;
@@ -37,16 +38,21 @@ export function BadgeCollectionModal({
   const [filter, setFilter] = useState<RarityFilter>('all');
   const [busyBadgeId, setBusyBadgeId] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [isTierGuideOpen, setIsTierGuideOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setFeedbackError(null);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || isTierGuideOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, isTierGuideOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -120,7 +126,17 @@ export function BadgeCollectionModal({
         <div className="shrink-0 px-4 pt-4 pb-3 border-b border-slate-800/90 bg-gradient-to-b from-slate-900 to-[#091521] space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <TierEmblem lp={myLp} size="md" />
+              <button
+                type="button"
+                onClick={() => setIsTierGuideOpen(true)}
+                title="트럼프 티어 LP 기준표 보기"
+                className="relative group focus:outline-none active:scale-95 touch-manipulation shrink-0"
+              >
+                <TierEmblem lp={myLp} size="md" />
+                <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-slate-900 border border-amber-400/70 text-amber-300 flex items-center justify-center shadow">
+                  <HelpCircle className="w-2.5 h-2.5" />
+                </span>
+              </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <h2
@@ -139,6 +155,14 @@ export function BadgeCollectionModal({
                   </span>
                   <span className="text-slate-500">·</span>
                   <span>{tier.title}</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsTierGuideOpen(true)}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-md bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-[9.5px] font-bold text-amber-200 active:scale-95 touch-manipulation transition"
+                  >
+                    <HelpCircle className="w-2.5 h-2.5 text-amber-300" />
+                    <span>티어표</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -152,6 +176,9 @@ export function BadgeCollectionModal({
               <X className="w-4 h-4" />
             </button>
           </div>
+
+          {/* Next-Tier LP Promotion Gauge */}
+          <TierProgressBar lp={myLp} />
 
           {/* Phase 4 Ready: AI God-Eye Accumulated Ticket Bar */}
           <div className="rounded-2xl bg-gradient-to-r from-indigo-950/75 via-slate-900 to-amber-950/50 border border-indigo-400/45 px-3 py-2 flex items-center justify-between gap-2">
@@ -432,6 +459,13 @@ export function BadgeCollectionModal({
           </div>
         </div>
       </div>
+
+      {/* Trump Card Tier LP Reference Modal */}
+      <TierGuideModal
+        isOpen={isTierGuideOpen}
+        currentLp={myLp}
+        onClose={() => setIsTierGuideOpen(false)}
+      />
     </div>
   );
 }

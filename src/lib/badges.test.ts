@@ -6,9 +6,11 @@ import {
   formatBadgePopoverRecord,
   getNextWeeklySettlementCountdown,
   getTierFromLp,
+  getTierProgress,
   isTopHalfFinish,
   isWeeklyBadgeActive,
   OFFICIAL_BADGES,
+  TIER_BANDS,
 } from '../constants/badges';
 import { evaluateHand } from './poker';
 import {
@@ -69,6 +71,20 @@ describe('Step 3-5 Final: 18 Official Badges, Trump Card Tiers & Formatting', ()
     expect(getTierFromLp(1599).key).toBe('ace');
     expect(getTierFromLp(1600).key).toBe('royal');
     expect(getTierFromLp(2450).key).toBe('royal');
+
+    // Verify TIER_BANDS single source of truth & getTierProgress promotion math
+    expect(TIER_BANDS).toHaveLength(6);
+    const p1055 = getTierProgress(1055);
+    expect(p1055.currentTier.key).toBe('jack');
+    expect(p1055.nextTier?.key).toBe('queen');
+    expect(p1055.lpToNext).toBe(45);
+    expect(p1055.progressPercent).toBe(70);
+    expect(p1055.label).toBe('다음 티어 Q (1,100 LP)까지 45 LP');
+
+    const pRoyal = getTierProgress(1720);
+    expect(pRoyal.isMaxTier).toBe(true);
+    expect(pRoyal.progressPercent).toBe(100);
+    expect(pRoyal.label).toBe('최고 티어 달성 · ♛ Royal');
   });
 
   it('formats compressed table mini labels for all 4 display modes', () => {

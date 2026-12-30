@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Coins,
   Eye,
+  HelpCircle,
   LogIn,
   Pencil,
   PlusCircle,
@@ -33,6 +34,7 @@ import { LeaderboardModal } from './LeaderboardModal';
 import { NicknameEditModal } from './NicknameEditModal';
 import { RankedQueueModal } from './RankedQueueModal';
 import { TierEmblem } from './TierEmblem';
+import { TierGuideModal, TierProgressBar } from './TierGuideModal';
 
 interface EntryScreenProps {
   initialRoomCode: string;
@@ -96,6 +98,7 @@ export function EntryScreen({
   const [isNicknameModalOpen, setIsNicknameModalOpen] = useState(false);
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
   const [isBadgeCollectionOpen, setIsBadgeCollectionOpen] = useState(false);
+  const [isTierGuideOpen, setIsTierGuideOpen] = useState(false);
   const [nicknameContextHint, setNicknameContextHint] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
@@ -210,11 +213,21 @@ export function EntryScreen({
         </div>
       </header>
 
-      {/* Top Profile Bar: TierEmblem, Nickname (+ Edit), Exact LP, Tickets & Quick Nav */}
+      {/* Top Profile Bar: Clickable TierEmblem (+ Guide), Nickname, Exact LP, Promotion Gauge & Quick Nav */}
       <section className="rounded-2xl bg-slate-900/90 border border-amber-500/35 px-3 py-2.5 space-y-2 shadow-md shadow-black/40">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <TierEmblem lp={myProfile?.lp ?? 1000} size="sm" />
+            <button
+              type="button"
+              onClick={() => setIsTierGuideOpen(true)}
+              title="트럼프 티어 LP 기준표 보기"
+              className="relative focus:outline-none active:scale-95 touch-manipulation shrink-0"
+            >
+              <TierEmblem lp={myProfile?.lp ?? 1000} size="sm" />
+              <span className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-slate-950 border border-amber-400/75 text-amber-300 flex items-center justify-center shadow">
+                <HelpCircle className="w-2.5 h-2.5" />
+              </span>
+            </button>
 
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -268,6 +281,9 @@ export function EntryScreen({
             </div>
           </div>
         </div>
+
+        {/* Next-Tier Promotion Gauge right below LP */}
+        <TierProgressBar lp={myProfile?.lp ?? 1000} />
 
         {/* Quick Access Buttons: Top 100 Leaderboard & Official Badge Collection (18) */}
         <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800/80">
@@ -695,6 +711,13 @@ export function EntryScreen({
         serverClockOffsetMs={serverClockOffsetMs}
         onEquipBadge={onEquipBadge}
         onClose={() => setIsBadgeCollectionOpen(false)}
+      />
+
+      {/* Trump Card Tier LP Reference Modal */}
+      <TierGuideModal
+        isOpen={isTierGuideOpen}
+        currentLp={myProfile?.lp ?? 1000}
+        onClose={() => setIsTierGuideOpen(false)}
       />
     </div>
   );

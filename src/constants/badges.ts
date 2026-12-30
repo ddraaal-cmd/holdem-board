@@ -310,29 +310,144 @@ export type TierKey = 'ten' | 'jack' | 'queen' | 'king' | 'ace' | 'royal';
 export interface TierInfo {
   key: TierKey;
   rankSymbol: string;
+  shortName: string;
   title: string;
   subtitle: string;
   minLp: number;
   maxLp: number | null;
+  rangeLabel: string;
+  note?: string;
+  barFillClass: string;
 }
 
+/**
+ * Single Source of Truth for all Trump Card Tier emblems, guide modal rows, and promotion gauge.
+ */
 export const TIER_BANDS: readonly TierInfo[] = [
-  { key: 'ten', rankSymbol: '10', title: '10 티어', subtitle: '다크 슬레이트', minLp: 0, maxLp: 949 },
-  { key: 'jack', rankSymbol: 'J', title: 'J 티어', subtitle: '브론즈 메탈', minLp: 950, maxLp: 1099 },
-  { key: 'queen', rankSymbol: 'Q', title: 'Q 티어', subtitle: '실버 글로우', minLp: 1100, maxLp: 1249 },
-  { key: 'king', rankSymbol: 'K', title: 'K 티어', subtitle: '샴페인 골드', minLp: 1250, maxLp: 1399 },
-  { key: 'ace', rankSymbol: 'A', title: 'A 티어', subtitle: '크림슨 루비', minLp: 1400, maxLp: 1599 },
-  { key: 'royal', rankSymbol: '♛', title: 'Royal 티어', subtitle: '골드 프리즘', minLp: 1600, maxLp: null },
+  {
+    key: 'ten',
+    rankSymbol: '10',
+    shortName: '10',
+    title: '10 티어',
+    subtitle: '다크 슬레이트',
+    minLp: 0,
+    maxLp: 949,
+    rangeLabel: '949 LP 이하',
+    barFillClass: 'bg-gradient-to-r from-slate-500 to-slate-300',
+  },
+  {
+    key: 'jack',
+    rankSymbol: 'J',
+    shortName: 'J',
+    title: 'J 티어',
+    subtitle: '브론즈 메탈',
+    minLp: 950,
+    maxLp: 1099,
+    rangeLabel: '950 ~ 1,099 LP',
+    note: '시작 1,000 LP 기본',
+    barFillClass: 'bg-gradient-to-r from-amber-700 via-orange-500 to-amber-300',
+  },
+  {
+    key: 'queen',
+    rankSymbol: 'Q',
+    shortName: 'Q',
+    title: 'Q 티어',
+    subtitle: '실버 글로우',
+    minLp: 1100,
+    maxLp: 1249,
+    rangeLabel: '1,100 ~ 1,249 LP',
+    note: '주간 Top 100 최소 조건',
+    barFillClass: 'bg-gradient-to-r from-slate-300 via-sky-200 to-white',
+  },
+  {
+    key: 'king',
+    rankSymbol: 'K',
+    shortName: 'K',
+    title: 'K 티어',
+    subtitle: '샴페인 골드',
+    minLp: 1250,
+    maxLp: 1399,
+    rangeLabel: '1,250 ~ 1,399 LP',
+    barFillClass: 'bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-200',
+  },
+  {
+    key: 'ace',
+    rankSymbol: 'A',
+    shortName: 'A',
+    title: 'A 티어',
+    subtitle: '크림슨 루비',
+    minLp: 1400,
+    maxLp: 1599,
+    rangeLabel: '1,400 ~ 1,599 LP',
+    barFillClass: 'bg-gradient-to-r from-rose-600 via-rose-400 to-pink-300',
+  },
+  {
+    key: 'royal',
+    rankSymbol: '♛',
+    shortName: '♛ Royal',
+    title: 'Royal 티어',
+    subtitle: '골드 프리즘',
+    minLp: 1600,
+    maxLp: null,
+    rangeLabel: '1,600 LP 이상',
+    barFillClass: 'bg-gradient-to-r from-amber-400 via-fuchsia-400 to-sky-400',
+  },
 ] as const;
 
 export function getTierFromLp(lp: number): TierInfo {
   const safeLp = Number.isFinite(lp) ? Math.max(0, Math.floor(lp)) : 1000;
-  if (safeLp >= 1600) return TIER_BANDS[5];
-  if (safeLp >= 1400) return TIER_BANDS[4];
-  if (safeLp >= 1250) return TIER_BANDS[3];
-  if (safeLp >= 1100) return TIER_BANDS[2];
-  if (safeLp >= 950) return TIER_BANDS[1];
+  for (let i = TIER_BANDS.length - 1; i >= 0; i--) {
+    if (safeLp >= TIER_BANDS[i].minLp) {
+      return TIER_BANDS[i];
+    }
+  }
   return TIER_BANDS[0];
+}
+
+export interface TierProgressInfo {
+  safeLp: number;
+  currentTier: TierInfo;
+  nextTier: TierInfo | null;
+  lpToNext: number;
+  progressPercent: number;
+  isMaxTier: boolean;
+  label: string;
+}
+
+export function getTierProgress(lp: number): TierProgressInfo {
+  const safeLp = Number.isFinite(lp) ? Math.max(0, Math.floor(lp)) : 1000;
+  const currentTier = getTierFromLp(safeLp);
+  const currentIndex = TIER_BANDS.findIndex((t) => t.key === currentTier.key);
+  const nextTier = currentIndex >= 0 && currentIndex < TIER_BANDS.length - 1
+    ? TIER_BANDS[currentIndex + 1]
+    : null;
+
+  if (!nextTier) {
+    return {
+      safeLp,
+      currentTier,
+      nextTier: null,
+      lpToNext: 0,
+      progressPercent: 100,
+      isMaxTier: true,
+      label: '최고 티어 달성 · ♛ Royal',
+    };
+  }
+
+  const span = Math.max(1, nextTier.minLp - currentTier.minLp);
+  const gained = Math.max(0, safeLp - currentTier.minLp);
+  const lpToNext = Math.max(0, nextTier.minLp - safeLp);
+  const progressPercent = Math.min(100, Math.max(0, Math.round((gained / span) * 100)));
+
+  return {
+    safeLp,
+    currentTier,
+    nextTier,
+    lpToNext,
+    progressPercent,
+    isMaxTier: false,
+    label: `다음 티어 ${nextTier.shortName} (${nextTier.minLp.toLocaleString()} LP)까지 ${lpToNext.toLocaleString()} LP`,
+  };
 }
 
 export interface BadgeMetadata {
