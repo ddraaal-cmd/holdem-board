@@ -47,7 +47,7 @@ import {
 import { ActionPanel, type TurnTimerState } from './ActionPanel';
 import { BadgeMiniPill } from './BadgeMiniPill';
 import { HandRankingsModal } from './HandRankingsModal';
-import { IceHeartArmedPill, IceHeartSuccessToast } from './IceHeartHud';
+import { IceHeartArmedPill } from './IceHeartHud';
 import { OnlineShowdownPanel } from './OnlineShowdownPanel';
 import { PlayerBadgePopover } from './PlayerBadgePopover';
 import { PlayingCard, type PlayingCardHighlight } from './PlayingCard';
@@ -116,17 +116,11 @@ export function PokerTable({
   const [selectedPotIndex, setSelectedPotIndex] = useState(0);
   const [timerTickNowMs, setTimerTickNowMs] = useState<number>(() => Date.now());
   const [iceHeartPulseNonce, setIceHeartPulseNonce] = useState(0);
-  const [showIceHeartSuccessToast, setShowIceHeartSuccessToast] = useState(false);
   const lastBeepKeyRef = useRef<string | null>(null);
-  const prevSnipeCountRef = useRef<{ roomId: string; count: number | null }>({
-    roomId: '',
-    count: null,
-  });
   const prevArmedRef = useRef<{ roomId: string; isArmed: boolean | null }>({
     roomId: '',
     isArmed: null,
   });
-  const toastTimerRef = useRef<number | null>(null);
 
   // Reset per-hand UI state when moving to a new hand
   useEffect(() => {
@@ -138,33 +132,23 @@ export function PokerTable({
     room.game_mode === 'online' && room.is_ranked === true && room.status === 'playing';
   const isMyIceHeartArmed = isOfficialRankedPlaying && Boolean(myIceHeartStatus?.is_armed);
 
-  // Clear refs & active toast ONLY when switching to a different room or leaving ranked play
+  // Reset arming pulse tracker when switching rooms or leaving ranked play
   useEffect(() => {
-    prevSnipeCountRef.current = { roomId: room.id, count: null };
     prevArmedRef.current = { roomId: room.id, isArmed: null };
-    setShowIceHeartSuccessToast(false);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
   }, [room.id, isOfficialRankedPlaying]);
 
-  // Ref-based Ice Heart snipe & arming detection (zero stale closure risk, F5 hydration-safe):
-  // Fires 3s celebration toast whenever `ice_heart_snipe_count` strictly increases (`nextCount > prevCount`).
-  // Toast timer is owned strictly by `toastTimerRef` so subsequent hand changes NEVER interrupt it.
+  // Ref-based Ice Heart arming pulse detection (toast is owned globally via document.body Portal in App.tsx)
   useEffect(() => {
     if (!isOfficialRankedPlaying || !myIceHeartStatus) return;
 
-    const isSameRoom = prevSnipeCountRef.current.roomId === room.id;
-    const prevCount = isSameRoom ? prevSnipeCountRef.current.count : null;
     const prevArmed =
       prevArmedRef.current.roomId === room.id ? prevArmedRef.current.isArmed : null;
 
     const prevSnapshot =
-      prevCount !== null && prevArmed !== null
+      prevArmed !== null
         ? {
             consecutive_preflop_folds: prevArmed ? 3 : 0,
-            ice_heart_snipe_count: prevCount,
+            ice_heart_snipe_count: myIceHeartStatus.ice_heart_snipe_count,
             is_armed: prevArmed,
           }
         : null;
@@ -175,37 +159,15 @@ export function PokerTable({
       isOfficialRankedPlaying,
     );
 
-    if (event === 'snipe_success') {
-      setShowIceHeartSuccessToast(true);
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-      toastTimerRef.current = window.setTimeout(() => {
-        setShowIceHeartSuccessToast(false);
-        toastTimerRef.current = null;
-      }, 3000);
-    } else if (event === 'armed') {
+    if (event === 'armed') {
       setIceHeartPulseNonce((n) => n + 1);
     }
 
-    prevSnipeCountRef.current = {
-      roomId: room.id,
-      count: myIceHeartStatus.ice_heart_snipe_count,
-    };
     prevArmedRef.current = {
       roomId: room.id,
       isArmed: myIceHeartStatus.is_armed,
     };
   }, [room.id, isOfficialRankedPlaying, myIceHeartStatus]);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = null;
-      }
-    };
-  }, []);
 
   const toggleDeckColorMode = () => {
     setDeckColorMode((prev) => {
@@ -1620,9 +1582,6 @@ export function PokerTable({
           </div>
         </div>
       )}
-
-      {/* Personal Ice Heart Snipe Success Mini Toast (top-level container, z-[75], decoupled from is_armed, 3s + fade-out) */}
-      <IceHeartSuccessToast visible={showIceHeartSuccessToast} />
 
       {/* Interactive Hand Rankings Modal Overlay (does not unmount table or disrupt Realtime) */}
       <HandRankingsModal

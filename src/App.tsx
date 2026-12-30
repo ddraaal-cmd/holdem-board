@@ -9,6 +9,7 @@ import {
 } from './components/AccountLinkModal';
 import { EntryScreen } from './components/EntryScreen';
 import { FinalStandings } from './components/FinalStandings';
+import { IceHeartSuccessToast } from './components/IceHeartHud';
 import { PokerTable } from './components/PokerTable';
 import { WaitingLobby } from './components/WaitingLobby';
 import { useHoldemRoom } from './hooks/useHoldemRoom';
@@ -24,6 +25,7 @@ export function App() {
     myBadgeProgress,
     myRankedStanding,
     myIceHeartStatus,
+    showIceHeartSuccessToast,
     roomPlayerMetaByUserId,
     activeRankedRoom,
     rankedCooldownUntil,
@@ -102,6 +104,9 @@ export function App() {
 
   const globalAuthOverlays = (
     <>
+      {/* Global Top-Layer Portal Ice Heart Snipe Success Toast (z-[9999], survives is_armed=false & FinalStandings) */}
+      <IceHeartSuccessToast visible={showIceHeartSuccessToast} />
+
       {/* Celebratory Auth / Promotion Toast */}
       {authToast && (
         <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-1.5rem)] max-w-md pointer-events-auto">

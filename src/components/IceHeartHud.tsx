@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 interface IceHeartArmedPillProps {
   /** Strictly true ONLY in Official Ranked playing rooms when server reports `is_armed === true` */
@@ -135,13 +136,13 @@ export function IceHeartSuccessToast({ visible }: IceHeartSuccessToastProps) {
     return () => window.clearTimeout(fadeTimer);
   }, [visible, isRendered]);
 
-  if (!isRendered) return null;
+  if (!isRendered || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
       role="status"
       aria-live="polite"
-      className="fixed top-12 left-1/2 -translate-x-1/2 z-[75] pointer-events-none w-[calc(100%-1.5rem)] max-w-sm flex justify-center"
+      className="fixed top-16 left-1/2 -translate-x-1/2 z-[9999] pointer-events-none w-[calc(100%-1.5rem)] max-w-sm flex justify-center"
     >
       <div
         className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-cyan-950/95 via-sky-950/95 to-teal-950/95 backdrop-blur-md border border-cyan-300/70 text-[11px] sm:text-xs font-extrabold text-cyan-100 shadow-2xl shadow-cyan-950/80 text-center transition-all duration-300 ${
@@ -153,6 +154,7 @@ export function IceHeartSuccessToast({ visible }: IceHeartSuccessToastProps) {
         <span aria-hidden="true">❄️</span>
         <span>얼음심장 저격 성공! 순방 시 훈장 인정</span>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -33,11 +33,28 @@ interface DbPlayer {
   nickname: string;
   seat_index: number;
   chips: number;
+  hand_start_chips: number;
   total_hand_bet: number;
   is_folded: boolean;
   is_all_in: boolean;
+  has_acted: boolean;
   is_eliminated: boolean;
+  is_forfeited: boolean;
   is_bot: boolean;
+}
+
+interface DbRoomMatchStatsRow {
+  player_id: string;
+  consecutive_preflop_folds: number | null;
+  ice_heart_snipe_count: number | null;
+  last_ice_heart_hand: number | null;
+  stats: Record<string, unknown> | null;
+}
+
+interface IceHeartStatusPayload {
+  consecutive_preflop_folds: number;
+  ice_heart_snipe_count: number;
+  is_armed: boolean;
 }
 
 interface DbHoleCardRow {
@@ -311,7 +328,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const { data: playersData, error: playersError } = await adminClient
       .from('players')
       .select(
-        'id, room_id, user_id, nickname, seat_index, chips, total_hand_bet, is_folded, is_all_in, is_eliminated, is_bot',
+        'id, room_id, user_id, nickname, seat_index, chips, hand_start_chips, total_hand_bet, is_folded, is_all_in, has_acted, is_eliminated, is_forfeited, is_bot',
       )
       .eq('room_id', roomId)
       .order('seat_index', { ascending: true });
@@ -578,6 +595,188 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     // ------------------------------------------------------------------------
+    // Official Ranked Ice Heart Sniper Tracking (Direct DB Column Persistence)
+    //   Runs BEFORE `settle_online_hand` so that even on the final hand of a
+    //   match, `settle_ranked_room_lp` immediately sees `ice_heart_snipe_count >= 1`.
+    //   - Checks `prevConsec >= 3` STRICTLY BEFORE resetting to 0.
+    //   - Credits BOTH Showdown wins AND Fold-wins (incl. preflop raise fold-win).
+    //   - Excludes pure preflop BB Walk (preserves streak, never awards snipe).
+    //   - Per-hand idempotency via `last_ice_heart_hand` prevents double increments.
+    // ------------------------------------------------------------------------
+    let myIceHeartStatusForCaller: IceHeartStatusPayload | null = null;
+
+    if (room.is_ranked) {
+      const rankedHumans = players.filter(
+        (p) =>
+          !p.is_bot &&
+          Boolean(p.user_id) &&
+          !p.is_eliminated &&
+          !p.is_forfeited &&
+          (p.hand_start_chips > 0 || p.total_hand_bet > 0 || p.chips > 0),
+      );
+
+      if (rankedHumans.length > 0) {
+        const humanIds = rankedHumans.map((p) => p.id);
+        const { data: rmsRowsData, error: rmsFetchError } = await adminClient
+          .from('room_match_stats')
+          .select(
+            'player_id, consecutive_preflop_folds, ice_heart_snipe_count, last_ice_heart_hand, stats',
+          )
+          .eq('room_id', roomId)
+          .in('player_id', humanIds);
+
+        if (rmsFetchError) {
+          console.error('[IceHeart] update error:', rmsFetchError);
+        } else {
+          const rmsByPlayerId = new Map<string, DbRoomMatchStatsRow>();
+          for (const row of (rmsRowsData ?? []) as DbRoomMatchStatsRow[]) {
+            rmsByPlayerId.set(row.player_id, row);
+          }
+
+          const boardLen = communityCards.length;
+          const nowIso = new Date().toISOString();
+
+          for (const p of rankedHumans) {
+            const existingRow = rmsByPlayerId.get(p.id) ?? null;
+            const existingStats =
+              existingRow && existingRow.stats && typeof existingRow.stats === 'object'
+                ? existingRow.stats
+                : {};
+
+            const prevConsec = Math.max(
+              0,
+              Number(existingRow?.consecutive_preflop_folds ?? 0) || 0,
+              Number(existingStats.consecutive_preflop_folds ?? 0) || 0,
+            );
+            const prevSnipe = Math.max(
+              0,
+              Number(existingRow?.ice_heart_snipe_count ?? 0) || 0,
+              Number(existingStats.ice_heart_snipe_count ?? 0) || 0,
+            );
+
+            // Already processed for this exact hand (concurrent invocation guard)
+            if (Number(existingRow?.last_ice_heart_hand ?? 0) === room.hand_number) {
+              if (p.user_id === user.id) {
+                myIceHeartStatusForCaller = {
+                  consecutive_preflop_folds: prevConsec,
+                  ice_heart_snipe_count: prevSnipe,
+                  is_armed: prevConsec >= 3 && prevSnipe === 0,
+                };
+              }
+              continue;
+            }
+
+            const vpipPreflop = Number(existingStats.last_preflop_vpip_hand ?? -1) === room.hand_number;
+            const foldedPreflop =
+              p.is_folded &&
+              !vpipPreflop &&
+              Number(existingStats.last_preflop_fold_hand ?? -1) === room.hand_number;
+
+            // Pure preflop BB Walk: everyone else folded preflop & BB never acted
+            const isBbWalk =
+              settlementType === 'fold_win' &&
+              boardLen === 0 &&
+              !p.is_folded &&
+              !p.has_acted &&
+              !vpipPreflop;
+
+            // Win check: Showdown win OR any non-BB-Walk fold-win (including preflop raise fold-win!)
+            const wonPot =
+              !isBbWalk &&
+              ((dist.payouts[p.id] ?? 0) > 0 ||
+                (settlementType === 'fold_win' && !p.is_folded));
+
+            let nextConsec = prevConsec;
+            let nextSnipe = prevSnipe;
+
+            if (foldedPreflop) {
+              nextConsec = prevConsec + 1;
+              nextSnipe = prevSnipe;
+            } else if (isBbWalk) {
+              // BB Walk: keep streak untouched, NEVER credit snipe
+              nextConsec = prevConsec;
+              nextSnipe = prevSnipe;
+            } else if (p.is_folded && boardLen === 0) {
+              // Forced/AFK preflop fold or raise-then-fold preflop resets streak without snipe
+              nextConsec = 0;
+              nextSnipe = prevSnipe;
+            } else {
+              // Participated hand: evaluate `prevConsec >= 3` STRICTLY BEFORE resetting to 0!
+              if (prevConsec >= 3 && wonPot) {
+                nextSnipe = prevSnipe + 1;
+              }
+              nextConsec = 0;
+            }
+
+            const nextStats: Record<string, unknown> = {
+              ...existingStats,
+              consecutive_preflop_folds: nextConsec,
+              ice_heart_snipe_count: nextSnipe,
+            };
+
+            let writeErr: unknown = null;
+            if (existingRow) {
+              const { error: updateErr } = await adminClient
+                .from('room_match_stats')
+                .update({
+                  consecutive_preflop_folds: nextConsec,
+                  ice_heart_snipe_count: nextSnipe,
+                  last_ice_heart_hand: room.hand_number,
+                  stats: nextStats,
+                  updated_at: nowIso,
+                })
+                .eq('room_id', roomId)
+                .eq('player_id', p.id)
+                .neq('last_ice_heart_hand', room.hand_number);
+              writeErr = updateErr;
+            } else {
+              const { error: insertErr } = await adminClient
+                .from('room_match_stats')
+                .insert({
+                  room_id: roomId,
+                  player_id: p.id,
+                  user_id: p.user_id,
+                  consecutive_preflop_folds: nextConsec,
+                  ice_heart_snipe_count: nextSnipe,
+                  last_ice_heart_hand: room.hand_number,
+                  stats: nextStats,
+                  updated_at: nowIso,
+                });
+
+              if (insertErr && insertErr.code === '23505') {
+                const { error: retryErr } = await adminClient
+                  .from('room_match_stats')
+                  .update({
+                    consecutive_preflop_folds: nextConsec,
+                    ice_heart_snipe_count: nextSnipe,
+                    last_ice_heart_hand: room.hand_number,
+                    stats: nextStats,
+                    updated_at: nowIso,
+                  })
+                  .eq('room_id', roomId)
+                  .eq('player_id', p.id)
+                  .neq('last_ice_heart_hand', room.hand_number);
+                writeErr = retryErr;
+              } else {
+                writeErr = insertErr;
+              }
+            }
+
+            if (writeErr) {
+              console.error('[IceHeart] update error:', writeErr);
+            } else if (p.user_id === user.id) {
+              myIceHeartStatusForCaller = {
+                consecutive_preflop_folds: nextConsec,
+                ice_heart_snipe_count: nextSnipe,
+                is_armed: nextConsec >= 3 && nextSnipe === 0,
+              };
+            }
+          }
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------------
     // Atomic DB Settlement via service_role-only RPC (FOR UPDATE + Zero-Sum Guard)
     // ------------------------------------------------------------------------
     const { data: settledResult, error: settleErr } = await adminClient.rpc('settle_online_hand', {
@@ -705,6 +904,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         session_awards: sessionAwards,
         match_lp_settlement: matchLpSettlement,
         my_lp_settlement: myLpSettlement,
+        my_ice_heart_status: myIceHeartStatusForCaller,
       },
       200,
     );

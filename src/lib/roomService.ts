@@ -795,14 +795,44 @@ export async function revealShowdownCards(roomId: string): Promise<boolean> {
   return Boolean(data);
 }
 
+export interface SettleHandEdgeResult {
+  settlement: HandSettlementPayload;
+  myIceHeartStatus: MyIceHeartStatus | null;
+}
+
+function normalizeIceHeartStatus(raw: unknown): MyIceHeartStatus | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as {
+    consecutive_preflop_folds?: unknown;
+    ice_heart_snipe_count?: unknown;
+    is_armed?: unknown;
+  };
+  const toNonNegInt = (v: unknown): number => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  };
+  const consecutivePreflopFolds = toNonNegInt(rec.consecutive_preflop_folds);
+  const snipeCount = toNonNegInt(rec.ice_heart_snipe_count);
+  const isArmed =
+    typeof rec.is_armed === 'boolean'
+      ? rec.is_armed
+      : consecutivePreflopFolds >= 3 && snipeCount === 0;
+
+  return {
+    consecutive_preflop_folds: consecutivePreflopFolds,
+    ice_heart_snipe_count: snipeCount,
+    is_armed: isArmed,
+  };
+}
+
 /**
- * Invokes the Zero-Trust `settle-hand` Supabase Edge Function.
- * Client sends ONLY `{ roomId }`; the server evaluates hands, computes side pots,
- * reveals non-folded cards on showdown, and commits chips via `service_role`.
+ * Invokes the Zero-Trust `settle-hand` Supabase Edge Function and returns both
+ * the settlement payload and (for official ranked matches) the caller's updated
+ * personal Ice Heart status snapshot.
  */
-export async function invokeSettleHandEdgeFunction(
+export async function invokeSettleHandEdgeFunctionDetailed(
   roomId: string,
-): Promise<HandSettlementPayload> {
+): Promise<SettleHandEdgeResult> {
   const client = requireClient();
   const { data, error } = await client.functions.invoke('settle-hand', {
     body: { roomId },
@@ -824,11 +854,31 @@ export async function invokeSettleHandEdgeFunction(
     throw new Error(mapRpcError(serverErrorCode));
   }
 
-  const settlement = (data as { settlement?: HandSettlementPayload } | null)?.settlement;
+  const parsedData = data as {
+    settlement?: HandSettlementPayload;
+    my_ice_heart_status?: unknown;
+  } | null;
+
+  const settlement = parsedData?.settlement;
   if (!settlement) {
     throw new Error('서버 정산 응답을 받지 못했습니다.');
   }
 
+  return {
+    settlement,
+    myIceHeartStatus: normalizeIceHeartStatus(parsedData?.my_ice_heart_status),
+  };
+}
+
+/**
+ * Invokes the Zero-Trust `settle-hand` Supabase Edge Function.
+ * Client sends ONLY `{ roomId }`; the server evaluates hands, computes side pots,
+ * reveals non-folded cards on showdown, and commits chips via `service_role`.
+ */
+export async function invokeSettleHandEdgeFunction(
+  roomId: string,
+): Promise<HandSettlementPayload> {
+  const { settlement } = await invokeSettleHandEdgeFunctionDetailed(roomId);
   return settlement;
 }
 

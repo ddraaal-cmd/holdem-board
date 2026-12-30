@@ -1,8 +1,9 @@
 import type { CommunityStreet, HandSettlementPayload, Room } from '../types/game';
 import {
+  type SettleHandEdgeResult,
   dealCommunityCards,
   dealOnlineHand,
-  invokeSettleHandEdgeFunction,
+  invokeSettleHandEdgeFunctionDetailed,
   revealShowdownCards,
 } from './roomService';
 
@@ -25,14 +26,26 @@ export function getNextRunoutStreet(communityCardsCount: number): CommunityStree
 /**
  * Scenario A (fold_win) & Scenario B (showdown):
  * Delegates 100% of settlement calculation & DB commit to the `settle-hand` Edge Function.
- * Never invoked in offline mode.
+ * Returns both settlement payload and caller's updated personal Ice Heart status snapshot.
  */
-export async function executeOnlineServerSettlement(room: Room): Promise<HandSettlementPayload> {
+export async function executeOnlineServerSettlementDetailed(
+  room: Room,
+): Promise<SettleHandEdgeResult> {
   if (room.game_mode !== 'online') {
     throw new Error('오프라인 보드 모드에서는 온라인 정산 서버를 호출할 수 없습니다.');
   }
 
-  return invokeSettleHandEdgeFunction(room.id);
+  return invokeSettleHandEdgeFunctionDetailed(room.id);
+}
+
+/**
+ * Scenario A (fold_win) & Scenario B (showdown):
+ * Delegates 100% of settlement calculation & DB commit to the `settle-hand` Edge Function.
+ * Never invoked in offline mode.
+ */
+export async function executeOnlineServerSettlement(room: Room): Promise<HandSettlementPayload> {
+  const { settlement } = await executeOnlineServerSettlementDetailed(room);
+  return settlement;
 }
 
 /**

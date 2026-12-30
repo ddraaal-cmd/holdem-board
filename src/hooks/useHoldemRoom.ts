@@ -32,7 +32,7 @@ import {
 } from '../lib/rankedLp';
 import {
   dealNextRunoutStreet,
-  executeOnlineServerSettlement,
+  executeOnlineServerSettlementDetailed,
   prepareAllInRunoutReveal,
 } from '../lib/onlineShowdownService';
 import { type JoinRoomExpectedMode } from '../lib/roomAccess';
@@ -149,6 +149,7 @@ export function useHoldemRoom() {
   const [myBadgeProgress, setMyBadgeProgress] = useState<UserBadgeProgress[]>([]);
   const [myRankedStanding, setMyRankedStanding] = useState<MyRankedStanding | null>(null);
   const [myIceHeartStatus, setMyIceHeartStatus] = useState<MyIceHeartStatus | null>(null);
+  const [showIceHeartSuccessToast, setShowIceHeartSuccessToast] = useState(false);
   const [roomPlayerMetaByUserId, setRoomPlayerMetaByUserId] = useState<
     Record<string, RoomPlayerPublicMeta>
   >({});
@@ -210,6 +211,11 @@ export function useHoldemRoom() {
   const iceHeartRoomIdRef = useRef<string | null>(null);
   const iceHeartLastTriggerKeyRef = useRef<string | null>(null);
   const iceHeartReqSeqRef = useRef<number>(0);
+  const iceHeartPrevSnipeByRoomRef = useRef<{ roomId: string | null; count: number | null }>({
+    roomId: null,
+    count: null,
+  });
+  const iceHeartToastTimerRef = useRef<number | null>(null);
   const holeLoadedHandRef = useRef<{ handKey: string; hasMyCards: boolean }>({
     handKey: '',
     hasMyCards: false,
@@ -917,6 +923,104 @@ export function useHoldemRoom() {
     syncTick,
   ]);
 
+  const triggerIceHeartSuccessToast = useCallback(() => {
+    setShowIceHeartSuccessToast(true);
+    if (iceHeartToastTimerRef.current !== null) {
+      window.clearTimeout(iceHeartToastTimerRef.current);
+    }
+    iceHeartToastTimerRef.current = window.setTimeout(() => {
+      setShowIceHeartSuccessToast(false);
+      iceHeartToastTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (iceHeartToastTimerRef.current !== null) {
+        window.clearTimeout(iceHeartToastTimerRef.current);
+        iceHeartToastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const refreshMyIceHeartStatus = useCallback(
+    async (targetRoomId: string, settledFallbackStatus?: MyIceHeartStatus | null) => {
+      const reqSeq = ++iceHeartReqSeqRef.current;
+      try {
+        const rpcStatus = await fetchMyIceHeartStatus(targetRoomId);
+        // Only drop response if a newer request has already superseded this one or room changed
+        if (iceHeartReqSeqRef.current !== reqSeq) return;
+
+        const latestRoom = roomRef.current;
+        if (
+          !latestRoom ||
+          latestRoom.id !== targetRoomId ||
+          latestRoom.game_mode !== 'online' ||
+          !latestRoom.is_ranked
+        ) {
+          return;
+        }
+
+        // Merge authoritative `settle-hand` snapshot when provided so that even on a
+        // match-finishing hand (where `settle_ranked_room_lp` already purged `room_match_stats`
+        // before Realtime updates `roomRef.current.status` to `'finished'`), `ice_heart_snipe_count`
+        // increase is never dropped and the 3.5s Portal toast always fires!
+        const mergedSnipeCount = settledFallbackStatus
+          ? Math.max(rpcStatus.ice_heart_snipe_count, settledFallbackStatus.ice_heart_snipe_count)
+          : rpcStatus.ice_heart_snipe_count;
+
+        const resolvedStatus: MyIceHeartStatus = settledFallbackStatus
+          ? {
+              consecutive_preflop_folds:
+                rpcStatus.consecutive_preflop_folds > 0
+                  ? rpcStatus.consecutive_preflop_folds
+                  : settledFallbackStatus.consecutive_preflop_folds,
+              ice_heart_snipe_count: mergedSnipeCount,
+              is_armed:
+                mergedSnipeCount === 0 &&
+                latestRoom.status === 'playing' &&
+                (rpcStatus.is_armed || settledFallbackStatus.is_armed),
+            }
+          : rpcStatus;
+
+        console.log('[IceHeart] status:', resolvedStatus);
+
+        const prevTracked = iceHeartPrevSnipeByRoomRef.current;
+        if (
+          prevTracked.roomId === targetRoomId &&
+          prevTracked.count !== null &&
+          resolvedStatus.ice_heart_snipe_count > prevTracked.count
+        ) {
+          triggerIceHeartSuccessToast();
+        }
+
+        iceHeartPrevSnipeByRoomRef.current = {
+          roomId: targetRoomId,
+          count: resolvedStatus.ice_heart_snipe_count,
+        };
+
+        if (latestRoom.status === 'playing') {
+          setMyIceHeartStatus((prev) => {
+            if (
+              prev &&
+              prev.consecutive_preflop_folds === resolvedStatus.consecutive_preflop_folds &&
+              prev.ice_heart_snipe_count === resolvedStatus.ice_heart_snipe_count &&
+              prev.is_armed === resolvedStatus.is_armed
+            ) {
+              return prev;
+            }
+            return resolvedStatus;
+          });
+        } else {
+          setMyIceHeartStatus(null);
+        }
+      } catch (err) {
+        console.error('Failed to fetch personal Ice Heart status:', err);
+      }
+    },
+    [triggerIceHeartSuccessToast],
+  );
+
   // Fires cleanly once per settled hand (as soon as pot zeroes at showdown OR settlement row loads),
   // WITHOUT depending on noisy Realtime `syncTick` updates that previously cancelled in-flight RPCs.
   const iceHeartSettledHandKey =
@@ -932,6 +1036,26 @@ export function useHoldemRoom() {
       ? `${room.id}:${room.hand_number}:settled`
       : null;
 
+  // Reset per-room Ice Heart baseline ONLY when switching rooms or returning to lobby
+  // (NEVER clears an active 3.5s Portal toast when `room.status` turns `'finished'`!).
+  useEffect(() => {
+    const currentRoomId = room?.id ?? null;
+    if (!currentRoomId || !room?.is_ranked || room.game_mode !== 'online') {
+      iceHeartRoomIdRef.current = null;
+      iceHeartLastTriggerKeyRef.current = null;
+      iceHeartPrevSnipeByRoomRef.current = { roomId: null, count: null };
+      setMyIceHeartStatus(null);
+      return;
+    }
+
+    if (iceHeartRoomIdRef.current !== currentRoomId) {
+      iceHeartRoomIdRef.current = currentRoomId;
+      iceHeartLastTriggerKeyRef.current = null;
+      iceHeartPrevSnipeByRoomRef.current = { roomId: currentRoomId, count: null };
+      setMyIceHeartStatus(null);
+    }
+  }, [room?.id, room?.game_mode, room?.is_ranked]);
+
   // Official Ranked ONLY: sync personal Ice Heart sniper status via Zero-Trust RPC
   // on table mount / reconnect, immediately after each hand settlement completes, and on hand advance.
   // Never clears mid-hand so BB Walk preserves `❄️ 저격 장전` without flickering.
@@ -945,61 +1069,20 @@ export function useHoldemRoom() {
     );
 
     if (!isOfficialRankedPlaying || !room) {
-      iceHeartRoomIdRef.current = null;
-      iceHeartLastTriggerKeyRef.current = null;
-      setMyIceHeartStatus(null);
+      if (room?.status === 'finished') {
+        setMyIceHeartStatus(null);
+      }
       return;
     }
 
     const targetRoomId = room.id;
-    if (iceHeartRoomIdRef.current !== targetRoomId) {
-      iceHeartRoomIdRef.current = targetRoomId;
-      iceHeartLastTriggerKeyRef.current = null;
-      setMyIceHeartStatus(null);
-    }
-
     const triggerKey = iceHeartSettledHandKey ?? `${targetRoomId}:${room.hand_number}:active`;
     if (iceHeartLastTriggerKeyRef.current === triggerKey) {
       return;
     }
     iceHeartLastTriggerKeyRef.current = triggerKey;
 
-    const reqSeq = ++iceHeartReqSeqRef.current;
-
-    async function syncIceHeartStatus() {
-      try {
-        const status = await fetchMyIceHeartStatus(targetRoomId);
-        // Only drop response if a newer request has already superseded this one or room changed
-        if (iceHeartReqSeqRef.current !== reqSeq) return;
-
-        const latestRoom = roomRef.current;
-        if (
-          !latestRoom ||
-          latestRoom.id !== targetRoomId ||
-          latestRoom.game_mode !== 'online' ||
-          !latestRoom.is_ranked ||
-          latestRoom.status !== 'playing'
-        ) {
-          return;
-        }
-
-        setMyIceHeartStatus((prev) => {
-          if (
-            prev &&
-            prev.consecutive_preflop_folds === status.consecutive_preflop_folds &&
-            prev.ice_heart_snipe_count === status.ice_heart_snipe_count &&
-            prev.is_armed === status.is_armed
-          ) {
-            return prev;
-          }
-          return status;
-        });
-      } catch (err) {
-        console.error('Failed to fetch personal Ice Heart status:', err);
-      }
-    }
-
-    void syncIceHeartStatus();
+    void refreshMyIceHeartStatus(targetRoomId);
   }, [
     room?.id,
     room?.game_mode,
@@ -1008,6 +1091,7 @@ export function useHoldemRoom() {
     room?.hand_number,
     iceHeartSettledHandKey,
     userId,
+    refreshMyIceHeartStatus,
   ]);
 
   const isHost = Boolean(room && userId && room.host_user_id === userId);
@@ -1044,7 +1128,13 @@ export function useHoldemRoom() {
         orchestratorStepRef.current = stepKey;
         setIsSettlingOnline(true);
 
-        void executeOnlineServerSettlement(latestRoom)
+        void executeOnlineServerSettlementDetailed(latestRoom)
+          .then((res) => {
+            if (latestRoom.is_ranked) {
+              iceHeartLastTriggerKeyRef.current = `${latestRoom.id}:${latestRoom.hand_number}:settled`;
+              void refreshMyIceHeartStatus(latestRoom.id, res.myIceHeartStatus);
+            }
+          })
           .catch((err) => {
             console.error('Fold-win Edge settlement error:', err);
             const msg = err instanceof Error ? err.message : '폴드 정산 중 오류가 발생했습니다.';
@@ -1139,7 +1229,13 @@ export function useHoldemRoom() {
       orchestratorStepRef.current = stepKey;
       setIsSettlingOnline(true);
 
-      void executeOnlineServerSettlement(latestRoom)
+      void executeOnlineServerSettlementDetailed(latestRoom)
+        .then((res) => {
+          if (latestRoom.is_ranked) {
+            iceHeartLastTriggerKeyRef.current = `${latestRoom.id}:${latestRoom.hand_number}:settled`;
+            void refreshMyIceHeartStatus(latestRoom.id, res.myIceHeartStatus);
+          }
+        })
         .catch((err) => {
           console.error('Showdown Edge settlement error:', err);
           const msg = err instanceof Error ? err.message : '쇼다운 정산 중 오류가 발생했습니다.';
@@ -1165,6 +1261,7 @@ export function useHoldemRoom() {
     settlementLoadedKey,
     isPrimaryOrchestrator,
     syncByRoomId,
+    refreshMyIceHeartStatus,
   ]);
 
   // Observe AI turn transitions across ALL clients so anti-chain fast-fold works even under Failover
@@ -2157,6 +2254,7 @@ export function useHoldemRoom() {
     myBadgeProgress,
     myRankedStanding,
     myIceHeartStatus,
+    showIceHeartSuccessToast,
     roomPlayerMetaByUserId,
     activeRankedRoom,
     rankedCooldownUntil: effectiveRankedCooldownUntil,
