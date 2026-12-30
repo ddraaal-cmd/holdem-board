@@ -64,60 +64,85 @@ describe('Step 3-6: Ranked AI Bot Engine, Failover & Zero-AI Exposure Helpers', 
     expect(resolveRankedBotPersona(1350, 1650)).toBe('shark');
   });
 
-  it('produces humanized rhythm delays (30% preflop snap, normal per-street, 15% turn/river tank) & safety cap', () => {
-    // 1. Preflop snap action (~30% when rhythmRng < 0.30): 0.5 ~ 0.9s
-    const snapMin = getHumanizedBotDelayMs({
+  it('enforces >=1.1s floor, breath buffer, preflop raise/marginal separation, >=1.8s postflop & anti-chain >=1.9s', () => {
+    // 1. Unopened preflop fast trash fold (<=25% prob): 1.2 ~ 1.9s (never < 1.1s!)
+    const fastMin = getHumanizedBotDelayMs({
       street: 'preflop',
       facingBet: 10,
       actorChips: 1000,
-      pot: 25,
+      pot: 15,
+      hasPreflopRaise: false,
       executorRank: 0,
       rhythmRng: () => 0.1,
       rng: () => 0,
+      bufferRng: () => 0,
     });
-    const snapMax = getHumanizedBotDelayMs({
+    const fastMax = getHumanizedBotDelayMs({
       street: 'preflop',
       facingBet: 10,
       actorChips: 1000,
-      pot: 25,
+      pot: 15,
+      hasPreflopRaise: false,
       executorRank: 0,
-      rhythmRng: () => 0.29,
+      rhythmRng: () => 0.21,
       rng: () => 0.999,
+      bufferRng: () => 0.999,
     });
-    expect(snapMin).toBe(500);
-    expect(snapMax).toBeLessThanOrEqual(900);
+    expect(fastMin).toBe(1200);
+    expect(fastMin).toBeGreaterThanOrEqual(1100);
+    expect(fastMax).toBeLessThanOrEqual(1900);
 
-    // 2. Normal preflop (rhythmRng >= 0.30): 0.9 ~ 1.8s
-    const preMin = getHumanizedBotDelayMs({
+    // 2. Facing preflop raise / 3-bet: fast fold FORBIDDEN even with low rhythmRng -> 2.0 ~ 3.6s
+    const raisedMin = getHumanizedBotDelayMs({
       street: 'preflop',
-      facingBet: 10,
+      facingBet: 30,
       actorChips: 1000,
-      pot: 25,
+      pot: 45,
+      hasPreflopRaise: true,
       executorRank: 0,
-      rhythmRng: () => 0.5,
+      rhythmRng: () => 0.05,
       rng: () => 0,
+      bufferRng: () => 0,
     });
-    const preMax = getHumanizedBotDelayMs({
+    const raisedMax = getHumanizedBotDelayMs({
+      street: 'preflop',
+      facingBet: 30,
+      actorChips: 1000,
+      pot: 45,
+      hasPreflopRaise: true,
+      executorRank: 0,
+      rhythmRng: () => 0.05,
+      rng: () => 0.999,
+      bufferRng: () => 0.999,
+    });
+    expect(raisedMin).toBe(2000);
+    expect(raisedMax).toBeLessThanOrEqual(3600);
+
+    // 3. Anti-chain fast fold: previous AI folded in < 1.8s -> next AI forced >= 1.9s (even unopened!)
+    const chainBroken = getHumanizedBotDelayMs({
       street: 'preflop',
       facingBet: 10,
       actorChips: 1000,
-      pot: 25,
+      pot: 15,
+      hasPreflopRaise: false,
+      previousBotFastFoldMs: 1450,
       executorRank: 0,
-      rhythmRng: () => 0.8,
-      rng: () => 0.999,
+      rhythmRng: () => 0.05,
+      rng: () => 0,
+      bufferRng: () => 0,
     });
-    expect(preMin).toBe(900);
-    expect(preMax).toBeLessThanOrEqual(1800);
+    expect(chainBroken).toBeGreaterThanOrEqual(1900);
 
-    // 3. Normal flop / turn: 1.4 ~ 3.0s
+    // 4. Postflop board-reading floor: Flop/Turn >= 1.8s, River >= 2.1s
     const flopMin = getHumanizedBotDelayMs({
       street: 'flop',
-      facingBet: 40,
+      facingBet: 0,
       actorChips: 900,
       pot: 100,
       executorRank: 0,
-      rhythmRng: () => 0.5,
+      rhythmRng: () => 0.05,
       rng: () => 0,
+      bufferRng: () => 0,
     });
     const turnMax = getHumanizedBotDelayMs({
       street: 'turn',
@@ -127,31 +152,21 @@ describe('Step 3-6: Ranked AI Bot Engine, Failover & Zero-AI Exposure Helpers', 
       executorRank: 0,
       rhythmRng: () => 0.5,
       rng: () => 0.999,
+      bufferRng: () => 0.999,
     });
-    expect(flopMin).toBe(1400);
-    expect(turnMax).toBeLessThanOrEqual(3000);
-
-    // 4. Normal river: 1.8 ~ 3.4s
     const riverMin = getHumanizedBotDelayMs({
       street: 'river',
       facingBet: 0,
       actorChips: 800,
       pot: 200,
       executorRank: 0,
-      rhythmRng: () => 0.5,
+      rhythmRng: () => 0.05,
       rng: () => 0,
+      bufferRng: () => 0,
     });
-    const riverMax = getHumanizedBotDelayMs({
-      street: 'river',
-      facingBet: 0,
-      actorChips: 800,
-      pot: 200,
-      executorRank: 0,
-      rhythmRng: () => 0.5,
-      rng: () => 0.999,
-    });
-    expect(riverMin).toBe(1800);
-    expect(riverMax).toBeLessThanOrEqual(3400);
+    expect(flopMin).toBeGreaterThanOrEqual(1800);
+    expect(turnMax).toBeLessThanOrEqual(3300);
+    expect(riverMin).toBeGreaterThanOrEqual(2100);
 
     // 5. Serious tank (~15% on turn/river facing big bet or all-in): 3.8 ~ 5.5s
     const tankMin = getHumanizedBotDelayMs({
@@ -162,6 +177,7 @@ describe('Step 3-6: Ranked AI Bot Engine, Failover & Zero-AI Exposure Helpers', 
       executorRank: 0,
       rhythmRng: () => 0.05,
       rng: () => 0,
+      bufferRng: () => 0,
     });
     const tankMax = getHumanizedBotDelayMs({
       street: 'turn',
@@ -172,33 +188,36 @@ describe('Step 3-6: Ranked AI Bot Engine, Failover & Zero-AI Exposure Helpers', 
       hasAllInOpponent: true,
       rhythmRng: () => 0.14,
       rng: () => 0.999,
+      bufferRng: () => 0.999,
     });
     expect(tankMin).toBe(3800);
     expect(tankMax).toBeLessThanOrEqual(5500);
 
-    // 6. Failover offset + strict turn timeout safety cap
+    // 6. Failover offset + strict timeout cap (never drops below 1,100ms absolute floor!)
     const backupDelay = getHumanizedBotDelayMs({
       street: 'preflop',
       facingBet: 10,
       actorChips: 1000,
-      pot: 25,
+      pot: 15,
+      hasPreflopRaise: false,
       executorRank: 1,
       rhythmRng: () => 0.5,
       rng: () => 0,
+      bufferRng: () => 0,
     });
-    expect(backupDelay).toBe(preMin + 1800);
+    expect(backupDelay).toBe(2000 + 1800);
 
-    const cappedTank = getHumanizedBotDelayMs({
+    const tightDeadline = getHumanizedBotDelayMs({
       street: 'river',
       facingBet: 400,
       actorChips: 500,
       pot: 400,
-      executorRank: 1,
-      remainingTurnMs: 5500,
+      executorRank: 0,
+      remainingTurnMs: 2000,
       rhythmRng: () => 0.05,
       rng: () => 0.999,
     });
-    expect(cappedTank).toBeLessThanOrEqual(2000);
+    expect(tightDeadline).toBe(1100);
   });
 
   it('deterministically elects lowest-seat active human for bot execution failover', () => {

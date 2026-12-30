@@ -157,37 +157,71 @@ export function selectBotExecutorUserId(players: readonly Player[]): string | nu
   return tier3[0]?.user_id ?? null;
 }
 
+export const BOT_ABSOLUTE_MIN_DELAY_MS = 1100;
+export const BOT_BREATH_BUFFER_MIN_MS = 350;
+export const BOT_BREATH_BUFFER_MAX_MS = 500;
+export const BOT_POSTFLOP_MIN_DELAY_MS = 1800;
+export const BOT_FAST_FOLD_THRESHOLD_MS = 1800;
+export const BOT_CHAIN_BREAK_MIN_DELAY_MS = 1900;
+export const BOT_PREFLOP_FAST_FOLD_PROB = 0.22;
+
 export interface HumanizedBotDelayInput {
   street: Street;
   facingBet: number;
   actorChips: number;
   pot: number;
   executorRank: number;
+  /** True when preflop already has a raise / 3-bet above the big blind (forbids snap fold) */
+  hasPreflopRaise?: boolean;
   /** True if another contender in this hand is already all-in */
   hasAllInOpponent?: boolean;
+  /**
+   * Observed duration (ms) of the immediately preceding AI bot's fold on this hand/street.
+   * When `< 1800ms`, forces this AI to pause at least `1,900ms` to prevent rapid chain-folds.
+   */
+  previousBotFastFoldMs?: number | null;
   /** Remaining milliseconds until server `turn_deadline_at` (used as strict timeout safety cap) */
   remainingTurnMs?: number;
   /** Optional RNG for selecting duration inside the active rhythm band */
   rng?: () => number;
-  /** Optional RNG for selecting snap (~30%) / tank (~15%) rhythm mode */
+  /** Optional RNG for selecting fast-fold (<=25%) / tank (~15%) rhythm mode */
   rhythmRng?: () => number;
+  /** Optional RNG for the 350~500ms animation/breath settle buffer */
+  bufferRng?: () => number;
 }
 
 /**
  * Humanized poker thinking rhythm before calling `execute_bot_turn`:
- * - Snap action (~30% on routine preflop):    0.5 ~ 0.9s  (breaks mechanical cadence)
- * - Serious tank (~15% on turn/river big bet or all-in): 3.8 ~ 5.5s
- * - Standard humanized cadence:
- *   * Preflop:    0.9 ~ 1.8s
- *   * Flop/Turn:  1.4 ~ 3.0s
- *   * River:      1.8 ~ 3.4s
- * Non-primary failover executors wait a staggered offset, and the final delay is ALWAYS
- * clamped below the remaining turn deadline so a bot never hits the 25s turn timeout.
+ * - Breath / previous-animation settle buffer: 350 ~ 500ms included in every turn
+ * - Absolute floor: NEVER below 1,100ms under any circumstance
+ * - Preflop unopened/limped pot (no raise/3-bet & no prior fast fold):
+ *   * Fast trash fold (<=25% prob, 22%):  1.2 ~ 1.9s (350~500ms buffer + 850~1400ms)
+ *   * Marginal / standard hand (~78%):    2.0 ~ 3.6s (350~500ms buffer + 1650~3100ms)
+ * - Preflop facing raise / 3-bet:         Snap fold FORBIDDEN -> 2.0 ~ 3.6s (or 3.8 ~ 5.5s jam tank)
+ * - Postflop (Flop/Turn/River):           Board reading floor >= 1.8s
+ *   * Flop / Turn standard:               1.8 ~ 3.3s
+ *   * River standard:                     2.1 ~ 3.7s
+ *   * Turn / River big bet or all-in (~15% tank): 3.8 ~ 5.5s
+ * - Anti-chain fast fold: if previous AI folded in < 1.8s, enforces >= 1.9s delay.
+ * Non-primary failover executors wait a staggered offset, and the final delay is clamped
+ * safely below the remaining turn deadline while never dropping below 1,100ms.
  */
 export function getHumanizedBotDelayMs(input: HumanizedBotDelayInput): number {
   const clamp01 = (v: number) => Math.max(0, Math.min(0.9999, v));
   const durationRand = clamp01((input.rng ?? Math.random)());
   const rhythmRand = clamp01((input.rhythmRng ?? Math.random)());
+  const bufferRand = clamp01((input.bufferRng ?? input.rng ?? Math.random)());
+
+  // Natural breath buffer (350~500ms) so previous player's chip/dealing animation completes first
+  const breathBufferMs = Math.round(
+    BOT_BREATH_BUFFER_MIN_MS +
+      bufferRand * (BOT_BREATH_BUFFER_MAX_MS - BOT_BREATH_BUFFER_MIN_MS),
+  );
+
+  const prevBotWasFastFold =
+    typeof input.previousBotFastFoldMs === 'number' &&
+    Number.isFinite(input.previousBotFastFoldMs) &&
+    input.previousBotFastFoldMs < BOT_FAST_FOLD_THRESHOLD_MS;
 
   const isFacingBigPostflopBetOrAllIn =
     (input.facingBet > 0 &&
@@ -199,49 +233,80 @@ export function getHumanizedBotDelayMs(input: HumanizedBotDelayInput): number {
     (input.facingBet > 0 && input.facingBet >= input.actorChips * 0.35) ||
     (Boolean(input.hasAllInOpponent) && input.facingBet > 0);
 
-  let minMs: number;
-  let maxMs: number;
+  const hasPreflopRaise = Boolean(input.hasPreflopRaise) || isFacingPreflopAllInOrJam;
+
+  let thinkMinMs: number;
+  let thinkMaxMs: number;
 
   if (
-    (input.street === 'turn' || input.street === 'river') &&
-    isFacingBigPostflopBetOrAllIn &&
-    rhythmRand < 0.15
+    ((input.street === 'turn' || input.street === 'river') && isFacingBigPostflopBetOrAllIn) ||
+    (input.street === 'preflop' && isFacingPreflopAllInOrJam)
   ) {
-    // Occasional serious tank (~15%) facing big turn/river bet or all-in
-    minMs = 3800;
-    maxMs = 5500;
-  } else if (
-    input.street === 'preflop' &&
-    !isFacingPreflopAllInOrJam &&
-    rhythmRand < 0.3
-  ) {
-    // Snappy preflop fast fold / routine decision (~30%)
-    minMs = 500;
-    maxMs = 900;
+    if (rhythmRand < 0.15) {
+      // Serious tank (~15%): total 3,800 ~ 5,500ms
+      thinkMinMs = 3450;
+      thinkMaxMs = 5000;
+    } else if (input.street === 'river') {
+      // River decision: total 2,100 ~ 3,700ms
+      thinkMinMs = 1750;
+      thinkMaxMs = 3200;
+    } else if (input.street === 'turn') {
+      // Turn decision: total 1,800 ~ 3,300ms
+      thinkMinMs = 1450;
+      thinkMaxMs = 2800;
+    } else {
+      // Preflop facing jam/3-bet: total 2,000 ~ 3,600ms
+      thinkMinMs = 1650;
+      thinkMaxMs = 3100;
+    }
+  } else if (input.street === 'preflop') {
+    if (!hasPreflopRaise && !prevBotWasFastFold && rhythmRand < BOT_PREFLOP_FAST_FOLD_PROB) {
+      // Fast trash-hand fold ONLY when unopened & no prior fast fold (<=25%): total 1,200 ~ 1,900ms
+      thinkMinMs = 850;
+      thinkMaxMs = 1400;
+    } else {
+      // Raised/3-bet preflop OR marginal/standard hand OR anti-chain guard: total 2,000 ~ 3,600ms
+      thinkMinMs = 1650;
+      thinkMaxMs = 3100;
+    }
   } else if (input.street === 'river') {
-    minMs = 1800;
-    maxMs = 3400;
-  } else if (input.street === 'flop' || input.street === 'turn') {
-    minMs = 1400;
-    maxMs = 3000;
+    // River board reading + value/bluff check: total 2,100 ~ 3,700ms
+    thinkMinMs = 1750;
+    thinkMaxMs = 3200;
   } else {
-    minMs = 900;
-    maxMs = 1800;
+    // Flop / Turn board reading: total 1,800 ~ 3,300ms (>= 1.8s strictly guaranteed)
+    thinkMinMs = 1450;
+    thinkMaxMs = 2800;
   }
 
-  const baseDelay = Math.round(minMs + durationRand * (maxMs - minMs));
+  const thinkMs = Math.round(thinkMinMs + durationRand * (thinkMaxMs - thinkMinMs));
+  let baseDelay = breathBufferMs + thinkMs;
+
+  // Enforce situation-specific floors
+  if (input.street === 'flop' || input.street === 'turn' || input.street === 'river') {
+    baseDelay = Math.max(BOT_POSTFLOP_MIN_DELAY_MS, baseDelay);
+  }
+  if (prevBotWasFastFold) {
+    baseDelay = Math.max(BOT_CHAIN_BREAK_MIN_DELAY_MS, baseDelay);
+  }
+  baseDelay = Math.max(BOT_ABSOLUTE_MIN_DELAY_MS, baseDelay);
+
   const failoverOffset =
     input.executorRank > 0 ? 1800 + (input.executorRank - 1) * 900 : 0;
 
   const rawTotal = baseDelay + failoverOffset;
 
-  // Turn timeout safety cap: ALWAYS act comfortably before the 25s server deadline expires
+  // Turn timeout safety cap: ALWAYS act comfortably before the 25s server deadline,
+  // while NEVER dipping below the 1,100ms absolute floor
   const maxSafeDelayMs =
     typeof input.remainingTurnMs === 'number' && Number.isFinite(input.remainingTurnMs)
-      ? Math.max(500, Math.min(14000, Math.floor(input.remainingTurnMs - 3500)))
+      ? Math.max(
+          BOT_ABSOLUTE_MIN_DELAY_MS,
+          Math.min(14000, Math.floor(input.remainingTurnMs - 3500)),
+        )
       : 14000;
 
-  return Math.min(rawTotal, maxSafeDelayMs);
+  return Math.max(BOT_ABSOLUTE_MIN_DELAY_MS, Math.min(rawTotal, maxSafeDelayMs));
 }
 
 function hashSeed(input: string): number {

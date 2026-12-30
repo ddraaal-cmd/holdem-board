@@ -20,6 +20,7 @@ import type {
 import {
   advanceToNextHand,
   applyPlayerAction,
+  getBlindInfo,
   resolveShowdown,
   startGame,
 } from '../lib/pokerEngine';
@@ -179,6 +180,20 @@ export function useHoldemRoom() {
   const userIdRef = useRef<string | null>(null);
   const orchestratorStepRef = useRef<string | null>(null);
   const botTurnGuardRef = useRef<string | null>(null);
+  const lastBotFoldRef = useRef<{
+    roomId: string;
+    handNumber: number;
+    street: string;
+    playerId: string;
+    durationMs: number;
+  } | null>(null);
+  const observedBotTurnRef = useRef<{
+    roomId: string;
+    handNumber: number;
+    street: string;
+    playerId: string;
+    startedAtMs: number;
+  } | null>(null);
   const timeoutGuardKeyRef = useRef<string | null>(null);
   const autoNextHandGuardRef = useRef<string | null>(null);
   const holeLoadedHandRef = useRef<{ handKey: string; hasMyCards: boolean }>({
@@ -993,8 +1008,77 @@ export function useHoldemRoom() {
     syncByRoomId,
   ]);
 
+  // Observe AI turn transitions across ALL clients so anti-chain fast-fold works even under Failover
+  useEffect(() => {
+    if (!room || room.game_mode !== 'online' || room.status !== 'playing') {
+      observedBotTurnRef.current = null;
+      return;
+    }
+
+    const prevObs = observedBotTurnRef.current;
+    const activeSeatPlayer =
+      room.street !== 'showdown' && room.current_turn_seat !== null
+        ? players.find((p) => p.seat_index === room.current_turn_seat) ?? null
+        : null;
+
+    if (
+      prevObs &&
+      prevObs.roomId === room.id &&
+      prevObs.handNumber === room.hand_number &&
+      prevObs.street === room.street &&
+      prevObs.playerId !== activeSeatPlayer?.id
+    ) {
+      const prevBot = players.find((p) => p.id === prevObs.playerId);
+      if (prevBot?.is_bot && prevBot.is_folded) {
+        const observedDurationMs = Math.max(0, Date.now() - prevObs.startedAtMs);
+        if (lastBotFoldRef.current?.playerId !== prevBot.id) {
+          lastBotFoldRef.current = {
+            roomId: room.id,
+            handNumber: room.hand_number,
+            street: room.street,
+            playerId: prevBot.id,
+            durationMs: observedDurationMs,
+          };
+        }
+      }
+    }
+
+    if (activeSeatPlayer?.is_bot && !activeSeatPlayer.is_eliminated && !activeSeatPlayer.is_folded) {
+      if (
+        !prevObs ||
+        prevObs.roomId !== room.id ||
+        prevObs.handNumber !== room.hand_number ||
+        prevObs.street !== room.street ||
+        prevObs.playerId !== activeSeatPlayer.id
+      ) {
+        observedBotTurnRef.current = {
+          roomId: room.id,
+          handNumber: room.hand_number,
+          street: room.street,
+          playerId: activeSeatPlayer.id,
+          startedAtMs: Date.now(),
+        };
+      }
+    } else {
+      observedBotTurnRef.current = null;
+      // Human turn or showdown breaks any consecutive AI fast-fold streak
+      if (activeSeatPlayer && !activeSeatPlayer.is_bot) {
+        lastBotFoldRef.current = null;
+      }
+    }
+  }, [
+    room?.id,
+    room?.game_mode,
+    room?.status,
+    room?.hand_number,
+    room?.street,
+    room?.current_turn_seat,
+    room?.version,
+    players,
+  ]);
+
   // Online Rooms (Official Ranked AI Backfill + Friendly Practice Bots):
-  // Humanized per-street thinking delay + deterministic active-human Failover
+  // Humanized per-street thinking delay + anti-chain fast-fold + deterministic active-human Failover
   // (server `FOR UPDATE` + expected state guards guarantee zero double-submission)
   useEffect(() => {
     if (!room || room.game_mode !== 'online') return;
@@ -1017,24 +1101,40 @@ export function useHoldemRoom() {
     const guardKey = `${room.id}:${room.hand_number}:${room.street}:${room.version}:${activeBot.id}`;
     if (botTurnGuardRef.current === guardKey) return;
 
+    const bigBlind = getBlindInfo(room.hand_number).bb;
     const facingBet = Math.max(0, room.current_bet - activeBot.current_bet);
     const hasAllInOpponent = players.some(
       (p) => p.id !== activeBot.id && !p.is_eliminated && !p.is_folded && p.is_all_in,
     );
+    const hasPreflopRaise =
+      room.street === 'preflop' && (room.current_bet > bigBlind || hasAllInOpponent);
     const remainingTurnMs = room.turn_deadline_at
       ? new Date(room.turn_deadline_at).getTime() - (Date.now() + serverClockOffsetMs)
       : undefined;
+
+    const lastFold = lastBotFoldRef.current;
+    const previousBotFastFoldMs =
+      lastFold &&
+      lastFold.roomId === room.id &&
+      lastFold.handNumber === room.hand_number &&
+      lastFold.street === room.street &&
+      lastFold.playerId !== activeBot.id
+        ? lastFold.durationMs
+        : null;
 
     const delayMs = getHumanizedBotDelayMs({
       street: room.street,
       facingBet,
       actorChips: activeBot.chips,
       pot: room.pot,
+      hasPreflopRaise,
       executorRank: botExecutorRank,
       hasAllInOpponent,
+      previousBotFastFoldMs,
       remainingTurnMs,
     });
 
+    const scheduledAtMs = Date.now();
     const timer = window.setTimeout(() => {
       const latestRoom = roomRef.current;
       if (
@@ -1055,6 +1155,22 @@ export function useHoldemRoom() {
         latestRoom.hand_number,
         latestRoom.street,
       )
+        .then((res) => {
+          if (res.status === 'ACTED') {
+            if (res.action === 'fold') {
+              lastBotFoldRef.current = {
+                roomId: latestRoom.id,
+                handNumber: latestRoom.hand_number,
+                street: latestRoom.street,
+                playerId: activeBot.id,
+                durationMs: Math.max(delayMs, Date.now() - scheduledAtMs),
+              };
+            } else {
+              // Non-fold action resets rapid chain-fold streak
+              lastBotFoldRef.current = null;
+            }
+          }
+        })
         .catch((err) => {
           console.error('Bot turn execution error:', err);
         })
