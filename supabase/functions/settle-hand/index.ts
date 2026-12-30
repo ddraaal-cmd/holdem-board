@@ -1,4 +1,9 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import {
+  type HandActionEvent,
+  type HandBadgeEvent,
+  evaluateRankedHandBadgeEvents,
+} from '../_shared/badges.ts';
 import { corsHeaders } from '../_shared/cors.ts';
 import {
   type EvaluatedHand,
@@ -11,12 +16,14 @@ import {
 interface DbRoom {
   id: string;
   game_mode: string;
+  is_ranked: boolean;
   status: string;
   hand_number: number;
   street: string;
   pot: number;
   dealer_seat: number;
   community_cards: string[] | null;
+  all_in_before_river: boolean;
 }
 
 interface DbPlayer {
@@ -28,6 +35,7 @@ interface DbPlayer {
   chips: number;
   total_hand_bet: number;
   is_folded: boolean;
+  is_all_in: boolean;
   is_eliminated: boolean;
   is_bot: boolean;
 }
@@ -70,6 +78,7 @@ interface HandSettlementPayload {
   uncalledRefunds: Record<string, number>;
   totalReturns: Record<string, number>;
   summaryText: string;
+  _handBadgeEvents?: HandBadgeEvent[];
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -222,7 +231,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // ------------------------------------------------------------------------
     const { data: roomData, error: roomError } = await adminClient
       .from('rooms')
-      .select('id, game_mode, status, hand_number, street, pot, dealer_seat, community_cards')
+      .select(
+        'id, game_mode, is_ranked, status, hand_number, street, pot, dealer_seat, community_cards, all_in_before_river',
+      )
       .eq('id', roomId)
       .limit(1)
       .maybeSingle();
@@ -284,7 +295,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     const { data: playersData, error: playersError } = await adminClient
       .from('players')
-      .select('id, room_id, user_id, nickname, seat_index, chips, total_hand_bet, is_folded, is_eliminated, is_bot')
+      .select(
+        'id, room_id, user_id, nickname, seat_index, chips, total_hand_bet, is_folded, is_all_in, is_eliminated, is_bot',
+      )
       .eq('room_id', roomId)
       .order('seat_index', { ascending: true });
 
@@ -341,6 +354,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     let settlementType: 'fold_win' | 'showdown';
     let dist: PotDistributionResult;
     let resultPayload: HandSettlementPayload;
+    const badgeHoleCardsByPlayerId = new Map<string, readonly string[]>();
+    let badgeEvaluatedHands: Record<string, EvaluatedHand> = {};
 
     if (contenders.length === 1) {
       // ----------------------------------------------------------------------
@@ -424,6 +439,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const holeMap = new Map<string, DbHoleCardRow>();
       for (const row of holeRowsData as DbHoleCardRow[]) {
         holeMap.set(row.player_id, row);
+        if (Array.isArray(row.cards) && row.cards.length === 2) {
+          badgeHoleCardsByPlayerId.set(row.player_id, row.cards);
+        }
       }
 
       const handsByUserId: Record<string, EvaluatedHand> = {};
@@ -449,6 +467,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         });
       }
 
+      badgeEvaluatedHands = handsByUserId;
       contenderSummaries.sort((a, b) => b.score - a.score);
 
       dist = distributePots({
@@ -481,6 +500,62 @@ Deno.serve(async (req: Request): Promise<Response> => {
         totalReturns: dist.totalReturns,
         summaryText,
       };
+    }
+
+    // Official Ranked ONLY: compute Zero-Trust per-hand badge events & attach for sealed DB storage
+    // (`settle_online_hand` writes strictly into sealed `room_match_stats` and strips `_handBadgeEvents`
+    // before saving `hand_settlements.result_json` — zero mid-match information leakage!)
+    if (room.is_ranked) {
+      let handActionEvents: HandActionEvent[] = [];
+
+      // Fetch sealed Turn/River action events & full server-side hole cards (WITHOUT revealing any folded cards!)
+      // needed for bluff_master (Turn/River), hero_call (River), hero_fold (River), and seven_two_curse (River)
+      if (communityCards.length >= 4) {
+        const [actionsRes, allHoleRes] = await Promise.all([
+          adminClient
+            .from('hand_action_events')
+            .select(
+              'id, street, actor_player_id, action_type, amount, pot_before, facing_aggressor_player_id, is_forced',
+            )
+            .eq('room_id', roomId)
+            .eq('hand_number', room.hand_number)
+            .order('id', { ascending: true }),
+          adminClient
+            .from('player_hole_cards')
+            .select('player_id, cards')
+            .eq('room_id', roomId)
+            .eq('hand_number', room.hand_number),
+        ]);
+
+        if (!actionsRes.error && Array.isArray(actionsRes.data)) {
+          handActionEvents = actionsRes.data as HandActionEvent[];
+        }
+        if (!allHoleRes.error && Array.isArray(allHoleRes.data)) {
+          for (const row of allHoleRes.data as Array<{ player_id: string; cards: string[] }>) {
+            if (Array.isArray(row.cards) && row.cards.length === 2) {
+              badgeHoleCardsByPlayerId.set(row.player_id, row.cards);
+            }
+          }
+        }
+      }
+
+      const handBadgeEvents = evaluateRankedHandBadgeEvents({
+        handNumber: room.hand_number,
+        settlementType,
+        communityCards,
+        allInBeforeRiver: Boolean(room.all_in_before_river),
+        players,
+        holeCardsByPlayerId: badgeHoleCardsByPlayerId,
+        evaluatedHandsByPlayerId: badgeEvaluatedHands,
+        handActionEvents,
+        potResults: dist.potResults,
+        payouts: dist.payouts,
+        totalReturns: dist.totalReturns,
+      });
+
+      if (handBadgeEvents.length > 0) {
+        resultPayload._handBadgeEvents = handBadgeEvents;
+      }
     }
 
     // ------------------------------------------------------------------------
@@ -523,7 +598,34 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: settleErr.message || 'SETTLE_RPC_FAILED' }, 409);
     }
 
-    return jsonResponse({ alreadySettled: false, settlement: settledResult }, 200);
+    let newlyUnlockedBadges: string[] = [];
+    let earnedGodEyeTicket = false;
+    if (room.is_ranked) {
+      const { data: myPlayerRow } = await adminClient
+        .from('players')
+        .select('newly_unlocked_badges, earned_god_eye_ticket')
+        .eq('room_id', roomId)
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle();
+
+      if (myPlayerRow) {
+        newlyUnlockedBadges = Array.isArray(myPlayerRow.newly_unlocked_badges)
+          ? (myPlayerRow.newly_unlocked_badges as string[])
+          : [];
+        earnedGodEyeTicket = Boolean(myPlayerRow.earned_god_eye_ticket);
+      }
+    }
+
+    return jsonResponse(
+      {
+        alreadySettled: false,
+        settlement: settledResult,
+        newly_unlocked_badges: newlyUnlockedBadges,
+        earned_god_eye_ticket: earnedGodEyeTicket,
+      },
+      200,
+    );
   } catch (err) {
     console.error('[settle-hand] UNHANDLED_ERROR:', err);
     const message = err instanceof Error ? err.message : 'INTERNAL_SERVER_ERROR';

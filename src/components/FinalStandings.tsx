@@ -1,27 +1,35 @@
 import { useEffect, useState } from 'react';
 import {
+  Check,
   Crown,
+  Eye,
   LogOut,
   RotateCcw,
   Shield,
   ShieldCheck,
+  Sparkles,
   TrendingDown,
   TrendingUp,
   Trophy,
 } from 'lucide-react';
+import { BADGE_BY_ID, RARITY_META } from '../constants/badges';
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
-import type { HandSettlementRecord, Player, Room } from '../types/game';
+import type { HandSettlementRecord, Player, PlayerProfile, Room } from '../types/game';
 import { isLpFloorProtectedSnapshot } from '../lib/rankedLp';
 import { loadDeckColorMode } from '../lib/uiPrefs';
+import { BadgeIcon } from './BadgeMiniPill';
 import { PlayingCard } from './PlayingCard';
+import { TierEmblem } from './TierEmblem';
 
 interface FinalStandingsProps {
   room: Room;
   players: Player[];
   lastSettlement: HandSettlementRecord | null;
+  myProfile: PlayerProfile | null;
   me: Player | null;
   isHost: boolean;
   isBusy: boolean;
+  onEquipBadge: (badgeId: string | null) => Promise<{ ok: boolean; error?: string }>;
   onRestartGame: () => Promise<void>;
   onLeaveRoom: () => Promise<void>;
 }
@@ -38,12 +46,16 @@ export function FinalStandings({
   room,
   players,
   lastSettlement,
+  myProfile,
   me,
   isHost,
   isBusy,
+  onEquipBadge,
   onRestartGame,
   onLeaveRoom,
 }: FinalStandingsProps) {
+  const [equippingBadgeId, setEquippingBadgeId] = useState<string | null>(null);
+  const [equipError, setEquipError] = useState<string | null>(null);
   const ranked = [...players].sort((a, b) => {
     const rankA = a.finish_rank ?? 999;
     const rankB = b.finish_rank ?? 999;
@@ -100,6 +112,28 @@ export function FinalStandings({
   const isMyLpGain = hasMyLpSnapshot && (myLpDelta ?? 0) > 0;
   const isMyFloorProtected =
     hasMyLpSnapshot && isLpFloorProtectedSnapshot(myRank, myLpBefore, myLpAfter);
+
+  const newlyUnlockedBadgeDefs = isOfficialRanked
+    ? (me?.newly_unlocked_badges ?? [])
+        .map((id) => BADGE_BY_ID[id])
+        .filter((def): def is NonNullable<typeof def> => Boolean(def))
+    : [];
+  const earnedGodEyeTicket = isOfficialRanked && Boolean(me?.earned_god_eye_ticket);
+  const godEyeTicketCapped = isOfficialRanked && Boolean(me?.god_eye_ticket_capped);
+  const myTicketCount = myProfile?.god_eye_tickets ?? (earnedGodEyeTicket ? 1 : 0);
+
+  const handleQuickEquipBadge = async (badgeId: string) => {
+    setEquipError(null);
+    setEquippingBadgeId(badgeId);
+    try {
+      const res = await onEquipBadge(badgeId);
+      if (!res.ok && res.error) {
+        setEquipError(res.error);
+      }
+    } finally {
+      setEquippingBadgeId(null);
+    }
+  };
 
   const forfeitBadge =
     isOnlineMode && room.finish_reason === 'forfeit_leave'
@@ -248,6 +282,98 @@ export function FinalStandings({
           </div>
         )}
 
+        {/* Official Ranked ONLY: Daily First 1st-Place AI God-Eye Ticket Reward Alert */}
+        {isOfficialRanked && (earnedGodEyeTicket || godEyeTicketCapped) && (
+          <div className="rounded-2xl bg-gradient-to-r from-indigo-950/90 via-slate-900 to-amber-950/65 border border-indigo-400/60 p-3.5 shadow-lg shadow-indigo-950/40 flex items-center gap-3">
+            <span className="w-10 h-10 rounded-2xl bg-indigo-500/25 border border-indigo-400/60 flex items-center justify-center shrink-0">
+              <Eye className="w-5 h-5 text-amber-300" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-black text-amber-200 leading-snug">
+                {earnedGodEyeTicket
+                  ? `오늘의 첫 1위 보상! AI 신의 시선 티켓 +1 (보유 ${myTicketCount}장)`
+                  : `오늘의 첫 1위 달성! AI 신의 시선 티켓 최대 보유 중 (${myTicketCount}/10장)`}
+              </div>
+              <p className="text-[10.5px] text-indigo-200/80 mt-0.5">
+                Phase 4 AI 신의 시선 복기 기능에서 바로 사용할 수 있습니다.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Official Ranked ONLY: Newly Unlocked Official Badges Shimmering Card + One-Click Equip */}
+        {isOfficialRanked && newlyUnlockedBadgeDefs.length > 0 && (
+          <div className="rounded-3xl bg-gradient-to-br from-amber-950/75 via-slate-900 to-purple-950/65 border border-amber-400/70 p-3.5 shadow-xl shadow-amber-950/40 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-black text-amber-300">
+              <Sparkles className="w-4 h-4 text-amber-300 animate-pulse shrink-0" />
+              <span>신규 공식 훈장 해금! ({newlyUnlockedBadgeDefs.length}개)</span>
+            </div>
+
+            {equipError && (
+              <div className="rounded-xl bg-rose-950/75 border border-rose-500/45 px-2.5 py-1.5 text-[11px] text-rose-200">
+                {equipError}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {newlyUnlockedBadgeDefs.map((def) => {
+                const rarity = RARITY_META[def.rarity];
+                const isEquipped = myProfile?.equipped_badge_id === def.id;
+
+                return (
+                  <div
+                    key={def.id}
+                    className={`rounded-2xl border p-2.5 flex items-center justify-between gap-2 ${rarity.cardGlowClass}`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${rarity.pillClass}`}
+                      >
+                        <BadgeIcon iconKey={def.iconKey} className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded-full border shrink-0 ${rarity.pillClass}`}
+                          >
+                            {rarity.label}
+                          </span>
+                          <span className="text-xs font-black text-slate-50 truncate">
+                            {def.name}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-300 truncate mt-0.5">
+                          {def.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isEquipped || equippingBadgeId === def.id}
+                      onClick={() => void handleQuickEquipBadge(def.id)}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-xl text-[10.5px] font-extrabold border shrink-0 active:scale-95 disabled:opacity-75 touch-manipulation transition inline-flex items-center gap-1 ${
+                        isEquipped
+                          ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                          : 'bg-amber-400 hover:bg-amber-300 border-amber-300 text-slate-950'
+                      }`}
+                    >
+                      {isEquipped ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>장착 완료</span>
+                        </>
+                      ) : (
+                        <span>{equippingBadgeId === def.id ? '...' : '바로 장착하기'}</span>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Final Hand Summary (Online Mode) */}
         {isOnlineMode && lastSettlement && (
           <div className="rounded-2xl bg-slate-900/90 border border-sky-500/35 p-3 space-y-1.5 text-xs">
@@ -333,6 +459,9 @@ export function FinalStandings({
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-1">
+                      {isOfficialRanked && !p.is_bot && (
+                        <TierEmblem lp={p.lp_after ?? p.lp_before ?? 1000} size="xs" />
+                      )}
                       <span className="font-bold text-xs sm:text-sm text-slate-100 truncate">
                         {p.nickname}
                       </span>

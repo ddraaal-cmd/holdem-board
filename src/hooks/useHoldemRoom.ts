@@ -8,7 +8,10 @@ import type {
   PlayerHoleCards,
   PlayerProfile,
   Room,
+  RoomPlayerPublicMeta,
   UpdateNicknameResult,
+  UserBadge,
+  UserBadgeProgress,
 } from '../types/game';
 import {
   advanceToNextHand,
@@ -29,10 +32,14 @@ import {
   dealCommunityCards,
   dealOnlineHand,
   ensurePlayerProfile,
+  equipBadge,
   executeBotTurn,
   fetchActiveRankedRoom,
   fetchHandSettlement,
+  fetchMyBadgeProgress,
+  fetchMyBadges,
   fetchMyProfile,
+  fetchRoomPlayerPublicMeta,
   fetchRoomSnapshotByCode,
   fetchRoomSnapshotById,
   fetchServerClockOffsetMs,
@@ -109,6 +116,11 @@ export function useHoldemRoom() {
   const [currentSettlement, setCurrentSettlement] = useState<HandSettlementRecord | null>(null);
   const [settlementLoadedKey, setSettlementLoadedKey] = useState<string | null>(null);
   const [myProfile, setMyProfile] = useState<PlayerProfile | null>(null);
+  const [myBadges, setMyBadges] = useState<UserBadge[]>([]);
+  const [myBadgeProgress, setMyBadgeProgress] = useState<UserBadgeProgress[]>([]);
+  const [roomPlayerMetaByUserId, setRoomPlayerMetaByUserId] = useState<
+    Record<string, RoomPlayerPublicMeta>
+  >({});
   const [activeRankedRoom, setActiveRankedRoom] = useState<ActiveRankedRoomInfo | null>(null);
   const [rankedQueue, setRankedQueue] = useState<RankedQueueViewState>({
     isOpen: false,
@@ -180,10 +192,16 @@ export function useHoldemRoom() {
     const uid = userIdRef.current;
     if (!uid || !isSupabaseConfigured || !supabase) return;
     try {
-      const latest = await fetchMyProfile(uid);
+      const [latest, badges, progress] = await Promise.all([
+        fetchMyProfile(uid),
+        fetchMyBadges(uid),
+        fetchMyBadgeProgress(uid),
+      ]);
       if (latest) {
         setMyProfile(latest);
       }
+      setMyBadges(badges);
+      setMyBadgeProgress(progress);
     } catch {
       // fail silently
     }
@@ -267,9 +285,17 @@ export function useHoldemRoom() {
           })
           .catch(() => {});
 
-        // Load or initialize 1,000 LP rank profile if user already signed in
+        // Load or initialize 1,000 LP rank profile & badges if user already signed in
         if (currentUid) {
-          const existingProfile = await fetchMyProfile(currentUid);
+          const [existingProfile, badges, progress] = await Promise.all([
+            fetchMyProfile(currentUid),
+            fetchMyBadges(currentUid),
+            fetchMyBadgeProgress(currentUid),
+          ]);
+          if (active) {
+            setMyBadges(badges);
+            setMyBadgeProgress(progress);
+          }
           if (active && existingProfile) {
             setMyProfile(existingProfile);
           } else {
@@ -328,12 +354,40 @@ export function useHoldemRoom() {
     }
   }, [room, isBootstrapping, userId, refreshActiveRankedRoom, refreshMyProfile]);
 
-  // Immediately refresh LP/stats profile as soon as a ranked match finishes & settles LP
+  // Immediately refresh LP/stats/badges/tickets as soon as a ranked match finishes & settles
   useEffect(() => {
     if (room?.status === 'finished' && room.is_ranked && userId) {
       void refreshMyProfile();
     }
   }, [room?.status, room?.is_ranked, room?.lp_settled, userId, refreshMyProfile]);
+
+  // Online mode only: fetch seated human players' TierEmblem & equipped badge public metadata
+  const humanUserIdsKey = players
+    .filter((p) => !p.is_bot && typeof p.user_id === 'string' && p.user_id.length > 0)
+    .map((p) => p.user_id as string)
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    let active = true;
+    if (!room || room.game_mode !== 'online' || !humanUserIdsKey || !isSupabaseConfigured) {
+      setRoomPlayerMetaByUserId({});
+      return;
+    }
+
+    const ids = humanUserIdsKey.split(',').filter(Boolean);
+    void fetchRoomPlayerPublicMeta(ids)
+      .then((meta) => {
+        if (active) setRoomPlayerMetaByUserId(meta);
+      })
+      .catch(() => {
+        // fail silently if Step 3-5 migration not yet applied
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [room?.id, room?.game_mode, room?.status, humanUserIdsKey, myProfile?.equipped_badge_id]);
 
   // Realtime subscription + visibilitychange/online recovery & forced re-subscribe
   useEffect(() => {
@@ -885,6 +939,30 @@ export function useHoldemRoom() {
     [refreshMyProfile],
   );
 
+  const handleEquipBadge = useCallback(
+    async (badgeId: string | null): Promise<{ ok: boolean; error?: string }> => {
+      if (!isSupabaseConfigured) {
+        return { ok: false, error: 'Supabase가 설정되지 않았습니다.' };
+      }
+      try {
+        const res = await equipBadge(badgeId);
+        if (res.ok) {
+          setMyProfile((prev) =>
+            prev ? { ...prev, equipped_badge_id: res.equipped_badge_id } : prev,
+          );
+          void refreshMyProfile();
+          return { ok: true };
+        }
+        return { ok: false, error: '훈장 장착에 실패했습니다.' };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '훈장 장착에 실패했습니다.';
+        void refreshMyProfile();
+        return { ok: false, error: msg };
+      }
+    },
+    [refreshMyProfile],
+  );
+
   const handleCreateRoom = useCallback(async (nickname: string, gameMode: GameMode = 'offline') => {
     setError(null);
     setIsBusy(true);
@@ -1353,6 +1431,9 @@ export function useHoldemRoom() {
     holeCardsByPlayerId,
     currentSettlement,
     myProfile,
+    myBadges,
+    myBadgeProgress,
+    roomPlayerMetaByUserId,
     activeRankedRoom,
     rankedQueue,
     serverClockOffsetMs,
@@ -1367,6 +1448,8 @@ export function useHoldemRoom() {
     isRealtimeConnected,
     syncProfile: handleSyncProfile,
     updateNickname: handleUpdateNickname,
+    equipBadge: handleEquipBadge,
+    refreshProfile: refreshMyProfile,
     createRoom: handleCreateRoom,
     joinRoom: handleJoinRoom,
     addBot: handleAddBot,

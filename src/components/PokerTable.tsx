@@ -20,7 +20,14 @@ import {
   X,
 } from 'lucide-react';
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
-import type { ActionType, HandSettlementRecord, Player, PlayerHoleCards, Room } from '../types/game';
+import type {
+  ActionType,
+  HandSettlementRecord,
+  Player,
+  PlayerHoleCards,
+  Room,
+  RoomPlayerPublicMeta,
+} from '../types/game';
 import { evaluateHand } from '../lib/poker';
 import { getBlindInfo, getRoleSeats, STREET_LABELS } from '../lib/pokerEngine';
 import { playTimerWarningBeep } from '../lib/timerSound';
@@ -32,16 +39,20 @@ import {
   saveTimerSoundEnabled,
 } from '../lib/uiPrefs';
 import { ActionPanel, type TurnTimerState } from './ActionPanel';
+import { BadgeMiniPill } from './BadgeMiniPill';
 import { HandRankingsModal } from './HandRankingsModal';
 import { OnlineShowdownPanel } from './OnlineShowdownPanel';
+import { PlayerBadgePopover } from './PlayerBadgePopover';
 import { PlayingCard, type PlayingCardHighlight } from './PlayingCard';
 import { ShowdownPanel } from './ShowdownPanel';
+import { TierEmblem } from './TierEmblem';
 
 interface PokerTableProps {
   room: Room;
   players: Player[];
   holeCardsByPlayerId: Record<string, PlayerHoleCards>;
   currentSettlement: HandSettlementRecord | null;
+  roomPlayerMetaByUserId: Record<string, RoomPlayerPublicMeta>;
   serverClockOffsetMs: number;
   isSettlingOnline: boolean;
   me: Player | null;
@@ -64,6 +75,7 @@ export function PokerTable({
   players,
   holeCardsByPlayerId,
   currentSettlement,
+  roomPlayerMetaByUserId,
   serverClockOffsetMs,
   isSettlingOnline,
   me,
@@ -86,6 +98,10 @@ export function PokerTable({
   const [isMyCardsHidden, setIsMyCardsHidden] = useState(false);
   const [isRankingsOpen, setIsRankingsOpen] = useState(false);
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
+  const [selectedPopover, setSelectedPopover] = useState<{
+    meta: RoomPlayerPublicMeta;
+    displayNickname: string;
+  } | null>(null);
   const [selectedPotIndex, setSelectedPotIndex] = useState(0);
   const [timerTickNowMs, setTimerTickNowMs] = useState<number>(() => Date.now());
   const lastBeepKeyRef = useRef<string | null>(null);
@@ -451,6 +467,26 @@ export function PokerTable({
     const showSeatHoleCards = isOnlineMode && (!p.is_eliminated || holeRow?.is_revealed === true);
     const seatCardSize = variant === 'slim' ? 'xs' : 'sm';
     const showdownHandName = getSettlementHandName(p);
+    const playerPublicMeta =
+      isOnlineMode && !p.is_bot && p.user_id
+        ? roomPlayerMetaByUserId[p.user_id] ?? null
+        : null;
+    const openPlayerPopover = () => {
+      if (!isOnlineMode || p.is_bot || !p.user_id) return;
+      const fallbackMeta: RoomPlayerPublicMeta = playerPublicMeta ?? {
+        user_id: p.user_id,
+        nickname: p.nickname,
+        lp: 1000,
+        games_played: 0,
+        first_place_count: 0,
+        top3_count: 0,
+        equipped_badge_id: null,
+        equipped_badge_metadata: null,
+        equipped_badge_unlocked_at: null,
+      };
+      setSelectedPopover({ meta: fallbackMeta, displayNickname: p.nickname });
+    };
+    const serverNowMs = Date.now() + serverClockOffsetMs;
 
     const statusBadge = p.is_eliminated ? (
       <span className="font-bold text-slate-400">
@@ -550,17 +586,29 @@ export function PokerTable({
           key={p.id}
           className={`relative rounded-xl border px-1.5 py-1.5 transition-all ${cardStyle}`}
         >
-          {/* Line 1: Name + AI Badge + Role Badges */}
+          {/* Line 1: TierEmblem (Online Human ONLY, NO exact LP) + Name + AI Badge + Role Badges */}
           <div className="flex items-center justify-between gap-0.5">
-            <div className="flex items-center gap-0.5 min-w-0">
-              <span className="text-[11px] font-bold text-slate-100 truncate">{p.nickname}</span>
-              {p.is_bot && (
-                <span className="px-1 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 text-[8px] font-extrabold shrink-0">
-                  AI
-                </span>
-              )}
-              {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
-            </div>
+            {isOnlineMode && !p.is_bot && p.user_id ? (
+              <button
+                type="button"
+                onClick={openPlayerPopover}
+                className="flex items-center gap-1 min-w-0 text-left focus:outline-none active:opacity-80 touch-manipulation"
+              >
+                <TierEmblem lp={playerPublicMeta?.lp ?? 1000} size="xs" />
+                <span className="text-[11px] font-bold text-slate-100 truncate">{p.nickname}</span>
+                {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+              </button>
+            ) : (
+              <div className="flex items-center gap-0.5 min-w-0">
+                <span className="text-[11px] font-bold text-slate-100 truncate">{p.nickname}</span>
+                {p.is_bot && (
+                  <span className="px-1 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 text-[8px] font-extrabold shrink-0">
+                    AI
+                  </span>
+                )}
+                {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+              </div>
+            )}
             <div className="flex items-center gap-0.5 shrink-0">
               {isDealer && (
                 <span className="w-3.5 h-3.5 rounded-full bg-amber-400 text-slate-950 text-[8px] font-black flex items-center justify-center">
@@ -579,6 +627,22 @@ export function PokerTable({
               )}
             </div>
           </div>
+
+          {/* Optional Compressed 1-Line Equipped Badge Pill (Online Human ONLY) */}
+          {isOnlineMode && !p.is_bot && playerPublicMeta?.equipped_badge_id && (
+            <button
+              type="button"
+              onClick={openPlayerPopover}
+              className="mt-0.5 max-w-full flex items-center focus:outline-none active:opacity-80 touch-manipulation"
+            >
+              <BadgeMiniPill
+                badgeId={playerPublicMeta.equipped_badge_id}
+                metadata={playerPublicMeta.equipped_badge_metadata}
+                size="xs"
+                nowMs={serverNowMs}
+              />
+            </button>
+          )}
 
           {/* Line 2: Chips & Bet (Left) + Crisp xs Hole Cards (Right) */}
           <div className="mt-1 flex items-center justify-between gap-1">
@@ -619,24 +683,43 @@ export function PokerTable({
         key={p.id}
         className={`relative rounded-xl border px-2 py-1.5 transition-all ${cardStyle}`}
       >
-        {/* Line 1: Name + AI Badge + Role Badges */}
+        {/* Line 1: TierEmblem (Online Human ONLY, NO exact LP) + Name + AI Badge + Role Badges */}
         <div className="flex items-center justify-between gap-1">
-          <div className="flex items-center gap-0.5 min-w-0">
-            <span className="text-[11px] sm:text-xs font-bold text-slate-100 truncate">
-              {p.nickname}
-            </span>
-            {p.is_bot && (
-              <span className="px-1 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 text-[8px] font-extrabold shrink-0">
-                AI
+          {isOnlineMode && !p.is_bot && p.user_id ? (
+            <button
+              type="button"
+              onClick={openPlayerPopover}
+              className="flex items-center gap-1 min-w-0 text-left focus:outline-none active:opacity-80 touch-manipulation"
+            >
+              <TierEmblem lp={playerPublicMeta?.lp ?? 1000} size="xs" />
+              <span className="text-[11px] sm:text-xs font-bold text-slate-100 truncate">
+                {p.nickname}
               </span>
-            )}
-            {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
-            {isMe && (
-              <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
-                나
+              {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+              {isMe && (
+                <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
+                  나
+                </span>
+              )}
+            </button>
+          ) : (
+            <div className="flex items-center gap-0.5 min-w-0">
+              <span className="text-[11px] sm:text-xs font-bold text-slate-100 truncate">
+                {p.nickname}
               </span>
-            )}
-          </div>
+              {p.is_bot && (
+                <span className="px-1 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 text-[8px] font-extrabold shrink-0">
+                  AI
+                </span>
+              )}
+              {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+              {isMe && (
+                <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
+                  나
+                </span>
+              )}
+            </div>
+          )}
 
           <div className="flex items-center gap-0.5 shrink-0">
             {isDealer && (
@@ -656,6 +739,22 @@ export function PokerTable({
             )}
           </div>
         </div>
+
+        {/* Optional Compressed 1-Line Equipped Badge Pill (Online Human ONLY) */}
+        {isOnlineMode && !p.is_bot && playerPublicMeta?.equipped_badge_id && (
+          <button
+            type="button"
+            onClick={openPlayerPopover}
+            className="mt-0.5 max-w-full flex items-center focus:outline-none active:opacity-80 touch-manipulation"
+          >
+            <BadgeMiniPill
+              badgeId={playerPublicMeta.equipped_badge_id}
+              metadata={playerPublicMeta.equipped_badge_metadata}
+              size="xs"
+              nowMs={serverNowMs}
+            />
+          </button>
+        )}
 
         {/* Line 2: Chips/Status + Compact Hole Cards (Online ONLY) */}
         <div className="mt-1 flex items-center justify-between gap-1">
@@ -710,6 +809,25 @@ export function PokerTable({
         : null;
 
     const hasHoleCards = myHoleCards.length === 2;
+    const myPublicMeta = me.user_id ? roomPlayerMetaByUserId[me.user_id] ?? null : null;
+    const heroServerNowMs = Date.now() + serverClockOffsetMs;
+    const openMyPopover = () => {
+      if (!me.user_id) return;
+      setSelectedPopover({
+        meta: myPublicMeta ?? {
+          user_id: me.user_id,
+          nickname: me.nickname,
+          lp: 1000,
+          games_played: 0,
+          first_place_count: 0,
+          top3_count: 0,
+          equipped_badge_id: null,
+          equipped_badge_metadata: null,
+          equipped_badge_unlocked_at: null,
+        },
+        displayNickname: me.nickname,
+      });
+    };
 
     return (
       <div
@@ -758,10 +876,19 @@ export function PokerTable({
 
         {/* Right: My Name/Roles, Chips, Bet, Live Hand Rank & Privacy Peek */}
         <div className="flex-1 min-w-0 flex flex-col justify-between gap-1">
-          {/* Top line: Identity + Role Chips + Chips */}
+          {/* Top line: TierEmblem + Identity + Role Chips + Chips (NO exact LP!) */}
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1 min-w-0">
-              <span className="text-xs font-extrabold text-slate-100 truncate">{me.nickname}</span>
+              <button
+                type="button"
+                onClick={openMyPopover}
+                className="flex items-center gap-1 min-w-0 text-left focus:outline-none active:opacity-80 touch-manipulation"
+              >
+                <TierEmblem lp={myPublicMeta?.lp ?? 1000} size="xs" />
+                <span className="text-xs font-extrabold text-slate-100 truncate">
+                  {me.nickname}
+                </span>
+              </button>
               <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
                 나
               </span>
@@ -793,6 +920,22 @@ export function PokerTable({
               )}
             </div>
           </div>
+
+          {/* Optional My Equipped Badge Pill (1-line compressed, tappable) */}
+          {myPublicMeta?.equipped_badge_id && (
+            <button
+              type="button"
+              onClick={openMyPopover}
+              className="max-w-full flex items-center focus:outline-none active:opacity-80 touch-manipulation"
+            >
+              <BadgeMiniPill
+                badgeId={myPublicMeta.equipped_badge_id}
+                metadata={myPublicMeta.equipped_badge_metadata}
+                size="xs"
+                nowMs={heroServerNowMs}
+              />
+            </button>
+          )}
 
           {/* Bottom line: Live Hand Rank / Status + Privacy Peek Button */}
           <div className="flex items-center justify-between gap-1.5">
@@ -1219,6 +1362,15 @@ export function PokerTable({
         deckColorMode={isOnlineMode ? deckColorMode : '2color'}
         currentHandRank={isOnlineMode && !effectiveMyCardsHidden ? liveMyHand?.rank ?? null : null}
       />
+
+      {/* Online Player Tier & Official Badge Detail Popover (NO exact LP shown) */}
+      {isOnlineMode && (
+        <PlayerBadgePopover
+          meta={selectedPopover?.meta ?? null}
+          displayNickname={selectedPopover?.displayNickname}
+          onClose={() => setSelectedPopover(null)}
+        />
+      )}
     </div>
   );
 }

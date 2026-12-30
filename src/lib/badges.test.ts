@@ -1,0 +1,365 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BADGE_BY_ID,
+  formatBadgeCollectionCount,
+  formatBadgeMiniLabel,
+  formatBadgePopoverRecord,
+  getNextWeeklySettlementCountdown,
+  getTierFromLp,
+  isWeeklyBadgeActive,
+  OFFICIAL_BADGES,
+} from '../constants/badges';
+import { evaluateHand } from './poker';
+import {
+  evaluateRankedHandBadgeEvents,
+  type HandActionEvent,
+} from '../../supabase/functions/_shared/badges.ts';
+
+describe('Step 3-5 Final: 18 Official Badges, Trump Card Tiers & Formatting', () => {
+  it('defines exactly 18 official badges (4 common, 5 rare, 7 epic, 2 legendary)', () => {
+    expect(OFFICIAL_BADGES).toHaveLength(18);
+    const counts = { common: 0, rare: 0, epic: 0, legendary: 0 };
+    const modeCounts = { milestone: 0, cumulative: 0, best_record: 0, weekly: 0 };
+    for (const b of OFFICIAL_BADGES) {
+      counts[b.rarity] += 1;
+      modeCounts[b.displayMode] += 1;
+      expect(BADGE_BY_ID[b.id]).toBe(b);
+    }
+    expect(counts).toEqual({ common: 4, rare: 5, epic: 7, legendary: 2 });
+    expect(modeCounts).toEqual({ milestone: 2, cumulative: 14, best_record: 1, weekly: 1 });
+  });
+
+  it('maps LP boundaries accurately to all 6 trump card tiers', () => {
+    expect(getTierFromLp(0).key).toBe('ten');
+    expect(getTierFromLp(949).key).toBe('ten');
+    expect(getTierFromLp(950).key).toBe('jack');
+    expect(getTierFromLp(1099).key).toBe('jack');
+    expect(getTierFromLp(1100).key).toBe('queen');
+    expect(getTierFromLp(1249).key).toBe('queen');
+    expect(getTierFromLp(1250).key).toBe('king');
+    expect(getTierFromLp(1399).key).toBe('king');
+    expect(getTierFromLp(1400).key).toBe('ace');
+    expect(getTierFromLp(1599).key).toBe('ace');
+    expect(getTierFromLp(1600).key).toBe('royal');
+    expect(getTierFromLp(2450).key).toBe('royal');
+  });
+
+  it('formats compressed table mini labels for all 4 display modes', () => {
+    const now = new Date('2027-01-12T00:00:00Z').getTime();
+
+    // Milestones: NO number
+    expect(formatBadgeMiniLabel('first_ranked', { count: 1 }, now)).toBe('아레나 입문자');
+    expect(formatBadgeMiniLabel('first_win', { count: 3 }, now)).toBe('첫 트로피');
+
+    // Cumulative (14): `name · N` (games_20 uses `N판`)
+    expect(formatBadgeMiniLabel('bluff_master', { count: 24 }, now)).toBe('블러핑 장인 · 24');
+    expect(formatBadgeMiniLabel('official_badbeat', { count: 19 }, now)).toBe('공식 억까 · 19');
+    expect(formatBadgeMiniLabel('games_20', { count: 142 }, now)).toBe('테이블 단골 · 142판');
+
+    // Best record (`win_streak_3`): `연승 가도 · N연승`
+    expect(formatBadgeMiniLabel('win_streak_3', { count: 5 }, now)).toBe('연승 가도 · 5연승');
+
+    // Weekly Top 100: active shows short week, expired returns null
+    expect(
+      formatBadgeMiniLabel(
+        'weekly_top_100',
+        { active: true, week_label_short: '1월 2주', expires_at: '2027-01-17T15:00:00Z' },
+        now,
+      ),
+    ).toBe('1월 2주 Top 100');
+    expect(
+      formatBadgeMiniLabel(
+        'weekly_top_100',
+        { active: false, week_label_short: '1월 2주', expires_at: '2027-01-17T15:00:00Z' },
+        now,
+      ),
+    ).toBeNull();
+  });
+
+  it('formats popover & collection record text for all 4 display modes', () => {
+    const iso = '2027-01-14T06:00:00.000Z';
+
+    expect(formatBadgePopoverRecord('bluff_master', { count: 24 }, iso)).toBe(
+      '누적 24회 달성 (최초 2027.01.14)',
+    );
+    expect(formatBadgePopoverRecord('games_20', { count: 142 }, iso)).toBe(
+      '누적 142판 완주 (최초 2027.01.14)',
+    );
+    expect(formatBadgePopoverRecord('win_streak_3', { count: 5 }, iso)).toBe(
+      '공식 랭크전 최고 5연속 1위 우승',
+    );
+    expect(
+      formatBadgePopoverRecord(
+        'weekly_top_100',
+        { week_label_full: '2027년 1월 2주차', rank: 14, total_weeks: 3 },
+        iso,
+      ),
+    ).toBe('2027년 1월 2주차 Top 100 (14위) · 총 3회 입상');
+    expect(formatBadgePopoverRecord('first_win', {}, iso)).toBe('2027.01.14 획득');
+
+    expect(formatBadgeCollectionCount('bluff_master', { count: 24 })).toBe('누적 24회');
+    expect(formatBadgeCollectionCount('games_20', { count: 142 })).toBe('누적 142판');
+    expect(formatBadgeCollectionCount('win_streak_3', { count: 5 })).toBe('최고 5연승');
+    expect(formatBadgeCollectionCount('first_ranked', {})).toBe('달성 완료');
+  });
+
+  it('verifies weekly_top_100 active & expires_at guard', () => {
+    const now = new Date('2027-01-12T00:00:00Z').getTime();
+    expect(
+      isWeeklyBadgeActive({ active: true, expires_at: '2027-01-17T15:00:00Z' }, now),
+    ).toBe(true);
+    expect(
+      isWeeklyBadgeActive({ active: true, expires_at: '2027-01-11T15:00:00Z' }, now),
+    ).toBe(false);
+    expect(
+      isWeeklyBadgeActive({ active: false, expires_at: '2027-01-17T15:00:00Z' }, now),
+    ).toBe(false);
+    expect(isWeeklyBadgeActive(null, now)).toBe(false);
+  });
+
+  it('calculates exact KST Monday 00:00 countdown across weekday & Sunday boundary', () => {
+    const sundayNightUtc = new Date('2027-01-10T13:30:00Z').getTime();
+    const cd = getNextWeeklySettlementCountdown(sundayNightUtc);
+    expect(cd.days).toBe(0);
+    expect(cd.hours).toBe(1);
+    expect(cd.minutes).toBe(30);
+    expect(cd.nextSettlementAt.toISOString()).toBe('2027-01-10T15:00:00.000Z');
+
+    const exactMondayKst = new Date('2027-01-10T15:00:00Z').getTime();
+    const cdNext = getNextWeeklySettlementCountdown(exactMondayKst);
+    expect(cdNext.days).toBe(7);
+    expect(cdNext.hours).toBe(0);
+    expect(cdNext.minutes).toBe(0);
+  });
+});
+
+describe('Step 3-5 Final: Zero-Trust Server Per-Hand Badge Evaluator', () => {
+  const playersBase = [
+    { id: 'p1', user_id: 'u1', is_bot: false, chips: 900, is_all_in: false, is_eliminated: false },
+    { id: 'p2', user_id: 'u2', is_bot: false, chips: 900, is_all_in: false, is_eliminated: false },
+  ];
+
+  it('awards bluff_master on Turn/River fold-win when bettor had <= One Pair and folded opponent held stronger hand', () => {
+    // Board on Turn: Kh 9d 4c 2s. p1 holds 7s 2d (One Pair of 2s, rank=1) and bets;
+    // p2 holds Kd Qc (Top Pair of Kings, stronger!) and deliberately folds.
+    const actions: HandActionEvent[] = [
+      {
+        id: 1,
+        street: 'turn',
+        actor_player_id: 'p1',
+        action_type: 'bet_or_raise',
+        amount: 120,
+        pot_before: 100,
+        facing_aggressor_player_id: null,
+        is_forced: false,
+      },
+      {
+        id: 2,
+        street: 'turn',
+        actor_player_id: 'p2',
+        action_type: 'fold',
+        amount: 120,
+        pot_before: 220,
+        facing_aggressor_player_id: 'p1',
+        is_forced: false,
+      },
+    ];
+
+    const events = evaluateRankedHandBadgeEvents({
+      handNumber: 1,
+      settlementType: 'fold_win',
+      communityCards: ['Kh', '9d', '4c', '2s'],
+      allInBeforeRiver: false,
+      players: playersBase,
+      holeCardsByPlayerId: new Map([
+        ['p1', ['7s', '2d']],
+        ['p2', ['Kd', 'Qc']],
+      ]),
+      evaluatedHandsByPlayerId: {},
+      handActionEvents: actions,
+      potResults: [
+        {
+          potIndex: 0,
+          potName: '메인 팟',
+          potAmount: 100,
+          eligibleUserIds: ['p1'],
+          winnerUserIds: ['p1'],
+          winningHandName: null,
+          payouts: { p1: 100 },
+        },
+      ],
+      payouts: { p1: 100 },
+      totalReturns: { p1: 220 },
+    });
+
+    expect(events).toEqual([{ playerId: 'p1', bluff_master: 1 }]);
+  });
+
+  it('awards hero_call on River when winner calls >= 50% pot bet with One Pair or weaker', () => {
+    const board = ['Kd', '8h', '5c', '3s', '2d'];
+    const h1 = evaluateHand(['Ah', '8s', ...board]); // One Pair of 8s (rank = 1)
+    const h2 = evaluateHand(['Qc', 'Js', ...board]); // High Card (bluff)
+    const actions: HandActionEvent[] = [
+      {
+        id: 10,
+        street: 'river',
+        actor_player_id: 'p2',
+        action_type: 'bet_or_raise',
+        amount: 100, // Exact 50% of 200 pre-bet pot!
+        pot_before: 200,
+        facing_aggressor_player_id: null,
+        is_forced: false,
+      },
+      {
+        id: 11,
+        street: 'river',
+        actor_player_id: 'p1',
+        action_type: 'call',
+        amount: 100,
+        pot_before: 300,
+        facing_aggressor_player_id: 'p2',
+        is_forced: false,
+      },
+    ];
+
+    const events = evaluateRankedHandBadgeEvents({
+      handNumber: 1,
+      settlementType: 'showdown',
+      communityCards: board,
+      allInBeforeRiver: false,
+      players: playersBase,
+      holeCardsByPlayerId: new Map([
+        ['p1', ['Ah', '8s']],
+        ['p2', ['Qc', 'Js']],
+      ]),
+      evaluatedHandsByPlayerId: { p1: h1, p2: h2 },
+      handActionEvents: actions,
+      potResults: [
+        {
+          potIndex: 0,
+          potName: '메인 팟',
+          potAmount: 400,
+          eligibleUserIds: ['p1', 'p2'],
+          winnerUserIds: ['p1'],
+          winningHandName: h1.name,
+          payouts: { p1: 400 },
+        },
+      ],
+      payouts: { p1: 400 },
+      totalReturns: { p1: 400 },
+    });
+
+    expect(events).toEqual([{ playerId: 'p1', hero_call: 1 }]);
+  });
+
+  it('awards hero_fold on River when human folds Two Pair+ against a strictly stronger bettor hand', () => {
+    // Board: Ks Qh 9d 4c 2s. p1 bets Trips (9s 9c), p2 folds Two Pair (Kd Qd).
+    const board = ['Ks', 'Qh', '9d', '4c', '2s'];
+    const actions: HandActionEvent[] = [
+      {
+        id: 20,
+        street: 'river',
+        actor_player_id: 'p1',
+        action_type: 'bet_or_raise',
+        amount: 150,
+        pot_before: 180,
+        facing_aggressor_player_id: null,
+        is_forced: false,
+      },
+      {
+        id: 21,
+        street: 'river',
+        actor_player_id: 'p2',
+        action_type: 'fold',
+        amount: 150,
+        pot_before: 330,
+        facing_aggressor_player_id: 'p1',
+        is_forced: false,
+      },
+    ];
+
+    const events = evaluateRankedHandBadgeEvents({
+      handNumber: 1,
+      settlementType: 'fold_win',
+      communityCards: board,
+      allInBeforeRiver: false,
+      players: playersBase,
+      holeCardsByPlayerId: new Map([
+        ['p1', ['9s', '9c']],
+        ['p2', ['Kd', 'Qd']],
+      ]),
+      evaluatedHandsByPlayerId: {},
+      handActionEvents: actions,
+      potResults: [
+        {
+          potIndex: 0,
+          potName: '메인 팟',
+          potAmount: 180,
+          eligibleUserIds: ['p1'],
+          winnerUserIds: ['p1'],
+          winningHandName: null,
+          payouts: { p1: 180 },
+        },
+      ],
+      payouts: { p1: 180 },
+      totalReturns: { p1: 330 },
+    });
+
+    // p1 had Trips (NOT <= One Pair, so NO bluff_master), p2 folded Two Pair facing Trips -> hero_fold!
+    expect(events).toEqual([{ playerId: 'p2', hero_fold: 1 }]);
+  });
+
+  it('awards BOTH river_miracle (winner) and official_badbeat (loser) on pre-river all-in river suckout', () => {
+    // All-in before river. Board: Ah Kd 7c 2s | River: Qh
+    // On Turn (Ah Kd 7c 2s): p2 (As Ad, Trips Aces) is strictly ahead of p1 (Qs Qc, Pair of Queens).
+    // On River (Qh): p1 makes Full House / wait — let's make p1 win with Straight (Js Ts -> Broadway on Qh)!
+    const board = ['Ah', 'Kd', '7c', '2s', 'Qh'];
+    const h1 = evaluateHand(['Jc', 'Td', ...board]); // Broadway Straight on River (behind at Turn!)
+    const h2 = evaluateHand(['As', 'Ac', ...board]); // Trips Aces (ahead at Turn, beaten on River!)
+
+    const allInPlayers = [
+      { id: 'p1', user_id: 'u1', is_bot: false, chips: 0, is_all_in: true, is_eliminated: false },
+      { id: 'p2', user_id: 'u2', is_bot: false, chips: 0, is_all_in: true, is_eliminated: false },
+    ];
+
+    const events = evaluateRankedHandBadgeEvents({
+      handNumber: 1,
+      settlementType: 'showdown',
+      communityCards: board,
+      allInBeforeRiver: true,
+      players: allInPlayers,
+      holeCardsByPlayerId: new Map([
+        ['p1', ['Jc', 'Td']],
+        ['p2', ['As', 'Ac']],
+      ]),
+      evaluatedHandsByPlayerId: { p1: h1, p2: h2 },
+      handActionEvents: [],
+      potResults: [
+        {
+          potIndex: 0,
+          potName: '메인 팟',
+          potAmount: 2000,
+          eligibleUserIds: ['p1', 'p2'],
+          winnerUserIds: ['p1'],
+          winningHandName: h1.name,
+          payouts: { p1: 2000 },
+        },
+      ],
+      payouts: { p1: 2000 },
+      totalReturns: { p1: 2000 },
+    });
+
+    const p1Evt = events.find((e) => e.playerId === 'p1');
+    const p2Evt = events.find((e) => e.playerId === 'p2');
+    expect(p1Evt).toEqual({
+      playerId: 'p1',
+      allin_winner_10: 1,
+      river_miracle: 1,
+      bust_kills: 1,
+    });
+    expect(p2Evt).toEqual({
+      playerId: 'p2',
+      official_badbeat: 1,
+    });
+  });
+});

@@ -1,3 +1,5 @@
+import type { BadgeMetadata } from '../constants/badges';
+
 export type RoomStatus = 'waiting' | 'playing' | 'finished';
 
 export type GameMode = 'offline' | 'online';
@@ -121,6 +123,9 @@ export interface Player {
   lp_before: number | null;
   lp_delta: number | null;
   lp_after: number | null;
+  newly_unlocked_badges?: string[];
+  earned_god_eye_ticket?: boolean;
+  god_eye_ticket_capped?: boolean;
   joined_at: string;
 }
 
@@ -132,9 +137,58 @@ export interface PlayerProfile {
   first_place_count: number;
   top3_count: number;
   equipped_badge_id: string | null;
+  current_win_streak: number;
+  best_win_streak: number;
+  god_eye_tickets: number;
+  last_first_win_reward_date: string | null;
   nickname_updated_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface UserBadge {
+  user_id: string;
+  badge_id: string;
+  unlocked_at: string;
+  metadata: BadgeMetadata;
+}
+
+export interface UserBadgeProgress {
+  user_id: string;
+  badge_id: string;
+  current_value: number;
+  updated_at: string;
+}
+
+export interface LeaderboardEntry {
+  rank: number | null;
+  user_id: string;
+  nickname: string;
+  lp: number;
+  ranked_games_played: number;
+  ranked_wins: number;
+  top3_count: number;
+  equipped_badge_id: string | null;
+  equipped_badge_metadata: BadgeMetadata | null;
+  equipped_badge_unlocked_at?: string | null;
+}
+
+export interface LeaderboardResponse {
+  entries: LeaderboardEntry[];
+  my_entry: LeaderboardEntry | null;
+  server_now: string;
+}
+
+export interface RoomPlayerPublicMeta {
+  user_id: string;
+  nickname: string;
+  lp: number;
+  games_played: number;
+  first_place_count: number;
+  top3_count: number;
+  equipped_badge_id: string | null;
+  equipped_badge_metadata: BadgeMetadata | null;
+  equipped_badge_unlocked_at: string | null;
 }
 
 export interface UpdateNicknameResult {

@@ -1,4 +1,4 @@
-import { Loader2, Shield, Timer, Users, X } from 'lucide-react';
+import { Info, Loader2, Shield, Timer, Users, X } from 'lucide-react';
 import { MODE_LABELS } from '../constants/branding';
 import type { RankedQueueViewState } from '../hooks/useHoldemRoom';
 
@@ -100,8 +100,17 @@ export function RankedQueueModal({ queue, onCancel }: RankedQueueModalProps) {
           </span>
         </div>
 
-        <div className="text-[11px] text-center text-slate-400 leading-relaxed">
-          전원 1,000칩 · 블라인드 5/10 시작 · 25초 턴 타이머 자동 적용
+        <div className="space-y-1.5 text-center">
+          <div className="text-[11px] text-slate-400 leading-relaxed">
+            전원 1,000칩 · 블라인드 5/10 시작 · 25초 턴 타이머 자동 적용
+          </div>
+          <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5 flex items-start gap-1.5 text-left text-[10px] text-slate-400 leading-snug">
+            <Info className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
+            <span>
+              20초 내 인원 미달 시 실력 구간에 맞는 아레나 AI가 합류하며, AI는 리더보드에 집계되지
+              않습니다.
+            </span>
+          </div>
         </div>
 
         {/* Cancel Button */}

@@ -1,0 +1,510 @@
+export type BadgeRarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+export type BadgeDisplayMode = 'milestone' | 'cumulative' | 'best_record' | 'weekly';
+
+export type BadgeId =
+  // Common (4)
+  | 'first_ranked'
+  | 'first_win'
+  | 'games_20'
+  | 'hand_full_house'
+  // Rare (5)
+  | 'bluff_master'
+  | 'official_badbeat'
+  | 'ice_heart'
+  | 'allin_winner_10'
+  | 'table_reaper'
+  // Epic (7)
+  | 'hero_call'
+  | 'hero_fold'
+  | 'phoenix'
+  | 'win_streak_3'
+  | 'seven_two_curse'
+  | 'river_miracle'
+  | 'hand_quads'
+  // Legendary (2)
+  | 'weekly_top_100'
+  | 'royal_blood';
+
+export interface BadgeDefinition {
+  id: BadgeId;
+  name: string;
+  rarity: BadgeRarity;
+  displayMode: BadgeDisplayMode;
+  description: string;
+  target: number;
+  unitLabel: string;
+  iconKey: string;
+  isWeekly?: boolean;
+}
+
+export const RARITY_META: Record<
+  BadgeRarity,
+  {
+    label: string;
+    order: number;
+    pillClass: string;
+    cardGlowClass: string;
+    accentTextClass: string;
+    progressBarClass: string;
+  }
+> = {
+  legendary: {
+    label: '전설',
+    order: 0,
+    pillClass:
+      'bg-gradient-to-r from-rose-500/25 via-amber-400/25 to-fuchsia-500/25 border-amber-300/70 text-amber-200',
+    cardGlowClass:
+      'bg-gradient-to-br from-rose-950/65 via-slate-900 to-amber-950/55 border-amber-400/70 shadow-lg shadow-rose-950/50',
+    accentTextClass: 'text-amber-300',
+    progressBarClass: 'bg-gradient-to-r from-rose-500 via-amber-400 to-fuchsia-400',
+  },
+  epic: {
+    label: '영웅',
+    order: 1,
+    pillClass: 'bg-purple-500/20 border-purple-400/60 text-purple-200',
+    cardGlowClass:
+      'bg-gradient-to-br from-purple-950/60 via-slate-900 to-amber-950/35 border-purple-400/60 shadow-md shadow-purple-950/40',
+    accentTextClass: 'text-purple-300',
+    progressBarClass: 'bg-gradient-to-r from-purple-500 to-amber-400',
+  },
+  rare: {
+    label: '희귀',
+    order: 2,
+    pillClass: 'bg-emerald-500/18 border-emerald-400/55 text-emerald-200',
+    cardGlowClass:
+      'bg-gradient-to-br from-emerald-950/55 via-slate-900 to-sky-950/40 border-emerald-400/55 shadow-md shadow-emerald-950/40',
+    accentTextClass: 'text-emerald-300',
+    progressBarClass: 'bg-gradient-to-r from-emerald-400 to-sky-400',
+  },
+  common: {
+    label: '일반',
+    order: 3,
+    pillClass: 'bg-slate-700/70 border-slate-400/50 text-slate-200',
+    cardGlowClass:
+      'bg-gradient-to-br from-slate-800/85 via-slate-900 to-slate-950 border-slate-500/55 shadow-sm shadow-black/40',
+    accentTextClass: 'text-slate-200',
+    progressBarClass: 'bg-slate-300',
+  },
+};
+
+export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
+  // Legendary (2)
+  {
+    id: 'weekly_top_100',
+    name: 'Top 100 랭커',
+    rarity: 'legendary',
+    displayMode: 'weekly',
+    description: '주간 결산(월 00:00 KST) 10판 이상 · 1,100 LP 이상 상위 100명 진입 (7일간 장착)',
+    target: 1,
+    unitLabel: '회',
+    iconKey: 'crown',
+    isWeekly: true,
+  },
+  {
+    id: 'royal_blood',
+    name: '로열 블러드',
+    rarity: 'legendary',
+    displayMode: 'cumulative',
+    description: '공식 랭크 쇼다운에서 스트레이트 플러시 또는 로열 플러시로 승리',
+    target: 1,
+    unitLabel: '회',
+    iconKey: 'sparkles',
+  },
+  // Epic (7)
+  {
+    id: 'hero_call',
+    name: '히어로 콜',
+    rarity: 'epic',
+    displayMode: 'cumulative',
+    description: '리버에서 원페어 이하로 팟 50% 이상 상대 베팅을 콜해 쇼다운 승리 누적 5회',
+    target: 5,
+    unitLabel: '회',
+    iconKey: 'eye',
+  },
+  {
+    id: 'hero_fold',
+    name: '히어로 폴드',
+    rarity: 'epic',
+    displayMode: 'cumulative',
+    description: '리버에서 투페어 이상으로 폴드했는데 상대 패가 실제로 더 강했던 순간 누적 5회',
+    target: 5,
+    unitLabel: '회',
+    iconKey: 'shield-check',
+  },
+  {
+    id: 'phoenix',
+    name: '불사조',
+    rarity: 'epic',
+    displayMode: 'cumulative',
+    description: '보유 칩이 5 BB 이하로 떨어진 뒤 역전하여 해당 공식 랭크전 1위 우승',
+    target: 1,
+    unitLabel: '회',
+    iconKey: 'flame',
+  },
+  {
+    id: 'win_streak_3',
+    name: '연승 가도',
+    rarity: 'epic',
+    displayMode: 'best_record',
+    description: '공식 랭크전 3연속 1위 우승 (최고 연승 기록 표기)',
+    target: 3,
+    unitLabel: '연승',
+    iconKey: 'zap',
+  },
+  {
+    id: 'seven_two_curse',
+    name: '7-2의 저주',
+    rarity: 'epic',
+    displayMode: 'cumulative',
+    description: '7-2 오프수딧으로 리버(보드 5장)까지 진행해 10 BB 이상 팟 획득',
+    target: 1,
+    unitLabel: '회',
+    iconKey: 'skull',
+  },
+  {
+    id: 'river_miracle',
+    name: '리버의 축복',
+    rarity: 'epic',
+    displayMode: 'cumulative',
+    description: '리버 전 올인 쇼다운에서 턴 시점 열세를 리버 1장으로 역전 승리 누적 5회',
+    target: 5,
+    unitLabel: '회',
+    iconKey: 'waves',
+  },
+  {
+    id: 'hand_quads',
+    name: '포카드 헌터',
+    rarity: 'epic',
+    displayMode: 'cumulative',
+    description: '공식 랭크 쇼다운에서 포카드(Four of a Kind)로 승리 누적 3회',
+    target: 3,
+    unitLabel: '회',
+    iconKey: 'diamond',
+  },
+  // Rare (5)
+  {
+    id: 'bluff_master',
+    name: '블러핑 장인',
+    rarity: 'rare',
+    displayMode: 'cumulative',
+    description: '턴/리버에서 원페어 이하로 베팅·레이즈해 더 강한 패의 상대를 전원 폴드시킴 누적 10회',
+    target: 10,
+    unitLabel: '회',
+    iconKey: 'ghost',
+  },
+  {
+    id: 'official_badbeat',
+    name: '공식 억까',
+    rarity: 'rare',
+    displayMode: 'cumulative',
+    description: '리버 전 올인 쇼다운에서 턴 시점 앞서 있다가 리버 1장으로 역전패 누적 5회',
+    target: 5,
+    unitLabel: '회',
+    iconKey: 'heart-crack',
+  },
+  {
+    id: 'ice_heart',
+    name: '얼음 심장',
+    rarity: 'rare',
+    displayMode: 'cumulative',
+    description: '한 매치에서 15핸드 이상 생존 + 프리플랍 폴드율 70% 이상으로 2위 이내 입상',
+    target: 1,
+    unitLabel: '회',
+    iconKey: 'snowflake',
+  },
+  {
+    id: 'allin_winner_10',
+    name: '올인 승부사',
+    rarity: 'rare',
+    displayMode: 'cumulative',
+    description: '올인 쇼다운 누적 10회 승리',
+    target: 10,
+    unitLabel: '회',
+    iconKey: 'swords',
+  },
+  {
+    id: 'table_reaper',
+    name: '테이블 학살자',
+    rarity: 'rare',
+    displayMode: 'cumulative',
+    description: '한 공식 랭크 매치에서 상대 3명 이상 직접 탈락(버스트)시킴',
+    target: 1,
+    unitLabel: '회',
+    iconKey: 'target',
+  },
+  // Common (4)
+  {
+    id: 'first_ranked',
+    name: '아레나 입문자',
+    rarity: 'common',
+    displayMode: 'milestone',
+    description: '공식 랭크전 첫 판 완주',
+    target: 1,
+    unitLabel: '판',
+    iconKey: 'shield',
+  },
+  {
+    id: 'first_win',
+    name: '첫 트로피',
+    rarity: 'common',
+    displayMode: 'milestone',
+    description: '공식 랭크전 첫 1위 우승',
+    target: 1,
+    unitLabel: '승',
+    iconKey: 'trophy',
+  },
+  {
+    id: 'games_20',
+    name: '테이블 단골',
+    rarity: 'common',
+    displayMode: 'cumulative',
+    description: '공식 랭크전 누적 20판 완주',
+    target: 20,
+    unitLabel: '판',
+    iconKey: 'award',
+  },
+  {
+    id: 'hand_full_house',
+    name: '풀하우스 장인',
+    rarity: 'common',
+    displayMode: 'cumulative',
+    description: '공식 랭크 쇼다운에서 풀하우스 이상 족보로 승리',
+    target: 1,
+    unitLabel: '회',
+    iconKey: 'layers',
+  },
+] as const;
+
+export const BADGE_BY_ID: Readonly<Record<string, BadgeDefinition>> = Object.fromEntries(
+  OFFICIAL_BADGES.map((b) => [b.id, b]),
+);
+
+export type TierKey = 'ten' | 'jack' | 'queen' | 'king' | 'ace' | 'royal';
+
+export interface TierInfo {
+  key: TierKey;
+  rankSymbol: string;
+  title: string;
+  subtitle: string;
+  minLp: number;
+  maxLp: number | null;
+}
+
+export const TIER_BANDS: readonly TierInfo[] = [
+  { key: 'ten', rankSymbol: '10', title: '10 티어', subtitle: '다크 슬레이트', minLp: 0, maxLp: 949 },
+  { key: 'jack', rankSymbol: 'J', title: 'J 티어', subtitle: '브론즈 메탈', minLp: 950, maxLp: 1099 },
+  { key: 'queen', rankSymbol: 'Q', title: 'Q 티어', subtitle: '실버 글로우', minLp: 1100, maxLp: 1249 },
+  { key: 'king', rankSymbol: 'K', title: 'K 티어', subtitle: '샴페인 골드', minLp: 1250, maxLp: 1399 },
+  { key: 'ace', rankSymbol: 'A', title: 'A 티어', subtitle: '크림슨 루비', minLp: 1400, maxLp: 1599 },
+  { key: 'royal', rankSymbol: '♛', title: 'Royal 티어', subtitle: '골드 프리즘', minLp: 1600, maxLp: null },
+] as const;
+
+export function getTierFromLp(lp: number): TierInfo {
+  const safeLp = Number.isFinite(lp) ? Math.max(0, Math.floor(lp)) : 1000;
+  if (safeLp >= 1600) return TIER_BANDS[5];
+  if (safeLp >= 1400) return TIER_BANDS[4];
+  if (safeLp >= 1250) return TIER_BANDS[3];
+  if (safeLp >= 1100) return TIER_BANDS[2];
+  if (safeLp >= 950) return TIER_BANDS[1];
+  return TIER_BANDS[0];
+}
+
+export interface BadgeMetadata {
+  count?: number;
+  active?: boolean;
+  week_label_short?: string;
+  week_label_full?: string;
+  rank?: number;
+  expires_at?: string;
+  best_rank?: number;
+  best_week_label?: string;
+  total_weeks?: number;
+}
+
+/** Backwards-compatible alias for BadgeMetadata */
+export type WeeklyBadgeMetadata = BadgeMetadata;
+
+export function isWeeklyBadgeActive(
+  metadata: BadgeMetadata | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!metadata || metadata.active !== true) return false;
+  if (!metadata.expires_at) return false;
+  const expiresMs = new Date(metadata.expires_at).getTime();
+  return Number.isFinite(expiresMs) && expiresMs > nowMs;
+}
+
+export function formatUnlockedDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}.${m}.${day}`;
+}
+
+export function getBadgeCount(metadata: BadgeMetadata | null | undefined): number | null {
+  const raw = metadata?.count;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.floor(raw);
+  }
+  return null;
+}
+
+/**
+ * Compact 1-line label for Table Seats, Hero Dock & Leaderboard rows:
+ * - Cumulative (14): `블러핑 장인 · 24`, `공식 억까 · 19`, `테이블 단골 · 142판`
+ * - Best record (`win_streak_3`): `연승 가도 · 5연승`
+ * - Active weekly (`weekly_top_100`): `1월 2주 Top 100` (returns null if expired)
+ * - Milestone (2): `아레나 입문자`, `첫 트로피` (no number)
+ */
+export function formatBadgeMiniLabel(
+  badgeId: string | null | undefined,
+  metadata?: BadgeMetadata | null,
+  nowMs: number = Date.now(),
+): string | null {
+  if (!badgeId) return null;
+  const def = BADGE_BY_ID[badgeId];
+  if (!def) return null;
+
+  if (def.displayMode === 'weekly') {
+    if (!isWeeklyBadgeActive(metadata, nowMs)) return null;
+    const shortWeek = metadata?.week_label_short?.trim();
+    return shortWeek ? `${shortWeek} Top 100` : 'Top 100';
+  }
+
+  if (def.displayMode === 'milestone') {
+    return def.name;
+  }
+
+  const count = getBadgeCount(metadata);
+  if (count === null) return def.name;
+
+  if (def.displayMode === 'best_record') {
+    return `${def.name} · ${count.toLocaleString()}연승`;
+  }
+
+  if (def.id === 'games_20') {
+    return `${def.name} · ${count.toLocaleString()}판`;
+  }
+
+  return `${def.name} · ${count.toLocaleString()}`;
+}
+
+/**
+ * Detailed record string for the in-game PlayerBadgePopover:
+ * - Cumulative: `누적 24회 달성 (최초 2027.01.14)` / `누적 142판 완주 (최초 2027.01.14)`
+ * - Best record: `공식 랭크전 최고 5연속 1위 우승`
+ * - Weekly Top 100: `2027년 1월 2주차 Top 100 (14위) · 총 N회 입상`
+ * - Milestone: `2027.01.14 획득`
+ */
+export function formatBadgePopoverRecord(
+  badgeId: string,
+  metadata?: BadgeMetadata | null,
+  unlockedAt?: string | null,
+): string {
+  const def = BADGE_BY_ID[badgeId];
+  if (!def) return '';
+
+  const dateText = formatUnlockedDate(unlockedAt);
+
+  if (def.displayMode === 'weekly') {
+    const weekFull = metadata?.week_label_full ?? '주간 결산';
+    const rankPart = metadata?.rank ? ` (${metadata.rank}위)` : '';
+    const totalWeeks =
+      typeof metadata?.total_weeks === 'number' && metadata.total_weeks > 0
+        ? metadata.total_weeks
+        : 1;
+    return `${weekFull} Top 100${rankPart} · 총 ${totalWeeks}회 입상`;
+  }
+
+  const count = getBadgeCount(metadata);
+
+  if (def.displayMode === 'best_record') {
+    const streak = count ?? def.target;
+    return `공식 랭크전 최고 ${streak.toLocaleString()}연속 1위 우승`;
+  }
+
+  if (def.displayMode === 'cumulative') {
+    const safeCount = count ?? def.target;
+    const dateSuffix = dateText ? ` (최초 ${dateText})` : '';
+    if (def.id === 'games_20') {
+      return `누적 ${safeCount.toLocaleString()}판 완주${dateSuffix}`;
+    }
+    return `누적 ${safeCount.toLocaleString()}회 달성${dateSuffix}`;
+  }
+
+  return dateText ? `${dateText} 획득` : '달성 완료';
+}
+
+/**
+ * Concise unlocked record chip for BadgeCollectionModal cards:
+ * - Cumulative: `누적 24회` / `누적 142판`
+ * - Best record: `최고 5연승`
+ * - Milestone: `달성 완료`
+ */
+export function formatBadgeCollectionCount(
+  badgeId: string,
+  metadata?: BadgeMetadata | null,
+  fallbackValue?: number,
+): string {
+  const def = BADGE_BY_ID[badgeId];
+  if (!def || def.displayMode === 'milestone') return '달성 완료';
+
+  const count = getBadgeCount(metadata) ?? (fallbackValue && fallbackValue > 0 ? fallbackValue : def.target);
+
+  if (def.displayMode === 'best_record') {
+    return `최고 ${count.toLocaleString()}연승`;
+  }
+
+  if (def.id === 'games_20') {
+    return `누적 ${count.toLocaleString()}판`;
+  }
+
+  return `누적 ${count.toLocaleString()}회`;
+}
+
+export interface WeeklyCountdownInfo {
+  days: number;
+  hours: number;
+  minutes: number;
+  label: string;
+  nextSettlementAt: Date;
+}
+
+/**
+ * Computes exact countdown until next Monday 00:00 KST (UTC+9).
+ */
+export function getNextWeeklySettlementCountdown(nowMs: number = Date.now()): WeeklyCountdownInfo {
+  const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+  const kstDate = new Date(nowMs + KST_OFFSET_MS);
+  const kstDay = kstDate.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+  const daysUntilNextMonday = kstDay === 1 ? 7 : (8 - kstDay) % 7 || 7;
+
+  const nextMondayKstUtcMs =
+    Date.UTC(
+      kstDate.getUTCFullYear(),
+      kstDate.getUTCMonth(),
+      kstDate.getUTCDate() + daysUntilNextMonday,
+      0,
+      0,
+      0,
+      0,
+    ) - KST_OFFSET_MS;
+
+  const diffMs = Math.max(0, nextMondayKstUtcMs - nowMs);
+  const totalMinutes = Math.floor(diffMs / (60 * 1000));
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+
+  return {
+    days,
+    hours,
+    minutes,
+    label: `${days}일 ${String(hours).padStart(2, '0')}시간 ${String(minutes).padStart(2, '0')}분`,
+    nextSettlementAt: new Date(nextMondayKstUtcMs),
+  };
+}

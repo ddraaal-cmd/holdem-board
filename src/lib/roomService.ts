@@ -1,3 +1,4 @@
+import type { WeeklyBadgeMetadata } from '../constants/badges';
 import type {
   ActiveRankedRoomInfo,
   CommunityStreet,
@@ -5,13 +6,18 @@ import type {
   GameStateSnapshot,
   HandSettlementPayload,
   HandSettlementRecord,
+  LeaderboardEntry,
+  LeaderboardResponse,
   Player,
   PlayerHoleCards,
   PlayerProfile,
   RankedQueueResponse,
   Room,
+  RoomPlayerPublicMeta,
   Street,
   UpdateNicknameResult,
+  UserBadge,
+  UserBadgeProgress,
 } from '../types/game';
 import { supabase } from './supabase';
 
@@ -76,6 +82,11 @@ function normalizePlayer(raw: Player): Player {
     lp_before: typeof raw.lp_before === 'number' ? raw.lp_before : null,
     lp_delta: typeof raw.lp_delta === 'number' ? raw.lp_delta : null,
     lp_after: typeof raw.lp_after === 'number' ? raw.lp_after : null,
+    newly_unlocked_badges: Array.isArray(raw.newly_unlocked_badges)
+      ? raw.newly_unlocked_badges.filter((b): b is string => typeof b === 'string')
+      : [],
+    earned_god_eye_ticket: Boolean(raw.earned_god_eye_ticket),
+    god_eye_ticket_capped: Boolean(raw.god_eye_ticket_capped),
   };
 }
 
@@ -115,8 +126,26 @@ export async function ensureAnonymousAuth(): Promise<string> {
 }
 
 function normalizeProfile(raw: PlayerProfile): PlayerProfile {
+  const currentStreak =
+    typeof raw.current_win_streak === 'number' && raw.current_win_streak >= 0
+      ? raw.current_win_streak
+      : 0;
+  const bestStreak =
+    typeof raw.best_win_streak === 'number' && raw.best_win_streak >= 0
+      ? Math.max(raw.best_win_streak, currentStreak)
+      : currentStreak;
+
   return {
     ...raw,
+    equipped_badge_id: typeof raw.equipped_badge_id === 'string' ? raw.equipped_badge_id : null,
+    current_win_streak: currentStreak,
+    best_win_streak: bestStreak,
+    god_eye_tickets:
+      typeof raw.god_eye_tickets === 'number' && raw.god_eye_tickets >= 0
+        ? raw.god_eye_tickets
+        : 0,
+    last_first_win_reward_date:
+      typeof raw.last_first_win_reward_date === 'string' ? raw.last_first_win_reward_date : null,
     nickname_updated_at:
       typeof raw.nickname_updated_at === 'string' ? raw.nickname_updated_at : null,
   };
@@ -837,6 +866,138 @@ export async function leaveRankedQueue(): Promise<{
   };
 }
 
+// ----------------------------------------------------------------------------
+// Step 3-5: Official Top 100 Leaderboard, Official Badges & Table Public Meta
+// ----------------------------------------------------------------------------
+
+export async function fetchMyBadges(userId: string): Promise<UserBadge[]> {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('user_badges')
+    .select('user_id, badge_id, unlocked_at, metadata')
+    .eq('user_id', userId);
+
+  if (error || !data) return [];
+  return (data as UserBadge[]).map((row) => ({
+    ...row,
+    metadata: (row.metadata ?? {}) as WeeklyBadgeMetadata,
+  }));
+}
+
+export async function fetchMyBadgeProgress(userId: string): Promise<UserBadgeProgress[]> {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('user_badge_progress')
+    .select('user_id, badge_id, current_value, updated_at')
+    .eq('user_id', userId);
+
+  if (error || !data) return [];
+  return data as UserBadgeProgress[];
+}
+
+export async function equipBadge(
+  badgeId: string | null,
+): Promise<{ ok: boolean; equipped_badge_id: string | null }> {
+  const client = requireClient();
+  await ensureAnonymousAuth();
+
+  const { data, error } = await client.rpc('equip_badge', {
+    p_badge_id: badgeId,
+  });
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  const parsed = data as { ok?: boolean; equipped_badge_id?: string | null };
+  return {
+    ok: Boolean(parsed.ok),
+    equipped_badge_id:
+      typeof parsed.equipped_badge_id === 'string' ? parsed.equipped_badge_id : null,
+  };
+}
+
+export async function fetchRankedLeaderboard(limit = 100): Promise<LeaderboardResponse> {
+  const client = requireClient();
+  await ensureAnonymousAuth();
+
+  const { data, error } = await client.rpc('get_ranked_leaderboard', {
+    p_limit: limit,
+  });
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  const parsed = data as {
+    entries?: LeaderboardEntry[];
+    my_entry?: LeaderboardEntry | null;
+    server_now?: string;
+  };
+
+  return {
+    entries: Array.isArray(parsed.entries) ? parsed.entries : [],
+    my_entry: parsed.my_entry ?? null,
+    server_now: typeof parsed.server_now === 'string' ? parsed.server_now : new Date().toISOString(),
+  };
+}
+
+export async function fetchRoomPlayerPublicMeta(
+  userIds: string[],
+): Promise<Record<string, RoomPlayerPublicMeta>> {
+  const uniqueIds = Array.from(new Set(userIds.filter((id) => Boolean(id))));
+  if (uniqueIds.length === 0) return {};
+
+  const client = requireClient();
+  const [profilesRes, badgesRes] = await Promise.all([
+    client
+      .from('player_profiles')
+      .select('user_id, nickname, lp, games_played, first_place_count, top3_count, equipped_badge_id')
+      .in('user_id', uniqueIds),
+    client
+      .from('user_badges')
+      .select('user_id, badge_id, unlocked_at, metadata')
+      .in('user_id', uniqueIds),
+  ]);
+
+  if (profilesRes.error || !profilesRes.data) {
+    return {};
+  }
+
+  const badgesByKey = new Map<string, UserBadge>();
+  for (const b of (badgesRes.data ?? []) as UserBadge[]) {
+    badgesByKey.set(`${b.user_id}:${b.badge_id}`, b);
+  }
+
+  const result: Record<string, RoomPlayerPublicMeta> = {};
+  for (const raw of profilesRes.data as Array<{
+    user_id: string;
+    nickname: string;
+    lp: number;
+    games_played: number;
+    first_place_count: number;
+    top3_count: number;
+    equipped_badge_id: string | null;
+  }>) {
+    const equippedId = typeof raw.equipped_badge_id === 'string' ? raw.equipped_badge_id : null;
+    const matchedBadge = equippedId ? badgesByKey.get(`${raw.user_id}:${equippedId}`) : undefined;
+
+    result[raw.user_id] = {
+      user_id: raw.user_id,
+      nickname: raw.nickname,
+      lp: typeof raw.lp === 'number' ? raw.lp : 1000,
+      games_played: typeof raw.games_played === 'number' ? raw.games_played : 0,
+      first_place_count: typeof raw.first_place_count === 'number' ? raw.first_place_count : 0,
+      top3_count: typeof raw.top3_count === 'number' ? raw.top3_count : 0,
+      equipped_badge_id: matchedBadge ? equippedId : null,
+      equipped_badge_metadata: matchedBadge ? ((matchedBadge.metadata ?? {}) as WeeklyBadgeMetadata) : null,
+      equipped_badge_unlocked_at: matchedBadge?.unlocked_at ?? null,
+    };
+  }
+
+  return result;
+}
+
 function mapRpcError(message?: string): string {
   if (!message) return '요청 처리 중 오류가 발생했습니다.';
   if (message.includes('ROOM_NOT_FOUND')) return '존재하지 않는 방 코드입니다.';
@@ -861,6 +1022,10 @@ function mapRpcError(message?: string): string {
     return 'AI 봇은 비공개 친선·연습방에서만 이용할 수 있습니다.';
   if (message.includes('HOST_ONLY')) return '방장만 AI 봇을 초대하거나 제거할 수 있습니다.';
   if (message.includes('BOT_NOT_FOUND')) return '제거할 AI 봇을 찾을 수 없습니다.';
+  if (message.includes('BADGE_NOT_OWNED')) return '아직 획득하지 않은 훈장입니다.';
+  if (message.includes('WEEKLY_BADGE_EXPIRED'))
+    return '주간 Top 100 훈장 기간이 만료되어 장착할 수 없습니다.';
+  if (message.includes('PROFILE_NOT_FOUND')) return '먼저 프로필 닉네임을 설정해 주세요.';
   if (message.includes('NOT_ROOM_MEMBER')) return '이 방의 참가자가 아닙니다.';
   if (message.includes('NOT_ONLINE_MODE') || message.includes('OFFLINE_MODE_NOT_SUPPORTED'))
     return '공식 랭크 또는 친선·연습방에서만 서버 자동 정산을 호출할 수 있습니다.';

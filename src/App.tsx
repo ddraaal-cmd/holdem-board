@@ -14,6 +14,9 @@ export function App() {
     holeCardsByPlayerId,
     currentSettlement,
     myProfile,
+    myBadges,
+    myBadgeProgress,
+    roomPlayerMetaByUserId,
     activeRankedRoom,
     rankedQueue,
     serverClockOffsetMs,
@@ -26,6 +29,7 @@ export function App() {
     clearError,
     isRealtimeConnected,
     updateNickname,
+    equipBadge,
     createRoom,
     joinRoom,
     addBot,
@@ -68,12 +72,15 @@ export function App() {
       <EntryScreen
         initialRoomCode={initialRoomCode}
         myProfile={myProfile}
+        myBadges={myBadges}
+        myBadgeProgress={myBadgeProgress}
         activeRankedRoom={activeRankedRoom}
         rankedQueue={rankedQueue}
         serverClockOffsetMs={serverClockOffsetMs}
         isBusy={isBusy}
         error={error}
         onUpdateNickname={updateNickname}
+        onEquipBadge={equipBadge}
         onCreateRoom={createRoom}
         onJoinRoom={joinRoom}
         onJoinRankedQueue={joinRankedQueue}
@@ -107,9 +114,11 @@ export function App() {
         room={room}
         players={players}
         lastSettlement={currentSettlement}
+        myProfile={myProfile}
         me={me}
         isHost={isHost}
         isBusy={isBusy}
+        onEquipBadge={equipBadge}
         onRestartGame={startGame}
         onLeaveRoom={leaveRoom}
       />
@@ -122,6 +131,7 @@ export function App() {
       players={players}
       holeCardsByPlayerId={holeCardsByPlayerId}
       currentSettlement={currentSettlement}
+      roomPlayerMetaByUserId={roomPlayerMetaByUserId}
       serverClockOffsetMs={serverClockOffsetMs}
       isSettlingOnline={isSettlingOnline}
       me={me}

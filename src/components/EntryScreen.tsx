@@ -5,6 +5,8 @@ import {
   Award,
   ChevronDown,
   Coins,
+  Eye,
+  Info,
   LogIn,
   Pencil,
   PlusCircle,
@@ -14,27 +16,37 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
+import { isWeeklyBadgeActive, OFFICIAL_BADGES } from '../constants/badges';
 import { APP_NAME, APP_NAME_EN, APP_SUBTITLE, MODE_LABELS } from '../constants/branding';
 import type {
   ActiveRankedRoomInfo,
   GameMode,
   PlayerProfile,
   UpdateNicknameResult,
+  UserBadge,
+  UserBadgeProgress,
 } from '../types/game';
 import type { RankedQueueViewState } from '../hooks/useHoldemRoom';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { BadgeCollectionModal } from './BadgeCollectionModal';
+import { BadgeMiniPill } from './BadgeMiniPill';
+import { LeaderboardModal } from './LeaderboardModal';
 import { NicknameEditModal } from './NicknameEditModal';
 import { RankedQueueModal } from './RankedQueueModal';
+import { TierEmblem } from './TierEmblem';
 
 interface EntryScreenProps {
   initialRoomCode: string;
   myProfile: PlayerProfile | null;
+  myBadges: UserBadge[];
+  myBadgeProgress: UserBadgeProgress[];
   activeRankedRoom: ActiveRankedRoomInfo | null;
   rankedQueue: RankedQueueViewState;
   serverClockOffsetMs: number;
   isBusy: boolean;
   error: string | null;
   onUpdateNickname: (nickname: string) => Promise<UpdateNicknameResult>;
+  onEquipBadge: (badgeId: string | null) => Promise<{ ok: boolean; error?: string }>;
   onCreateRoom: (nickname: string, gameMode: GameMode) => Promise<void>;
   onJoinRoom: (code: string, nickname: string) => Promise<void>;
   onJoinRankedQueue: (nickname: string) => Promise<void>;
@@ -56,12 +68,15 @@ const sanitizeRoomCode = (raw: string) =>
 export function EntryScreen({
   initialRoomCode,
   myProfile,
+  myBadges,
+  myBadgeProgress,
   activeRankedRoom,
   rankedQueue,
   serverClockOffsetMs,
   isBusy,
   error,
   onUpdateNickname,
+  onEquipBadge,
   onCreateRoom,
   onJoinRoom,
   onJoinRankedQueue,
@@ -80,6 +95,8 @@ export function EntryScreen({
   const [offlineCode, setOfflineCode] = useState('');
 
   const [isNicknameModalOpen, setIsNicknameModalOpen] = useState(false);
+  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
+  const [isBadgeCollectionOpen, setIsBadgeCollectionOpen] = useState(false);
   const [nicknameContextHint, setNicknameContextHint] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
@@ -90,6 +107,17 @@ export function EntryScreen({
   const normalizedOfflineCode = sanitizeRoomCode(offlineCode);
   const effectiveNickname = myProfile?.nickname?.trim() ?? '';
   const hasActiveRankedLock = Boolean(activeRankedRoom?.has_active_room && activeRankedRoom.room_id);
+
+  const nowMs = Date.now() + serverClockOffsetMs;
+  const equippedBadgeRow = myProfile?.equipped_badge_id
+    ? myBadges.find((b) => b.badge_id === myProfile.equipped_badge_id) ?? null
+    : null;
+  const unlockedBadgeCount = OFFICIAL_BADGES.filter((def) => {
+    const owned = myBadges.find((b) => b.badge_id === def.id);
+    if (!owned) return false;
+    if (def.id === 'weekly_top_100') return isWeeklyBadgeActive(owned.metadata, nowMs);
+    return true;
+  }).length;
 
   const runActionWithNickname = (action: PendingAction, nick: string) => {
     switch (action.type) {
@@ -183,48 +211,86 @@ export function EntryScreen({
         </div>
       </header>
 
-      {/* Top Profile Bar: Nickname (+ Edit Button), Current LP & Record */}
-      <section className="rounded-2xl bg-slate-900/90 border border-amber-500/35 px-3 py-2.5 flex items-center justify-between gap-2 shadow-md shadow-black/40">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-8 h-8 rounded-xl bg-amber-400/15 border border-amber-400/40 flex items-center justify-center shrink-0">
-            <Award className="w-4 h-4 text-amber-300" />
-          </span>
+      {/* Top Profile Bar: TierEmblem, Nickname (+ Edit), Exact LP, Tickets & Quick Nav */}
+      <section className="rounded-2xl bg-slate-900/90 border border-amber-500/35 px-3 py-2.5 space-y-2 shadow-md shadow-black/40">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <TierEmblem lp={myProfile?.lp ?? 1000} size="sm" />
 
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-xs sm:text-sm font-extrabold text-slate-100 truncate">
-                {myProfile ? myProfile.nickname : '닉네임 미설정'}
-              </span>
-              <button
-                type="button"
-                disabled={!isSupabaseConfigured}
-                onClick={handleOpenNicknameModal}
-                className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg border text-[10px] font-bold active:scale-95 disabled:opacity-40 touch-manipulation transition shrink-0 ${
-                  myProfile
-                    ? 'bg-slate-800/90 border-slate-700 text-slate-200 hover:border-amber-400/60'
-                    : 'bg-amber-400/20 border-amber-400/60 text-amber-200 hover:bg-amber-400/30'
-                }`}
-              >
-                <Pencil className="w-2.5 h-2.5" />
-                <span>{myProfile ? '변경' : '설정'}</span>
-              </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs sm:text-sm font-extrabold text-slate-100 truncate">
+                  {myProfile ? myProfile.nickname : '닉네임 미설정'}
+                </span>
+                <button
+                  type="button"
+                  disabled={!isSupabaseConfigured}
+                  onClick={handleOpenNicknameModal}
+                  className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg border text-[10px] font-bold active:scale-95 disabled:opacity-40 touch-manipulation transition shrink-0 ${
+                    myProfile
+                      ? 'bg-slate-800/90 border-slate-700 text-slate-200 hover:border-amber-400/60'
+                      : 'bg-amber-400/20 border-amber-400/60 text-amber-200 hover:bg-amber-400/30'
+                  }`}
+                >
+                  <Pencil className="w-2.5 h-2.5" />
+                  <span>{myProfile ? '변경' : '설정'}</span>
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                <span className="text-[11px] text-slate-400 truncate">
+                  {myProfile ? (
+                    <>
+                      {myProfile.games_played}전 {myProfile.first_place_count}승 · Top3{' '}
+                      {myProfile.top3_count}
+                    </>
+                  ) : (
+                    '최초 닉네임 설정 시 1,000 LP 지급'
+                  )}
+                </span>
+                {equippedBadgeRow && (
+                  <BadgeMiniPill
+                    badgeId={equippedBadgeRow.badge_id}
+                    metadata={equippedBadgeRow.metadata}
+                    size="xs"
+                    nowMs={nowMs}
+                  />
+                )}
+              </div>
             </div>
-            <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-              {myProfile ? (
-                <>
-                  {myProfile.games_played}전 {myProfile.first_place_count}승 · Top3{' '}
-                  {myProfile.top3_count}
-                </>
-              ) : (
-                '최초 닉네임 설정 시 1,000 LP 지급'
-              )}
+          </div>
+
+          <div className="text-right shrink-0 space-y-1">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-xl bg-amber-400/15 border border-amber-400/45 text-xs font-mono font-extrabold text-amber-300">
+              {(myProfile?.lp ?? 1000).toLocaleString()} LP
+            </span>
+            <div className="flex items-center justify-end gap-1 text-[9.5px] font-bold text-indigo-200">
+              <Eye className="w-2.5 h-2.5 text-indigo-300" />
+              <span>신의 시선 {myProfile?.god_eye_tickets ?? 0}장</span>
             </div>
           </div>
         </div>
 
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-400/15 border border-amber-400/45 text-xs font-mono font-extrabold text-amber-300 shrink-0">
-          {(myProfile?.lp ?? 1000).toLocaleString()} LP
-        </span>
+        {/* Quick Access Buttons: Top 100 Leaderboard & Official Badge Collection (18) */}
+        <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800/80">
+          <button
+            type="button"
+            disabled={!isSupabaseConfigured}
+            onClick={() => setIsLeaderboardOpen(true)}
+            className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800/90 border border-amber-400/35 text-[11px] font-extrabold text-amber-200 flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 touch-manipulation transition"
+          >
+            <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>Top 100 랭킹</span>
+          </button>
+          <button
+            type="button"
+            disabled={!isSupabaseConfigured}
+            onClick={() => setIsBadgeCollectionOpen(true)}
+            className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800/90 border border-purple-400/35 text-[11px] font-extrabold text-purple-200 flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 touch-manipulation transition"
+          >
+            <Award className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+            <span>훈장 도감 ({unlockedBadgeCount}/18)</span>
+          </button>
+        </div>
       </section>
 
       {/* Env Warning */}
@@ -328,6 +394,14 @@ export function EntryScreen({
             <ArrowRight className="w-4 h-4 shrink-0" />
           </button>
         )}
+
+        <p className="flex items-start gap-1.5 text-[10px] text-slate-400 leading-relaxed pt-0.5">
+          <Info className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
+          <span>
+            20초 내 인원 미달 시 실력 구간에 맞는 아레나 AI가 합류하며, AI는 리더보드에 집계되지
+            않습니다.
+          </span>
+        </p>
       </section>
 
       {/* ================================================================= */}
@@ -612,6 +686,25 @@ export function EntryScreen({
 
       {/* 6-Player Fixed Ranked Matchmaking Queue Overlay */}
       <RankedQueueModal queue={rankedQueue} onCancel={onCancelRankedQueue} />
+
+      {/* Official Top 100 Real-Time Leaderboard Overlay */}
+      <LeaderboardModal
+        isOpen={isLeaderboardOpen}
+        myProfile={myProfile}
+        serverClockOffsetMs={serverClockOffsetMs}
+        onClose={() => setIsLeaderboardOpen(false)}
+      />
+
+      {/* Official 18-Badge Collection & Equip Overlay */}
+      <BadgeCollectionModal
+        isOpen={isBadgeCollectionOpen}
+        myProfile={myProfile}
+        myBadges={myBadges}
+        myBadgeProgress={myBadgeProgress}
+        serverClockOffsetMs={serverClockOffsetMs}
+        onEquipBadge={onEquipBadge}
+        onClose={() => setIsBadgeCollectionOpen(false)}
+      />
     </div>
   );
 }
