@@ -1,4 +1,4 @@
-import { useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -16,6 +16,7 @@ import {
   Shield,
   ShieldCheck,
   Spade,
+  Timer,
   Trophy,
   Users,
   X,
@@ -37,6 +38,7 @@ import type {
   UserBadgeProgress,
 } from '../types/game';
 import type { RankedQueueViewState } from '../hooks/useHoldemRoom';
+import { formatCooldownMMSS } from '../lib/rankedLp';
 import type { JoinRoomExpectedMode } from '../lib/roomAccess';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { formatProviderLabel } from '../utils/authHelper';
@@ -59,6 +61,7 @@ interface EntryScreenProps {
   myBadgeProgress: UserBadgeProgress[];
   myRankedStanding: MyRankedStanding | null;
   activeRankedRoom: ActiveRankedRoomInfo | null;
+  rankedCooldownUntil: string | null;
   rankedQueue: RankedQueueViewState;
   serverClockOffsetMs: number;
   isBusy: boolean;
@@ -99,6 +102,7 @@ export function EntryScreen({
   myBadgeProgress,
   myRankedStanding,
   activeRankedRoom,
+  rankedCooldownUntil,
   rankedQueue,
   serverClockOffsetMs,
   isBusy,
@@ -138,6 +142,7 @@ export function EntryScreen({
   const [isBadgeCollectionOpen, setIsBadgeCollectionOpen] = useState(false);
   const [isTierGuideOpen, setIsTierGuideOpen] = useState(false);
   const [isLobbyForfeitModalOpen, setIsLobbyForfeitModalOpen] = useState(false);
+  const [cooldownTickNowMs, setCooldownTickNowMs] = useState<number>(() => Date.now());
   const [nicknameContextHint, setNicknameContextHint] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
@@ -150,6 +155,29 @@ export function EntryScreen({
   const hasActiveRankedLock = Boolean(activeRankedRoom?.has_active_room && activeRankedRoom.room_id);
   const rankedGamesPlayed = myProfile?.games_played ?? 0;
   const beginnerShieldRemaining = Math.max(0, 3 - rankedGamesPlayed);
+
+  const cooldownUntilMs = rankedCooldownUntil ? new Date(rankedCooldownUntil).getTime() : 0;
+  const cooldownRemainingSec =
+    Number.isFinite(cooldownUntilMs) && cooldownUntilMs > 0
+      ? Math.max(0, Math.ceil((cooldownUntilMs - (cooldownTickNowMs + serverClockOffsetMs)) / 1000))
+      : 0;
+  const isRankedCooldownActive = cooldownRemainingSec > 0;
+
+  // Live 1-second countdown ticker while early-forfeit cooldown is active; auto-stops at 0s
+  useEffect(() => {
+    if (!Number.isFinite(cooldownUntilMs) || cooldownUntilMs <= 0) return;
+    setCooldownTickNowMs(Date.now());
+    if (cooldownUntilMs <= Date.now() + serverClockOffsetMs) return;
+
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setCooldownTickNowMs(now);
+      if (cooldownUntilMs <= now + serverClockOffsetMs) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownUntilMs, serverClockOffsetMs]);
 
   const nowMs = Date.now() + serverClockOffsetMs;
   const equippedBadgeRow = myProfile?.equipped_badge_id
@@ -520,6 +548,22 @@ export function EntryScreen({
                 기권하기
               </button>
             </div>
+          </div>
+        ) : isRankedCooldownActive ? (
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              disabled
+              className="w-full min-h-[48px] py-3 px-4 rounded-2xl bg-slate-900/90 border border-rose-500/45 text-rose-200 font-extrabold text-sm flex items-center justify-center gap-2 cursor-not-allowed opacity-90"
+            >
+              <Timer className="w-4 h-4 text-rose-400 shrink-0" />
+              <span className="font-mono">
+                조기 기권 제한 · {formatCooldownMMSS(cooldownRemainingSec)} 후 가능
+              </span>
+            </button>
+            <p className="text-[10.5px] text-slate-400 text-center leading-snug">
+              친선 · 연습방과 오프라인 칩 보드는 제한 없이 바로 이용할 수 있습니다.
+            </p>
           </div>
         ) : (
           <button
@@ -895,18 +939,23 @@ export function EntryScreen({
               </button>
             </div>
 
-            <p className="text-xs leading-relaxed text-slate-300 bg-slate-950/75 border border-rose-500/25 rounded-2xl p-3.5">
-              지금 기권하면 현재 최하위 등수(
-              <span className="font-extrabold text-rose-300">
-                예상{' '}
-                {activeRankedRoom?.current_expected_rank ??
-                  activeRankedRoom?.alive_count ??
-                  6}
-                위
-              </span>
-              )로 패배가 즉시 확정되며 LP가 차감됩니다. 기권 정산이 끝나면 즉시 새 공식 랭크전을
-              시작할 수 있습니다.
-            </p>
+            <div className="bg-slate-950/75 border border-rose-500/25 rounded-2xl p-3.5 space-y-2">
+              <p className="text-xs leading-relaxed text-slate-300">
+                지금 기권하면 현재 최하위 등수(
+                <span className="font-extrabold text-rose-300">
+                  예상{' '}
+                  {activeRankedRoom?.current_expected_rank ??
+                    activeRankedRoom?.alive_count ??
+                    6}
+                  위
+                </span>
+                )로 패배가 즉시 확정되며 LP가 차감됩니다. 기권 정산이 끝나면 즉시 새 공식 랭크전을
+                시작할 수 있습니다.
+              </p>
+              <p className="text-[11px] font-semibold text-amber-300/95 leading-snug pt-1.5 border-t border-slate-800/80">
+                짧은 시간 내 반복 조기 기권 시 공식 랭크전 이용이 일시 제한됩니다.
+              </p>
+            </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <button

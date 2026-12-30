@@ -175,6 +175,7 @@ export interface PlayerProfile {
   best_win_streak: number;
   god_eye_tickets: number;
   last_first_win_reward_date: string | null;
+  ranked_cooldown_until?: string | null;
   nickname_updated_at: string | null;
   created_at: string;
   updated_at: string;
@@ -313,6 +314,8 @@ export interface ActiveRankedRoomInfo {
   is_sitting_out?: boolean;
   has_left?: boolean;
   nickname?: string | null;
+  ranked_cooldown_until?: string | null;
+  server_now?: string | null;
 }
 
 export interface ForfeitRankedMatchResult {
@@ -327,16 +330,26 @@ export interface ForfeitRankedMatchResult {
   lp_shield_applied: boolean;
   lp_delta: number | null;
   lp_after: number | null;
+  applied_lp_delta: number | null;
+  new_lp: number | null;
+  hit_lp_floor: boolean;
+  is_early_forfeit: boolean;
+  early_forfeit_warning: boolean;
+  early_forfeit_count_1h: number;
+  cooldown_until: string | null;
+  cooldown_minutes: number;
 }
 
 export type RankedQueueStatus =
   | 'waiting'
   | 'matched'
   | 'not_in_queue'
-  | 'ACTIVE_RANKED_ROOM';
+  | 'ACTIVE_RANKED_ROOM'
+  | 'FORFEIT_COOLDOWN';
 
 export interface RankedQueueResponse {
   status: RankedQueueStatus;
+  error?: string | null;
   active_count: number;
   matched_room_id: string | null;
   matched_room_code: string | null;
@@ -345,4 +358,5 @@ export interface RankedQueueResponse {
   room_code?: string | null;
   alive_count?: number;
   current_expected_rank?: number | null;
+  cooldown_until?: string | null;
 }

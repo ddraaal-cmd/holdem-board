@@ -196,7 +196,7 @@ export function FinalStandings({
   const myShieldApplied = isOfficialRanked && Boolean(me?.lp_shield_applied);
   const myPreShieldLoss =
     myShieldApplied && myBaseDelta !== null
-      ? Math.min(-2, myBaseDelta + (myEloDelta ?? 0))
+      ? Math.max(-35, Math.min(-2, myBaseDelta + (myEloDelta ?? 0)))
       : null;
   const hasMyLpSnapshot =
     isOfficialRanked && myLpBefore !== null && myLpAfter !== null && myLpDelta !== null;
@@ -466,7 +466,7 @@ export function FinalStandings({
                 </div>
                 {isMyFloorProtected && (
                   <div className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[10px] font-semibold text-sky-300">
-                    0 LP 하한 보호
+                    800 LP 하한 보호
                   </div>
                 )}
               </div>

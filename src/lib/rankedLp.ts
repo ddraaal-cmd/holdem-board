@@ -8,6 +8,12 @@ export const RANKED_SIX_MAX_LP_DELTAS = [30, 15, 5, -5, -15, -30] as const;
 
 export const RANKED_ELO_DELTA_MIN = -8;
 export const RANKED_ELO_DELTA_MAX = 8;
+export const RANKED_LP_DIFF_CLAMP = 250;
+export const RANKED_FIRST_PLACE_MIN_GAIN = 15;
+export const RANKED_SECOND_PLACE_MIN_GAIN = 2;
+export const RANKED_THIRD_PLACE_MIN_GAIN = 2;
+export const RANKED_MAX_SINGLE_LOSS = -35;
+export const RANKED_LP_FLOOR = 800;
 export const RANKED_BEGINNER_SHIELD_MAX_GAMES = 3;
 
 export interface RankedLpPlayerInput {
@@ -62,20 +68,46 @@ export function getBaseLpDeltaForRank(rank: number): number {
 }
 
 /**
- * Computes Elo table-average LP adjustment clamped strictly to [-8, +8]:
- * `eloDelta = clamp(-8, 8, Math.round((oppAvgLp - myLp) / 25))`
+ * Computes exact median LP matching PostgreSQL `percentile_cont(0.5) WITHIN GROUP (ORDER BY lp)`.
+ * Safely normalizes null/0/sub-floor values to at least `RANKED_LP_FLOOR` (defaulting 0/invalid to 1000).
  */
-export function calculateEloDelta(myLp: number, oppAvgLp: number): number {
-  const raw = Math.round((oppAvgLp - myLp) / 25);
+export function calculateMedianLp(lps: readonly (number | null | undefined)[]): number {
+  if (lps.length === 0) return 1000;
+  const normalized = lps
+    .map((v) => {
+      if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return 1000;
+      return Math.max(RANKED_LP_FLOOR, Math.floor(v));
+    })
+    .sort((a, b) => a - b);
+
+  const mid = Math.floor(normalized.length / 2);
+  if (normalized.length % 2 === 1) {
+    return normalized[mid];
+  }
+  return (normalized[mid - 1] + normalized[mid]) / 2;
+}
+
+/**
+ * Computes Elo room-median LP adjustment with ±250 LP diff clamping:
+ * `clampedDiff = clamp(-250, 250, roomMedianLp - myLp)`
+ * `eloDelta = clamp(-8, 8, Math.round(clampedDiff / 25))`
+ */
+export function calculateEloDelta(myLp: number, roomMedianLp: number): number {
+  const clampedDiff = Math.max(
+    -RANKED_LP_DIFF_CLAMP,
+    Math.min(RANKED_LP_DIFF_CLAMP, roomMedianLp - myLp),
+  );
+  const raw = Math.round(clampedDiff / 25);
   return Math.max(RANKED_ELO_DELTA_MIN, Math.min(RANKED_ELO_DELTA_MAX, raw));
 }
 
 /**
- * Calculates single-player LP change with:
- * - Table-average Elo adjustment (`[-8, +8]`)
- * - Directional protection clamp (Top 3 >= +2 LP, Bottom 3 <= -2 LP)
+ * Calculates single-player LP change mirroring unified server `private.compute_ranked_lp_outcome`:
+ * - [A] Room reference LP = Median across all 6 seats (`roomMedianLp`)
+ * - [B] LP diff clamped to [-250, +250] before Elo calculation
+ * - [C] 1st >= +15 LP, 2nd >= +2 LP (> +1), 3rd >= +2 LP, 4th..6th clamped to [-35, -2]
+ * - [D] Hard LP Floor fixed at 800 LP (`Math.max(800, rawAfter)`)
  * - Beginner 3-Game Shield (`rankedGamesPlayed < 3` blocks negative LP delta -> 0 LP)
- * - 0 LP floor protection
  * Friendly rooms (`isRanked = false`) and offline rooms (`gameMode = 'offline'`)
  * NEVER alter LP (`applied = false`, `lpDelta = 0`).
  */
@@ -84,6 +116,8 @@ export function calculateSinglePlayerLpChange(params: {
   gameMode: GameMode;
   rank: number;
   lpBefore: number;
+  /** Room median LP (preferred); `oppAvgLp` kept as backwards-compatible alias */
+  roomMedianLp?: number;
   oppAvgLp?: number;
   rankedGamesPlayed?: number;
 }): {
@@ -98,12 +132,15 @@ export function calculateSinglePlayerLpChange(params: {
   lpAfter: number;
   floorProtected: boolean;
 } {
-  const safeLpBefore = Math.max(0, Math.floor(params.lpBefore));
-  const safeOppAvgLp =
-    typeof params.oppAvgLp === 'number' && Number.isFinite(params.oppAvgLp)
-      ? params.oppAvgLp
-      : safeLpBefore;
-  const tableAvgLp = Math.round(safeOppAvgLp);
+  const safeLpBefore = Math.max(RANKED_LP_FLOOR, Math.floor(params.lpBefore));
+  const rawRef =
+    typeof params.roomMedianLp === 'number' && Number.isFinite(params.roomMedianLp)
+      ? params.roomMedianLp
+      : typeof params.oppAvgLp === 'number' && Number.isFinite(params.oppAvgLp)
+        ? params.oppAvgLp
+        : safeLpBefore;
+  const safeRoomMedianLp = Math.max(RANKED_LP_FLOOR, rawRef);
+  const tableAvgLp = Math.round(safeRoomMedianLp);
 
   if (!params.isRanked || params.gameMode !== 'online') {
     return {
@@ -121,11 +158,19 @@ export function calculateSinglePlayerLpChange(params: {
   }
 
   const baseDelta = getBaseLpDeltaForRank(params.rank);
-  const eloDelta = calculateEloDelta(safeLpBefore, safeOppAvgLp);
-  const adjustedDelta =
-    params.rank <= 3
-      ? Math.max(2, baseDelta + eloDelta)
-      : Math.min(-2, baseDelta + eloDelta);
+  const eloDelta = calculateEloDelta(safeLpBefore, safeRoomMedianLp);
+  const rawDelta = baseDelta + eloDelta;
+
+  let adjustedDelta: number;
+  if (params.rank === 1) {
+    adjustedDelta = Math.max(RANKED_FIRST_PLACE_MIN_GAIN, rawDelta);
+  } else if (params.rank === 2) {
+    adjustedDelta = Math.max(RANKED_SECOND_PLACE_MIN_GAIN, rawDelta);
+  } else if (params.rank === 3) {
+    adjustedDelta = Math.max(RANKED_THIRD_PLACE_MIN_GAIN, rawDelta);
+  } else {
+    adjustedDelta = Math.max(RANKED_MAX_SINGLE_LOSS, Math.min(-2, rawDelta));
+  }
 
   const preGames =
     typeof params.rankedGamesPlayed === 'number' && params.rankedGamesPlayed >= 0
@@ -136,9 +181,9 @@ export function calculateSinglePlayerLpChange(params: {
   const finalDelta = shieldApplied ? 0 : adjustedDelta;
 
   const rawAfter = safeLpBefore + finalDelta;
-  const lpAfter = Math.max(0, rawAfter);
+  const lpAfter = Math.max(RANKED_LP_FLOOR, rawAfter);
   const lpDelta = lpAfter - safeLpBefore;
-  const floorProtected = !shieldApplied && rawAfter < 0;
+  const floorProtected = !shieldApplied && rawAfter < RANKED_LP_FLOOR;
 
   return {
     applied: true,
@@ -157,10 +202,10 @@ export function calculateSinglePlayerLpChange(params: {
 /**
  * Pure mirror of the server-side `settle_ranked_room_lp` 6-player settlement contract:
  * - Skips friendly (`isRanked = false`) and offline (`gameMode = 'offline'`) rooms
- * - Snapshots pre-match LP of all 6 seats (humans + ranked bots) to compute exact `oppAvgLp`
+ * - Snapshots pre-match LP of all 6 seats (humans + ranked bots) to compute exact room median LP
  * - Guarantees deterministic unique 1..6 rankings even on simultaneous ties or missing ranks
- * - Enforces Elo adjustment, directional ±2 clamp, Beginner 3-Game Shield (humans only),
- *   and 0 LP floor protection
+ * - Enforces ±250 diff clamp, 1st>=+15 / 2nd>=+2 / max loss -35, Beginner 3-Game Shield,
+ *   and 800 LP hard floor protection
  */
 export function calculateSixMaxRoomLpSettlement(input: RankedRoomLpInput): RankedRoomLpResult {
   if (!input.isRanked || input.gameMode !== 'online') {
@@ -179,13 +224,11 @@ export function calculateSixMaxRoomLpSettlement(input: RankedRoomLpInput): Ranke
     return a.seatIndex - b.seatIndex;
   });
 
-  const totalLpSum = ordered.reduce((sum, p) => sum + Math.max(0, Math.floor(p.lpBefore)), 0);
-  const totalCount = ordered.length;
+  const roomMedianLp = calculateMedianLp(ordered.map((p) => p.lpBefore));
 
   const outcomes: RankedLpPlayerOutcome[] = ordered.map((p, index) => {
     const resolvedRank = index + 1;
-    const myLp = Math.max(0, Math.floor(p.lpBefore));
-    const oppAvgLp = totalCount > 1 ? (totalLpSum - myLp) / (totalCount - 1) : myLp;
+    const myLp = Math.max(RANKED_LP_FLOOR, Math.floor(p.lpBefore > 0 ? p.lpBefore : 1000));
     const isBot = Boolean(p.isBot);
 
     const change = calculateSinglePlayerLpChange({
@@ -193,7 +236,7 @@ export function calculateSixMaxRoomLpSettlement(input: RankedRoomLpInput): Ranke
       gameMode: input.gameMode,
       rank: resolvedRank,
       lpBefore: myLp,
-      oppAvgLp,
+      roomMedianLp,
       rankedGamesPlayed: isBot ? RANKED_BEGINNER_SHIELD_MAX_GAMES : p.rankedGamesPlayed,
     });
 
@@ -222,7 +265,7 @@ export function calculateSixMaxRoomLpSettlement(input: RankedRoomLpInput): Ranke
 }
 
 /**
- * Helper to detect whether a settled DB snapshot triggered the 0 LP floor protection
+ * Helper to detect whether a settled DB snapshot triggered the 800 LP floor protection
  * (excluding Beginner Shield 0 LP protections).
  */
 export function isLpFloorProtectedSnapshot(
@@ -234,12 +277,21 @@ export function isLpFloorProtectedSnapshot(
 ): boolean {
   if (shieldApplied) return false;
   if (rank === null || lpBefore === null || lpAfter === null) return false;
-  if (lpAfter !== 0) return false;
+  if (lpAfter !== RANKED_LP_FLOOR) return false;
   const baseDelta = getBaseLpDeltaForRank(Math.max(1, rank));
   const safeElo = typeof eloDelta === 'number' ? eloDelta : 0;
-  const adjustedDelta =
-    rank <= 3 ? Math.max(2, baseDelta + safeElo) : Math.min(-2, baseDelta + safeElo);
-  return lpBefore + adjustedDelta < 0;
+  const rawDelta = baseDelta + safeElo;
+  let adjustedDelta: number;
+  if (rank === 1) {
+    adjustedDelta = Math.max(RANKED_FIRST_PLACE_MIN_GAIN, rawDelta);
+  } else if (rank === 2) {
+    adjustedDelta = Math.max(RANKED_SECOND_PLACE_MIN_GAIN, rawDelta);
+  } else if (rank === 3) {
+    adjustedDelta = Math.max(RANKED_THIRD_PLACE_MIN_GAIN, rawDelta);
+  } else {
+    adjustedDelta = Math.max(RANKED_MAX_SINGLE_LOSS, Math.min(-2, rawDelta));
+  }
+  return lpBefore + adjustedDelta < RANKED_LP_FLOOR;
 }
 
 /**
@@ -271,20 +323,42 @@ export function computeExpectedForfeitRank(
 }
 
 /**
- * Formats the post-forfeit LP settlement toast message cleanly for table & lobby flows.
+ * Formats remaining cooldown seconds into `MM:SS` (e.g., 299 -> `"04:59"`, 3600 -> `"60:00"`).
+ */
+export function formatCooldownMMSS(remainingSeconds: number): string {
+  const safe = Math.max(0, Math.ceil(remainingSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+/**
+ * Formats the post-forfeit LP settlement & early-forfeit cooldown toast message cleanly.
  */
 export function formatForfeitResultToast(res: ForfeitRankedMatchResult): string {
   const rankLabel = res.final_rank !== null ? `${res.final_rank}위 확정` : '기권 확정';
-  const afterLabel = res.lp_after !== null ? ` · 현재 ${res.lp_after.toLocaleString()} LP` : '';
+  const lpAfter = res.new_lp ?? res.lp_after;
+  const lpDelta = res.applied_lp_delta ?? res.lp_delta;
+  const afterLabel = lpAfter !== null ? ` · 현재 ${lpAfter.toLocaleString()} LP` : '';
 
+  let baseText: string;
   if (res.lp_shield_applied) {
-    return `기권 처리 완료 (${rankLabel}) · 초심자 보호막으로 LP 방어 (0 LP${afterLabel})`;
+    baseText = `기권 완료 (${rankLabel}) · 초심자 보호막 발동 (0 LP${afterLabel})`;
+  } else if (typeof lpDelta === 'number') {
+    const signed = lpDelta > 0 ? `+${lpDelta}` : `${lpDelta}`;
+    const floorTag = res.hit_lp_floor ? ` (${RANKED_LP_FLOOR} LP 바닥 보호)` : '';
+    baseText = `기권 완료 (${rankLabel}) · ${signed} LP${floorTag}${afterLabel}`;
+  } else {
+    baseText = `기권 완료 (${rankLabel})${afterLabel}`;
   }
 
-  if (typeof res.lp_delta === 'number') {
-    const signed = res.lp_delta > 0 ? `+${res.lp_delta}` : `${res.lp_delta}`;
-    return `기권 처리 완료 (${rankLabel}) · ${signed} LP 반영${afterLabel}`;
+  if (res.cooldown_until && res.cooldown_minutes > 0) {
+    return `${baseText} · 반복 조기 기권으로 ${res.cooldown_minutes}분간 공식 랭크전이 제한됩니다.`;
   }
 
-  return `기권 처리 완료 (${rankLabel})${afterLabel}`;
+  if (res.early_forfeit_warning) {
+    return `${baseText} · 조기 기권 주의: 짧은 시간 내 추가 조기 기권 시 랭크전 이용이 일시 제한됩니다.`;
+  }
+
+  return baseText;
 }

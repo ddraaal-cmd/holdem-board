@@ -186,6 +186,8 @@ function normalizeProfile(raw: PlayerProfile): PlayerProfile {
         : 0,
     last_first_win_reward_date:
       typeof raw.last_first_win_reward_date === 'string' ? raw.last_first_win_reward_date : null,
+    ranked_cooldown_until:
+      typeof raw.ranked_cooldown_until === 'string' ? raw.ranked_cooldown_until : null,
     nickname_updated_at:
       typeof raw.nickname_updated_at === 'string' ? raw.nickname_updated_at : null,
   };
@@ -1044,6 +1046,9 @@ export async function fetchActiveRankedRoom(): Promise<ActiveRankedRoomInfo> {
     is_sitting_out: Boolean(parsed.is_sitting_out),
     has_left: Boolean(parsed.has_left),
     nickname: typeof parsed.nickname === 'string' ? parsed.nickname : null,
+    ranked_cooldown_until:
+      typeof parsed.ranked_cooldown_until === 'string' ? parsed.ranked_cooldown_until : null,
+    server_now: typeof parsed.server_now === 'string' ? parsed.server_now : null,
   };
 }
 
@@ -1066,6 +1071,10 @@ export async function forfeitRankedMatch(roomId: string): Promise<ForfeitRankedM
   };
 
   const finalRank = toNullableInt(raw.final_rank ?? raw.finish_rank);
+  const lpDelta = toNullableInt(raw.applied_lp_delta ?? raw.lp_delta);
+  const lpAfter = toNullableInt(raw.new_lp ?? raw.lp_after);
+  const earlyCount1h = toNullableInt(raw.early_forfeit_count_1h) ?? 0;
+  const cooldownMinutes = toNullableInt(raw.cooldown_minutes) ?? 0;
 
   return {
     forfeited: Boolean(raw.forfeited),
@@ -1077,8 +1086,16 @@ export async function forfeitRankedMatch(roomId: string): Promise<ForfeitRankedM
     lp_base_delta: toNullableInt(raw.lp_base_delta),
     lp_elo_delta: toNullableInt(raw.lp_elo_delta),
     lp_shield_applied: Boolean(raw.lp_shield_applied),
-    lp_delta: toNullableInt(raw.lp_delta),
-    lp_after: toNullableInt(raw.lp_after),
+    lp_delta: lpDelta,
+    lp_after: lpAfter,
+    applied_lp_delta: lpDelta,
+    new_lp: lpAfter,
+    hit_lp_floor: Boolean(raw.hit_lp_floor),
+    is_early_forfeit: Boolean(raw.is_early_forfeit),
+    early_forfeit_warning: Boolean(raw.early_forfeit_warning),
+    early_forfeit_count_1h: Math.max(0, earlyCount1h),
+    cooldown_until: typeof raw.cooldown_until === 'string' ? raw.cooldown_until : null,
+    cooldown_minutes: Math.max(0, cooldownMinutes),
   };
 }
 
@@ -1135,6 +1152,7 @@ export async function joinRankedQueue(nickname: string): Promise<RankedQueueResp
   const parsed = data as Partial<RankedQueueResponse>;
   return {
     status: parsed.status ?? 'not_in_queue',
+    error: typeof parsed.error === 'string' ? parsed.error : null,
     active_count: typeof parsed.active_count === 'number' ? parsed.active_count : 0,
     matched_room_id: typeof parsed.matched_room_id === 'string' ? parsed.matched_room_id : null,
     matched_room_code:
@@ -1145,6 +1163,7 @@ export async function joinRankedQueue(nickname: string): Promise<RankedQueueResp
     alive_count: typeof parsed.alive_count === 'number' ? parsed.alive_count : undefined,
     current_expected_rank:
       typeof parsed.current_expected_rank === 'number' ? parsed.current_expected_rank : null,
+    cooldown_until: typeof parsed.cooldown_until === 'string' ? parsed.cooldown_until : null,
   };
 }
 

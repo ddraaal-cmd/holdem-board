@@ -509,7 +509,8 @@ export const TIER_BANDS: readonly TierInfo[] = [
     subtitle: '다크 슬레이트',
     minLp: 0,
     maxLp: 949,
-    rangeLabel: '949 LP 이하',
+    rangeLabel: '800 ~ 949 LP',
+    note: '최소 800 LP 바닥 보호',
     barFillClass: 'bg-gradient-to-r from-slate-500 to-slate-300',
   },
   {

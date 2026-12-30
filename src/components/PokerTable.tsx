@@ -1573,14 +1573,19 @@ export function PokerTable({
             </div>
 
             {room.is_ranked ? (
-              <p className="text-xs leading-relaxed text-slate-300 bg-slate-950/70 border border-rose-500/25 rounded-2xl p-3.5">
-                지금 기권하면 현재 최하위 등수(
-                <span className="font-extrabold text-rose-300">예상 {expectedForfeitRank}위</span>
-                )로 패배가 즉시 확정되며 LP가 차감됩니다.{' '}
-                <span className="text-slate-400">
-                  (단순히 창을 닫으면 로비에서 복귀할 수 있습니다.)
-                </span>
-              </p>
+              <div className="bg-slate-950/70 border border-rose-500/25 rounded-2xl p-3.5 space-y-2">
+                <p className="text-xs leading-relaxed text-slate-300">
+                  지금 기권하면 현재 최하위 등수(
+                  <span className="font-extrabold text-rose-300">예상 {expectedForfeitRank}위</span>
+                  )로 패배가 즉시 확정되며 LP가 차감됩니다.{' '}
+                  <span className="text-slate-400">
+                    (단순히 창을 닫으면 로비에서 복귀할 수 있습니다.)
+                  </span>
+                </p>
+                <p className="text-[11px] font-semibold text-amber-300/95 leading-snug pt-1.5 border-t border-slate-800/80">
+                  짧은 시간 내 반복 조기 기권 시 공식 랭크전 이용이 일시 제한됩니다.
+                </p>
+              </div>
             ) : (
               <p className="text-xs leading-relaxed text-slate-300 bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5">
                 진행 중인 게임에서 나가면 자동 폴드 및 자리비움 처리되며, 칩이 소진될 때까지

@@ -153,6 +153,7 @@ export function useHoldemRoom() {
     Record<string, RoomPlayerPublicMeta>
   >({});
   const [activeRankedRoom, setActiveRankedRoom] = useState<ActiveRankedRoomInfo | null>(null);
+  const [rankedCooldownUntil, setRankedCooldownUntil] = useState<string | null>(null);
   const [rankedQueue, setRankedQueue] = useState<RankedQueueViewState>({
     isOpen: false,
     activeCount: 0,
@@ -246,6 +247,7 @@ export function useHoldemRoom() {
     try {
       const info = await fetchActiveRankedRoom();
       setActiveRankedRoom(info.has_active_room ? info : null);
+      setRankedCooldownUntil(info.ranked_cooldown_until ?? null);
     } catch {
       // fail silently if migration not yet applied
     }
@@ -499,11 +501,12 @@ export function useHoldemRoom() {
           }
         }
 
-        // Server-side truth check for active ranked match (NEVER trust localStorage for ranked lock)
+        // Server-side truth check for active ranked match & early-forfeit cooldown
         if (!reconnected && currentUid) {
           const activeInfo = await fetchActiveRankedRoom();
           if (active) {
             setActiveRankedRoom(activeInfo.has_active_room ? activeInfo : null);
+            setRankedCooldownUntil(activeInfo.ranked_cooldown_until ?? null);
           }
         }
       } catch (err) {
@@ -1598,6 +1601,16 @@ export function useHoldemRoom() {
           }
         }
 
+        if (
+          (res.status === 'FORFEIT_COOLDOWN' || res.error === 'FORFEIT_COOLDOWN') &&
+          res.cooldown_until
+        ) {
+          setRankedCooldownUntil(res.cooldown_until);
+          setRankedQueue((prev) => ({ ...prev, isOpen: false, isSubmitting: false }));
+          setError('반복 조기 기권으로 인해 공식 랭크전 이용이 일시 제한되어 있습니다.');
+          return;
+        }
+
         if (res.status === 'ACTIVE_RANKED_ROOM' && res.room_id) {
           setActiveRankedRoom({
             has_active_room: true,
@@ -1709,8 +1722,11 @@ export function useHoldemRoom() {
         setSettlementLoadedKey(null);
         setMyIceHeartStatus(null);
         setActiveRankedRoom(null);
+        if (res.cooldown_until) {
+          setRankedCooldownUntil(res.cooldown_until);
+        }
 
-        showTimedToast(formatForfeitResultToast(res), 5000);
+        showTimedToast(formatForfeitResultToast(res), 6000);
         await Promise.all([refreshMyProfile(), refreshActiveRankedRoom()]);
       } catch (err) {
         setError(err instanceof Error ? err.message : '기권 처리에 실패했습니다.');
@@ -2120,6 +2136,15 @@ export function useHoldemRoom() {
 
   const me = players.find((p) => !p.is_bot && p.user_id === userId) ?? null;
 
+  const effectiveRankedCooldownUntil = useMemo(() => {
+    const a = rankedCooldownUntil ? new Date(rankedCooldownUntil).getTime() : 0;
+    const b = myProfile?.ranked_cooldown_until
+      ? new Date(myProfile.ranked_cooldown_until).getTime()
+      : 0;
+    if (a <= 0 && b <= 0) return null;
+    return a >= b ? rankedCooldownUntil : (myProfile?.ranked_cooldown_until ?? null);
+  }, [rankedCooldownUntil, myProfile?.ranked_cooldown_until]);
+
   return {
     room,
     players,
@@ -2132,6 +2157,7 @@ export function useHoldemRoom() {
     myIceHeartStatus,
     roomPlayerMetaByUserId,
     activeRankedRoom,
+    rankedCooldownUntil: effectiveRankedCooldownUntil,
     rankedQueue,
     serverClockOffsetMs,
     isSettlingOnline,

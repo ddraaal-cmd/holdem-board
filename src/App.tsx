@@ -26,6 +26,7 @@ export function App() {
     myIceHeartStatus,
     roomPlayerMetaByUserId,
     activeRankedRoom,
+    rankedCooldownUntil,
     rankedQueue,
     serverClockOffsetMs,
     isSettlingOnline,
@@ -161,6 +162,7 @@ export function App() {
           myBadgeProgress={myBadgeProgress}
           myRankedStanding={myRankedStanding}
           activeRankedRoom={activeRankedRoom}
+          rankedCooldownUntil={rankedCooldownUntil}
           rankedQueue={rankedQueue}
           serverClockOffsetMs={serverClockOffsetMs}
           isBusy={isBusy}
