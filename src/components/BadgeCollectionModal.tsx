@@ -3,13 +3,19 @@ import { Award, Calendar, Check, Crown, Eye, HelpCircle, Lock, Sparkles, X } fro
 import {
   type BadgeRarity,
   formatBadgeCollectionCount,
+  formatRankedStandingLabel,
   formatUnlockedDate,
   getTierFromLp,
   isWeeklyBadgeActive,
   OFFICIAL_BADGES,
   RARITY_META,
 } from '../constants/badges';
-import type { PlayerProfile, UserBadge, UserBadgeProgress } from '../types/game';
+import type {
+  MyRankedStanding,
+  PlayerProfile,
+  UserBadge,
+  UserBadgeProgress,
+} from '../types/game';
 import { BadgeIcon } from './BadgeMiniPill';
 import { TierEmblem } from './TierEmblem';
 import { TierGuideModal, TierProgressBar } from './TierGuideModal';
@@ -19,6 +25,7 @@ interface BadgeCollectionModalProps {
   myProfile: PlayerProfile | null;
   myBadges: UserBadge[];
   myBadgeProgress: UserBadgeProgress[];
+  myRankedStanding?: MyRankedStanding | null;
   serverClockOffsetMs: number;
   onEquipBadge: (badgeId: string | null) => Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
@@ -31,6 +38,7 @@ export function BadgeCollectionModal({
   myProfile,
   myBadges,
   myBadgeProgress,
+  myRankedStanding = null,
   serverClockOffsetMs,
   onEquipBadge,
   onClose,
@@ -66,6 +74,7 @@ export function BadgeCollectionModal({
   const tier = getTierFromLp(myLp);
   const tickets = myProfile?.god_eye_tickets ?? 0;
   const equippedId = myProfile?.equipped_badge_id ?? null;
+  const standingDisplay = formatRankedStandingLabel(myRankedStanding);
 
   const unlockedCount = OFFICIAL_BADGES.filter((def) => {
     const owned = badgeMap.get(def.id);
@@ -163,6 +172,15 @@ export function BadgeCollectionModal({
                     <HelpCircle className="w-2.5 h-2.5 text-amber-300" />
                     <span>티어표</span>
                   </button>
+                </div>
+                <div className="mt-1">
+                  {standingDisplay.isRanked ? (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/45 text-[10px] font-extrabold text-emerald-200">
+                      {standingDisplay.text}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-slate-400">{standingDisplay.text}</span>
+                  )}
                 </div>
               </div>
             </div>

@@ -16,6 +16,7 @@ export function App() {
     myProfile,
     myBadges,
     myBadgeProgress,
+    myRankedStanding,
     roomPlayerMetaByUserId,
     activeRankedRoom,
     rankedQueue,
@@ -74,6 +75,7 @@ export function App() {
         myProfile={myProfile}
         myBadges={myBadges}
         myBadgeProgress={myBadgeProgress}
+        myRankedStanding={myRankedStanding}
         activeRankedRoom={activeRankedRoom}
         rankedQueue={rankedQueue}
         serverClockOffsetMs={serverClockOffsetMs}

@@ -201,6 +201,15 @@ export interface LeaderboardResponse {
   server_now: string;
 }
 
+export interface MyRankedStanding {
+  lp: number;
+  ranked_games_played: number;
+  ranked_wins: number;
+  my_rank: number | null;
+  total_ranked_players: number;
+  top_percent: number | null;
+}
+
 export interface RoomPlayerPublicMeta {
   user_id: string;
   nickname: string;

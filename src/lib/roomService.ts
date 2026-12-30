@@ -8,6 +8,7 @@ import type {
   HandSettlementRecord,
   LeaderboardEntry,
   LeaderboardResponse,
+  MyRankedStanding,
   Player,
   PlayerHoleCards,
   PlayerProfile,
@@ -946,6 +947,50 @@ export async function fetchRankedLeaderboard(limit = 100): Promise<LeaderboardRe
     entries: Array.isArray(parsed.entries) ? parsed.entries : [],
     my_entry: parsed.my_entry ?? null,
     server_now: typeof parsed.server_now === 'string' ? parsed.server_now : new Date().toISOString(),
+  };
+}
+
+export async function fetchMyRankedStanding(): Promise<MyRankedStanding | null> {
+  const client = requireClient();
+  const { data: sessionData } = await client.auth.getSession();
+  if (!sessionData.session?.user?.id) {
+    return null;
+  }
+
+  const { data, error } = await client.rpc('get_my_ranked_standing');
+  if (error || !data) {
+    return null;
+  }
+
+  const raw = data as {
+    lp?: unknown;
+    ranked_games_played?: unknown;
+    ranked_wins?: unknown;
+    my_rank?: unknown;
+    total_ranked_players?: unknown;
+    top_percent?: unknown;
+  };
+
+  const toInt = (v: unknown, fallback = 0): number => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+    return Number.isFinite(n) ? Math.floor(n) : fallback;
+  };
+  const toNullableNum = (v: unknown): number | null => {
+    if (v === null || v === undefined) return null;
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const myRank = toNullableNum(raw.my_rank);
+  const topPercent = toNullableNum(raw.top_percent);
+
+  return {
+    lp: toInt(raw.lp, 1000),
+    ranked_games_played: Math.max(0, toInt(raw.ranked_games_played, 0)),
+    ranked_wins: Math.max(0, toInt(raw.ranked_wins, 0)),
+    my_rank: myRank !== null && myRank >= 1 ? Math.floor(myRank) : null,
+    total_ranked_players: Math.max(0, toInt(raw.total_ranked_players, 0)),
+    top_percent: topPercent !== null ? topPercent : null,
   };
 }
 

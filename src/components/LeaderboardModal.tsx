@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Clock, Crown, HelpCircle, Loader2, RefreshCw, Trophy, X } from 'lucide-react';
-import { getNextWeeklySettlementCountdown } from '../constants/badges';
-import { fetchRankedLeaderboard } from '../lib/roomService';
-import type { LeaderboardResponse, PlayerProfile } from '../types/game';
+import {
+  formatRankedStandingLabel,
+  getNextWeeklySettlementCountdown,
+} from '../constants/badges';
+import { fetchMyRankedStanding, fetchRankedLeaderboard } from '../lib/roomService';
+import type { LeaderboardResponse, MyRankedStanding, PlayerProfile } from '../types/game';
 import { BadgeMiniPill } from './BadgeMiniPill';
 import { TierEmblem } from './TierEmblem';
 import { TierGuideModal } from './TierGuideModal';
@@ -10,6 +13,7 @@ import { TierGuideModal } from './TierGuideModal';
 interface LeaderboardModalProps {
   isOpen: boolean;
   myProfile: PlayerProfile | null;
+  initialMyStanding?: MyRankedStanding | null;
   serverClockOffsetMs: number;
   onClose: () => void;
 }
@@ -17,21 +21,35 @@ interface LeaderboardModalProps {
 export function LeaderboardModal({
   isOpen,
   myProfile,
+  initialMyStanding = null,
   serverClockOffsetMs,
   onClose,
 }: LeaderboardModalProps) {
   const [data, setData] = useState<LeaderboardResponse | null>(null);
+  const [standing, setStanding] = useState<MyRankedStanding | null>(initialMyStanding);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isTierGuideOpen, setIsTierGuideOpen] = useState(false);
 
+  useEffect(() => {
+    if (initialMyStanding) {
+      setStanding(initialMyStanding);
+    }
+  }, [initialMyStanding]);
+
   const loadLeaderboard = async () => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchRankedLeaderboard(100);
-      setData(res);
+      const [leaderboardRes, standingRes] = await Promise.all([
+        fetchRankedLeaderboard(100),
+        fetchMyRankedStanding().catch(() => null),
+      ]);
+      setData(leaderboardRes);
+      if (standingRes) {
+        setStanding(standingRes);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '리더보드를 불러오지 못했습니다.');
     } finally {
@@ -61,9 +79,14 @@ export function LeaderboardModal({
   const estimatedServerNowMs = nowMs + serverClockOffsetMs;
   const countdown = getNextWeeklySettlementCountdown(estimatedServerNowMs);
   const myEntry = data?.my_entry ?? null;
-  const myGames = myEntry?.ranked_games_played ?? myProfile?.games_played ?? 0;
-  const myLp = myEntry?.lp ?? myProfile?.lp ?? 1000;
-  const myRank = myEntry?.rank ?? null;
+  const myGames =
+    standing?.ranked_games_played ?? myEntry?.ranked_games_played ?? myProfile?.games_played ?? 0;
+  const myLp = standing?.lp ?? myEntry?.lp ?? myProfile?.lp ?? 1000;
+  const myTop100Rank = myEntry?.rank ?? null;
+  const standingDisplay = formatRankedStandingLabel(
+    standing,
+    '첫 랭크전 완료 시 순위 집계 (Top 100은 10판부터)',
+  );
 
   return (
     <div
@@ -254,22 +277,35 @@ export function LeaderboardModal({
             <div className="flex items-center gap-2.5 min-w-0">
               <TierEmblem lp={myLp} size="sm" />
               <div className="min-w-0">
-                <div className="text-xs font-extrabold text-slate-100 truncate">
-                  {myProfile?.nickname ?? '내 프로필'}
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-xs font-extrabold text-slate-100 truncate">
+                    {myProfile?.nickname ?? '내 프로필'}
+                  </span>
+                  {myTop100Rank !== null && (
+                    <span className="px-1.5 py-[1px] rounded-md bg-amber-400/20 border border-amber-400/50 text-[9px] font-black text-amber-200 shrink-0">
+                      Top 100 #{myTop100Rank}
+                    </span>
+                  )}
                 </div>
-                {myRank !== null ? (
-                  <div className="text-[11px] font-bold text-emerald-300">
-                    내 공식 순위 <span className="font-mono text-amber-300">#{myRank}위</span>
-                    {myLp < 1100 && (
-                      <span className="text-slate-400 font-normal"> · 주간 훈장까지 {1100 - myLp} LP</span>
-                    )}
+
+                {myGames === 0 || !standingDisplay.isRanked ? (
+                  <div className="text-[10.5px] font-semibold text-amber-200/90 mt-0.5 leading-snug">
+                    {standingDisplay.text}
                   </div>
                 ) : (
-                  <div className="text-[11px] font-semibold text-amber-200">
-                    10판 달성 시 등재 · 현재{' '}
-                    <span className="font-mono font-extrabold">
-                      {Math.min(myGames, 10)} / 10판
+                  <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                    <span className="text-[11px] font-extrabold text-emerald-300">
+                      {standingDisplay.text}
                     </span>
+                    {myGames < 10 ? (
+                      <span className="px-1.5 py-[1px] rounded-md bg-amber-400/15 border border-amber-400/40 text-[9.5px] font-bold text-amber-200 whitespace-nowrap">
+                        Top 100 등재까지 {myGames}/10판
+                      </span>
+                    ) : myLp < 1100 ? (
+                      <span className="text-[10px] text-slate-400 whitespace-nowrap">
+                        · 주간 훈장까지 {1100 - myLp} LP
+                      </span>
+                    ) : null}
                   </div>
                 )}
               </div>

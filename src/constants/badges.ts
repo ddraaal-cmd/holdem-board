@@ -450,6 +450,43 @@ export function getTierProgress(lp: number): TierProgressInfo {
   };
 }
 
+export interface RankedStandingDisplay {
+  text: string;
+  isRanked: boolean;
+  hasPercentile: boolean;
+}
+
+/**
+ * Unified formatter for 1+-game overall standing & top percentile:
+ * - 0 games: `랭크전 1판 완료 시 순위·상위 % 공개` (or custom zeroText)
+ * - 1+ games & solo pool (total <= 1): `전체 1위` (suppresses awkward `상위 100.0%`)
+ * - 1+ games & pool >= 2: `전체 42위 · 상위 18.4%`
+ */
+export function formatRankedStandingLabel(
+  standing: {
+    ranked_games_played: number;
+    my_rank: number | null;
+    total_ranked_players: number;
+    top_percent: number | null;
+  } | null | undefined,
+  zeroText: string = '랭크전 1판 완료 시 순위·상위 % 공개',
+): RankedStandingDisplay {
+  if (!standing || standing.ranked_games_played < 1 || standing.my_rank === null) {
+    return { text: zeroText, isRanked: false, hasPercentile: false };
+  }
+
+  const rankLabel = `전체 ${standing.my_rank.toLocaleString()}위`;
+  if (standing.total_ranked_players <= 1 || standing.top_percent === null) {
+    return { text: rankLabel, isRanked: true, hasPercentile: false };
+  }
+
+  return {
+    text: `${rankLabel} · 상위 ${standing.top_percent.toFixed(1)}%`,
+    isRanked: true,
+    hasPercentile: true,
+  };
+}
+
 export interface BadgeMetadata {
   count?: number;
   active?: boolean;

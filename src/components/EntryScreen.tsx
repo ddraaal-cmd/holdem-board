@@ -16,11 +16,16 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import { isWeeklyBadgeActive, OFFICIAL_BADGES } from '../constants/badges';
+import {
+  formatRankedStandingLabel,
+  isWeeklyBadgeActive,
+  OFFICIAL_BADGES,
+} from '../constants/badges';
 import { APP_NAME, APP_NAME_EN, APP_SUBTITLE, MODE_LABELS } from '../constants/branding';
 import type {
   ActiveRankedRoomInfo,
   GameMode,
+  MyRankedStanding,
   PlayerProfile,
   UpdateNicknameResult,
   UserBadge,
@@ -41,6 +46,7 @@ interface EntryScreenProps {
   myProfile: PlayerProfile | null;
   myBadges: UserBadge[];
   myBadgeProgress: UserBadgeProgress[];
+  myRankedStanding: MyRankedStanding | null;
   activeRankedRoom: ActiveRankedRoomInfo | null;
   rankedQueue: RankedQueueViewState;
   serverClockOffsetMs: number;
@@ -71,6 +77,7 @@ export function EntryScreen({
   myProfile,
   myBadges,
   myBadgeProgress,
+  myRankedStanding,
   activeRankedRoom,
   rankedQueue,
   serverClockOffsetMs,
@@ -120,6 +127,7 @@ export function EntryScreen({
     if (def.id === 'weekly_top_100') return isWeeklyBadgeActive(owned.metadata, nowMs);
     return true;
   }).length;
+  const standingDisplay = formatRankedStandingLabel(myRankedStanding);
 
   const runActionWithNickname = (action: PendingAction, nick: string) => {
     switch (action.type) {
@@ -282,8 +290,22 @@ export function EntryScreen({
           </div>
         </div>
 
-        {/* Next-Tier Promotion Gauge right below LP */}
-        <TierProgressBar lp={myProfile?.lp ?? 1000} />
+        {/* Overall Standing & Top % Summary + Next-Tier Promotion Gauge */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            {standingDisplay.isRanked ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/45 text-[10.5px] font-extrabold text-emerald-200">
+                <Trophy className="w-3 h-3 text-amber-300 shrink-0" />
+                <span>{standingDisplay.text}</span>
+              </span>
+            ) : (
+              <span className="text-[10.5px] font-medium text-slate-400">
+                {standingDisplay.text}
+              </span>
+            )}
+          </div>
+          <TierProgressBar lp={myProfile?.lp ?? 1000} />
+        </div>
 
         {/* Quick Access Buttons: Top 100 Leaderboard & Official Badge Collection (18) */}
         <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800/80">
@@ -698,6 +720,7 @@ export function EntryScreen({
       <LeaderboardModal
         isOpen={isLeaderboardOpen}
         myProfile={myProfile}
+        initialMyStanding={myRankedStanding}
         serverClockOffsetMs={serverClockOffsetMs}
         onClose={() => setIsLeaderboardOpen(false)}
       />
@@ -708,6 +731,7 @@ export function EntryScreen({
         myProfile={myProfile}
         myBadges={myBadges}
         myBadgeProgress={myBadgeProgress}
+        myRankedStanding={myRankedStanding}
         serverClockOffsetMs={serverClockOffsetMs}
         onEquipBadge={onEquipBadge}
         onClose={() => setIsBadgeCollectionOpen(false)}

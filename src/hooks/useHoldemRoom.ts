@@ -4,6 +4,7 @@ import type {
   ActiveRankedRoomInfo,
   GameMode,
   HandSettlementRecord,
+  MyRankedStanding,
   Player,
   PlayerHoleCards,
   PlayerProfile,
@@ -39,6 +40,7 @@ import {
   fetchMyBadgeProgress,
   fetchMyBadges,
   fetchMyProfile,
+  fetchMyRankedStanding,
   fetchRoomPlayerPublicMeta,
   fetchRoomSnapshotByCode,
   fetchRoomSnapshotById,
@@ -118,6 +120,7 @@ export function useHoldemRoom() {
   const [myProfile, setMyProfile] = useState<PlayerProfile | null>(null);
   const [myBadges, setMyBadges] = useState<UserBadge[]>([]);
   const [myBadgeProgress, setMyBadgeProgress] = useState<UserBadgeProgress[]>([]);
+  const [myRankedStanding, setMyRankedStanding] = useState<MyRankedStanding | null>(null);
   const [roomPlayerMetaByUserId, setRoomPlayerMetaByUserId] = useState<
     Record<string, RoomPlayerPublicMeta>
   >({});
@@ -192,16 +195,18 @@ export function useHoldemRoom() {
     const uid = userIdRef.current;
     if (!uid || !isSupabaseConfigured || !supabase) return;
     try {
-      const [latest, badges, progress] = await Promise.all([
+      const [latest, badges, progress, standing] = await Promise.all([
         fetchMyProfile(uid),
         fetchMyBadges(uid),
         fetchMyBadgeProgress(uid),
+        fetchMyRankedStanding(),
       ]);
       if (latest) {
         setMyProfile(latest);
       }
       setMyBadges(badges);
       setMyBadgeProgress(progress);
+      setMyRankedStanding(standing);
     } catch {
       // fail silently
     }
@@ -285,16 +290,18 @@ export function useHoldemRoom() {
           })
           .catch(() => {});
 
-        // Load or initialize 1,000 LP rank profile & badges if user already signed in
+        // Load or initialize 1,000 LP rank profile, badges & standing if user already signed in
         if (currentUid) {
-          const [existingProfile, badges, progress] = await Promise.all([
+          const [existingProfile, badges, progress, standing] = await Promise.all([
             fetchMyProfile(currentUid),
             fetchMyBadges(currentUid),
             fetchMyBadgeProgress(currentUid),
+            fetchMyRankedStanding(),
           ]);
           if (active) {
             setMyBadges(badges);
             setMyBadgeProgress(progress);
+            setMyRankedStanding(standing);
           }
           if (active && existingProfile) {
             setMyProfile(existingProfile);
@@ -1433,6 +1440,7 @@ export function useHoldemRoom() {
     myProfile,
     myBadges,
     myBadgeProgress,
+    myRankedStanding,
     roomPlayerMetaByUserId,
     activeRankedRoom,
     rankedQueue,

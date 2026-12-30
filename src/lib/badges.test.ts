@@ -4,6 +4,7 @@ import {
   formatBadgeCollectionCount,
   formatBadgeMiniLabel,
   formatBadgePopoverRecord,
+  formatRankedStandingLabel,
   getNextWeeklySettlementCountdown,
   getTierFromLp,
   getTierProgress,
@@ -85,6 +86,50 @@ describe('Step 3-5 Final: 18 Official Badges, Trump Card Tiers & Formatting', ()
     expect(pRoyal.isMaxTier).toBe(true);
     expect(pRoyal.progressPercent).toBe(100);
     expect(pRoyal.label).toBe('최고 티어 달성 · ♛ Royal');
+  });
+
+  it('formats 1+-game overall standing & percentile with solo-pool safeguard', () => {
+    // 0 games
+    expect(
+      formatRankedStandingLabel({
+        ranked_games_played: 0,
+        my_rank: null,
+        total_ranked_players: 120,
+        top_percent: null,
+      }),
+    ).toEqual({
+      text: '랭크전 1판 완료 시 순위·상위 % 공개',
+      isRanked: false,
+      hasPercentile: false,
+    });
+
+    // Solo pool (1 player total) -> never displays awkward '상위 100.0%'
+    expect(
+      formatRankedStandingLabel({
+        ranked_games_played: 1,
+        my_rank: 1,
+        total_ranked_players: 1,
+        top_percent: 100,
+      }),
+    ).toEqual({
+      text: '전체 1위',
+      isRanked: true,
+      hasPercentile: false,
+    });
+
+    // Multi-player pool -> full rank + top % to 1 decimal place
+    expect(
+      formatRankedStandingLabel({
+        ranked_games_played: 3,
+        my_rank: 42,
+        total_ranked_players: 228,
+        top_percent: 18.4,
+      }),
+    ).toEqual({
+      text: '전체 42위 · 상위 18.4%',
+      isRanked: true,
+      hasPercentile: true,
+    });
   });
 
   it('formats compressed table mini labels for all 4 display modes', () => {
