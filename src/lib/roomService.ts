@@ -760,7 +760,7 @@ export async function executeBotTurn(
   expectedHandNumber: number,
   expectedStreet: Street,
   expectedVersion?: number,
-): Promise<{ status: string; action?: string; reason?: string }> {
+): Promise<{ status: string; action?: string; reason?: string; preflop_allin_log?: string }> {
   const client = requireClient();
   const { data, error } = await client.rpc('execute_bot_turn', {
     p_room_id: roomId,
@@ -774,11 +774,18 @@ export async function executeBotTurn(
     throw new Error(mapRpcError(error.message));
   }
 
-  const parsed = (data as { status?: string; action?: string; reason?: string } | null) ?? {};
+  const parsed =
+    (data as {
+      status?: string;
+      action?: string;
+      reason?: string;
+      preflop_allin_log?: string;
+    } | null) ?? {};
   return {
     status: parsed.status ?? 'SKIPPED',
     action: parsed.action,
     reason: parsed.reason,
+    preflop_allin_log: parsed.preflop_allin_log,
   };
 }
 

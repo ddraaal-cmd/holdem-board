@@ -484,15 +484,17 @@ export function evaluatePreflopAllInDefense(input: PreflopAllInDefenseInput): bo
   const hand = parseNormalizedPreflopHand(input.holeCards);
   if (!hand) return false;
 
-  const bb = Math.max(1, input.bigBlind);
-  const aiTotalStack = Math.max(0, input.aiRemainingChips) + Math.max(0, input.aiCurrentBet);
-  const effectiveBb = Math.min(aiTotalStack, Math.max(0, input.raiserTotalBet)) / bb;
-  const callAmt = Math.min(
-    Math.max(0, input.aiRemainingChips),
-    Math.max(0, input.raiserTotalBet - input.aiCurrentBet),
-  );
+  const bb = Math.max(10, Number.isFinite(input.bigBlind) && input.bigBlind > 0 ? input.bigBlind : 10);
+  const aiRemaining = Math.max(0, input.aiRemainingChips);
+  const aiCurrent = Math.max(0, input.aiCurrentBet);
+  const aiTotalStack = Math.max(1, aiRemaining + aiCurrent);
+  const rawRaiserTotal = Math.max(0, input.raiserTotalBet);
+  const rawEffectiveBb = Math.min(aiTotalStack, rawRaiserTotal) / bb;
+  // Never misclassify missing/0 raiser bet as <= 5BB short stack; fallback safely to deep stack BB
+  const effectiveBb = rawEffectiveBb > 0 ? rawEffectiveBb : aiTotalStack / bb;
+  const callAmt = Math.min(aiRemaining, Math.max(0, rawRaiserTotal - aiCurrent));
   const potOdds = callAmt / Math.max(1, input.pot + callAmt);
-  const isPotCommitted = aiTotalStack > 0 && input.aiCurrentBet / aiTotalStack >= 0.5;
+  const isPotCommitted = aiCurrent / aiTotalStack >= 0.5;
   const roll = input.roll ?? 0.5;
 
   const { highRank: hi, lowRank: lo, isPair, isSuited } = hand;
@@ -574,4 +576,87 @@ export function evaluatePreflopAllInDefense(input: PreflopAllInDefenseInput): bo
   }
 
   return false;
+}
+
+export interface PreflopAllInGuardInput extends PreflopAllInDefenseInput {
+  seatIndex: number;
+  handNumber: number;
+  raiserIsAllIn: boolean;
+}
+
+export interface PreflopAllInGuardDecision {
+  triggered: boolean;
+  action: 'fold' | 'call' | null;
+  effectiveBB: number;
+  potCommitted: boolean;
+  farmingTriggered: boolean;
+  log: string | null;
+}
+
+/**
+ * Pure mirror of Step 3-10.4 Priority #1 hard early-exit preflop all-in guard.
+ * Immediately returns `{ action: 'fold' }` when outside range so no persona/random
+ * logic can ever override it, and formats the exact `[AI-PreflopAllIn]` 1-line log.
+ */
+export function decidePreflopAllInGuard(
+  input: PreflopAllInGuardInput,
+): PreflopAllInGuardDecision {
+  const bb = Math.max(10, Number.isFinite(input.bigBlind) && input.bigBlind > 0 ? input.bigBlind : 10);
+  const aiRemaining = Math.max(0, input.aiRemainingChips);
+  const aiCurrent = Math.max(0, input.aiCurrentBet);
+  const aiTotalStack = Math.max(1, aiRemaining + aiCurrent);
+  const toCall = Math.max(0, Math.max(0, input.raiserTotalBet) - aiCurrent);
+  const callAmt = Math.min(aiRemaining, toCall);
+  const stackRatio = aiRemaining > 0 ? callAmt / aiRemaining : 0;
+
+  const triggered =
+    toCall > 0 &&
+    (input.raiserIsAllIn ||
+      stackRatio >= 0.6 ||
+      (toCall >= bb * 15 && input.raiserTotalBet >= bb * 15));
+
+  if (!triggered) {
+    return {
+      triggered: false,
+      action: null,
+      effectiveBB: 0,
+      potCommitted: false,
+      farmingTriggered: false,
+      log: null,
+    };
+  }
+
+  const rawEffBb = Math.min(aiTotalStack, Math.max(0, input.raiserTotalBet)) / bb;
+  const effectiveBB = Math.round((rawEffBb > 0 ? rawEffBb : aiTotalStack / bb) * 100) / 100;
+  const potCommitted = aiCurrent / aiTotalStack >= 0.5;
+  const farmingTriggered =
+    !input.isMultiway &&
+    isPreflopShoveSpammer(
+      input.recent15BbShovesIn8Hands ?? 0,
+      input.consecutive20BbShoves ?? 0,
+    );
+
+  const shouldCall = evaluatePreflopAllInDefense(input);
+  const action: 'fold' | 'call' = shouldCall ? 'call' : 'fold';
+  const log = `[AI-PreflopAllIn] seat=${input.seatIndex} hand=${input.handNumber} effectiveBB=${effectiveBB} potCommitted=${potCommitted} multiway=${Boolean(input.isMultiway)} farmingTriggered=${farmingTriggered} decision=${action}`;
+
+  if (!shouldCall) {
+    return {
+      triggered: true,
+      action: 'fold',
+      effectiveBB,
+      potCommitted,
+      farmingTriggered,
+      log,
+    };
+  }
+
+  return {
+    triggered: true,
+    action: 'call',
+    effectiveBB,
+    potCommitted,
+    farmingTriggered,
+    log,
+  };
 }

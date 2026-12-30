@@ -5,6 +5,7 @@ import {
   RANKED_BOT_LP_MIN,
   buildRankedBotPublicMeta,
   clampRankedBotLp,
+  decidePreflopAllInGuard,
   evaluatePreflopAllInDefense,
   getBotExecutorRank,
   getHumanizedBotDelayMs,
@@ -496,5 +497,93 @@ describe('Step 3-6: Ranked AI Bot Engine, Failover & Zero-AI Exposure Helpers', 
         isMultiway: true,
       }),
     ).toBe(true);
+  });
+
+  it('enforces Step 3-10.4 Priority #1 hard early-exit guard, Hand 1 / BB pot-committed safety & 1-line log', () => {
+    const personas = ['rookie', 'regular', 'tag', 'shark'] as const;
+
+    // 1. Hand 1 (BB=10, stack=1000, BB posted 10 -> potCommitted MUST be false):
+    //    J5o MUST fold 100% across every persona, LP band, card order, roll, and even farming trigger
+    for (const persona of personas) {
+      for (const holeCards of [
+        ['Js', '5d'],
+        ['5d', 'Js'],
+      ] as const) {
+        const res = decidePreflopAllInGuard({
+          seatIndex: 2,
+          handNumber: 1,
+          holeCards,
+          aiRemainingChips: 990,
+          aiCurrentBet: 10, // Posted 1BB on Hand 1 -> 10 / 1000 = 1% (NOT pot-committed!)
+          raiserTotalBet: 1000,
+          raiserIsAllIn: true,
+          bigBlind: 10,
+          pot: 1015,
+          persona,
+          botLp: 964,
+          consecutive20BbShoves: 5,
+          roll: 0.001,
+        });
+        expect(res.triggered).toBe(true);
+        expect(res.potCommitted).toBe(false);
+        expect(res.effectiveBB).toBe(100);
+        expect(res.action).toBe('fold');
+        expect(res.log).toBe(
+          '[AI-PreflopAllIn] seat=2 hand=1 effectiveBB=100 potCommitted=false multiway=false farmingTriggered=true decision=fold',
+        );
+      }
+    }
+
+    // 2. Non-all-in massive 15BB+ preflop jam on deep stack (e.g. 200BB stack facing 50BB raise = 25% stack)
+    //    MUST enter hard guard and fold J5o instead of leaking to loose persona pot-odds call!
+    const deepOverbet = decidePreflopAllInGuard({
+      seatIndex: 5,
+      handNumber: 1,
+      holeCards: ['Js', '5d'],
+      aiRemainingChips: 2000,
+      aiCurrentBet: 0,
+      raiserTotalBet: 500, // 50BB non-all-in raise (<60% of 2000, >=15BB)
+      raiserIsAllIn: false,
+      bigBlind: 10,
+      pot: 515,
+      persona: 'rookie',
+      botLp: 964,
+      roll: 0.01,
+    });
+    expect(deepOverbet.triggered).toBe(true);
+    expect(deepOverbet.effectiveBB).toBe(50);
+    expect(deepOverbet.action).toBe('fold');
+
+    // 3. Normal 3BB preflop open (30 chips) MUST NOT trigger all-in defense line
+    const normalOpen = decidePreflopAllInGuard({
+      seatIndex: 3,
+      handNumber: 1,
+      holeCards: ['Js', '5d'],
+      aiRemainingChips: 990,
+      aiCurrentBet: 10,
+      raiserTotalBet: 30,
+      raiserIsAllIn: false,
+      bigBlind: 10,
+      pot: 45,
+      persona: 'rookie',
+    });
+    expect(normalOpen.triggered).toBe(false);
+    expect(normalOpen.action).toBeNull();
+    expect(normalOpen.log).toBeNull();
+
+    // 4. Missing/zero bigBlind or raiserTotalBet on Hand 1 falls back to deep stack (NEVER <=5BB call!)
+    expect(
+      evaluatePreflopAllInDefense({
+        holeCards: ['Js', '5d'],
+        aiRemainingChips: 1000,
+        aiCurrentBet: 0,
+        raiserTotalBet: 0,
+        bigBlind: 0,
+        pot: 1015,
+        persona: 'rookie',
+        botLp: 950,
+        roll: 0.001,
+      }),
+    ).toBe(false);
   });
 });

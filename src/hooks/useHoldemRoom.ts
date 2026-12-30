@@ -1556,6 +1556,9 @@ export function useHoldemRoom() {
         latestRoom.version,
       )
         .then((res) => {
+          if (res.preflop_allin_log) {
+            console.info(res.preflop_allin_log);
+          }
           if (res.status === 'ACTED') {
             if (res.action === 'fold') {
               lastBotFoldRef.current = {
