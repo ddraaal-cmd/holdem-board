@@ -229,7 +229,40 @@ interface ScoredCandidate {
   category: GodEyeCategoryCode;
   baseScore: number;
   potInBb: number;
-  factWithoutId: Omit<GodEyeHighlightFact, 'highlight_id'>;
+  hasIceHeartSnipe: boolean;
+  allInSeatCount: number;
+  bustedCount: number;
+  isFullHouseOrBetter: boolean;
+  isMajorCooler: boolean;
+  factWithoutId: Omit<GodEyeHighlightFact, 'highlight_id' | 'is_bonus'>;
+}
+
+/**
+ * Super-Special 4th Bonus Highlight criteria (Step 4-4):
+ * Included ONLY if the 4th candidate satisfies at least one extraordinary condition:
+ *   1) `ice_heart_snipe_seats` non-empty (Ice Heart snipe)
+ *   2) 3+ players all-in OR 2+ simultaneous eliminations
+ *   3) Showdown with Full House+ (`rank >= 6`) OR major cooler (Trips+ vs Trips+,
+ *      Two Pair+ river reversal, or big-pot Two Pair+ cooler)
+ *   4) Drama score >= 85% of the 3rd highlight's score AND exceeds the high-score cutoff (>= 100)
+ */
+export const BONUS_HIGH_SCORE_CUTOFF = 100;
+export const BONUS_RELATIVE_SCORE_RATIO = 0.85;
+
+function qualifiesForBonusHighlight(
+  fourthCandidate: ScoredCandidate,
+  thirdHighlight: ScoredCandidate,
+): boolean {
+  if (fourthCandidate.hasIceHeartSnipe) return true;
+  if (fourthCandidate.allInSeatCount >= 3 || fourthCandidate.bustedCount >= 2) return true;
+  if (fourthCandidate.isFullHouseOrBetter || fourthCandidate.isMajorCooler) return true;
+  if (
+    fourthCandidate.baseScore >= BONUS_HIGH_SCORE_CUTOFF &&
+    fourthCandidate.baseScore >= thirdHighlight.baseScore * BONUS_RELATIVE_SCORE_RATIO
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function scoreSingleHand(row: MatchHandLogDbRow): ScoredCandidate | null {
@@ -331,6 +364,12 @@ function scoreSingleHand(row: MatchHandLogDbRow): ScoredCandidate | null {
     .reduce((max, p) => Math.max(max, p.final_hand_rank ?? -1), -1);
   const isCooler = row.is_showdown && maxLoserRank >= 2 && maxWinnerRank >= 2;
   const isCoolerOrReversal = isRiverReversal || isCooler;
+  const isFullHouseOrBetter = row.is_showdown && maxWinnerRank >= 6;
+  const isMajorCooler =
+    row.is_showdown &&
+    ((maxLoserRank >= 3 && maxWinnerRank >= 3) ||
+      (isRiverReversal && maxLoserRank >= 2 && maxWinnerRank >= 2) ||
+      (maxLoserRank >= 2 && potInBb >= 25));
 
   // Score each category candidate cleanly and pick the highest-signal primary category
   const potBase = Math.min(42, potInBb * 1.35);
@@ -467,6 +506,11 @@ function scoreSingleHand(row: MatchHandLogDbRow): ScoredCandidate | null {
     category: topCat.code,
     baseScore: dramaScore,
     potInBb,
+    hasIceHeartSnipe: isIceHeartSnipe,
+    allInSeatCount: allInSeats.size,
+    bustedCount: bustedPlayers.length,
+    isFullHouseOrBetter,
+    isMajorCooler,
     factWithoutId: {
       hand_no: row.hand_no,
       category_code: topCat.code,
@@ -548,15 +592,13 @@ export function buildGodEyeFactsJson(input: BuildGodEyeFactsInput): GodEyeFactsJ
     throw new Error('INSUFFICIENT_HANDS');
   }
 
-  // Target 3 highlights if exactly 3 valid hands, otherwise 4
-  const targetCount = scored.length === 3 ? 3 : Math.min(4, scored.length);
-
+  // Step 4-4: Base 3 (`is_bonus: false`) + Super-Special Bonus 1 (`is_bonus: true`, max 4)
   // Greedy diversity selection: penalize repeated category codes gently so diverse highlights surface
   const remaining = [...scored];
-  const selected: ScoredCandidate[] = [];
+  const selected: Array<{ candidate: ScoredCandidate; isBonus: boolean }> = [];
   const categoryCount = new Map<GodEyeCategoryCode, number>();
 
-  while (selected.length < targetCount && remaining.length > 0) {
+  const sortRemaining = () => {
     remaining.sort((a, b) => {
       const penA = (categoryCount.get(a.category) ?? 0) * 14;
       const penB = (categoryCount.get(b.category) ?? 0) * 14;
@@ -566,15 +608,29 @@ export function buildGodEyeFactsJson(input: BuildGodEyeFactsInput): GodEyeFactsJ
       if (b.potInBb !== a.potInBb) return b.potInBb - a.potInBb;
       return b.handNo - a.handNo;
     });
+  };
 
+  while (selected.length < 3 && remaining.length > 0) {
+    sortRemaining();
     const picked = remaining.shift()!;
-    selected.push(picked);
+    selected.push({ candidate: picked, isBonus: false });
     categoryCount.set(picked.category, (categoryCount.get(picked.category) ?? 0) + 1);
+  }
+
+  // Evaluate 4th candidate strictly against Super-Special Bonus criteria
+  if (selected.length === 3 && remaining.length > 0) {
+    sortRemaining();
+    const fourthCandidate = remaining[0];
+    const thirdSelected = selected[2].candidate;
+    if (qualifiesForBonusHighlight(fourthCandidate, thirdSelected)) {
+      selected.push({ candidate: fourthCandidate, isBonus: true });
+    }
   }
 
   const highlights: GodEyeHighlightFact[] = selected.map((item, idx) => ({
     highlight_id: `h${idx + 1}`,
-    ...item.factWithoutId,
+    is_bonus: item.isBonus,
+    ...item.candidate.factWithoutId,
   }));
 
   const sortedStandings = [...players]

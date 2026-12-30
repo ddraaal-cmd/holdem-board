@@ -24,6 +24,7 @@ export type GodEyeCategoryCode =
   | 'BIG_POT';
 
 export type GodEyeReportStatus = 'generating' | 'ready' | 'fallback';
+export type GodEyeAudioStatus = 'pending' | 'generating' | 'ready' | 'unavailable';
 export type GodEyeFallbackReason = 'RATE_LIMITED' | 'TIMEOUT' | 'UNAVAILABLE';
 export type GodEyeAnalyzeMode = 'open' | 'poll' | 'retry';
 
@@ -106,6 +107,7 @@ export interface GodEyeKeyAction {
 
 export interface GodEyeHighlightFact {
   highlight_id: string;
+  is_bonus?: boolean;
   hand_no: number;
   category_code: GodEyeCategoryCode;
   drama_score: number;
@@ -165,6 +167,8 @@ export interface GodEyeAnalyzeResponse {
   retry_count?: number;
   can_retry?: boolean;
   model_used?: string | null;
+  audio_status?: GodEyeAudioStatus;
+  audio_urls?: Record<string, string>;
   access?: GodEyeAccessMeta;
   error?: string;
   valid_hand_count?: number;

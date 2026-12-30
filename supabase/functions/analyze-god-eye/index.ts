@@ -8,8 +8,13 @@ import {
   generateGeminiGodEyeCommentary,
 } from './gemini.ts';
 import { buildGodEyeFactsJson } from './scoring.ts';
+import {
+  TTS_BUCKET_NAME,
+  synthesizeAndCacheReportAudio,
+} from './tts.ts';
 import type {
   ConsumeGodEyeAccessResult,
+  GodEyeAudioStatus,
   GodEyeFallbackReason,
   GodEyeFactsJson,
   MatchGodEyeReportRow,
@@ -19,9 +24,17 @@ import type {
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZOMBIE_LOCK_MS = 45_000;
+const AUDIO_ZOMBIE_LOCK_MS = 45_000;
+const AUDIO_SIGNED_URL_EXPIRES_SEC = 3600;
 const MAX_FREE_RETRIES = 3;
+const REPORT_SELECT_COLUMNS =
+  'room_id, status, facts_json, ai_json, model_used, retry_count, started_at, completed_at, updated_at, audio_status, audio_paths';
 
 type AnalyzeMode = 'open' | 'poll' | 'retry';
+
+function hasGoogleTtsApiKey(): boolean {
+  return Boolean((Deno.env.get('GOOGLE_TTS_API_KEY') ?? '').trim());
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -78,7 +91,9 @@ function scheduleBackground(task: Promise<unknown>): void {
 
 /**
  * Executes Gemini HIGH-thinking commentary in the background and persists either
- * `ready` (AI output) or `fallback` (deterministic rule-based commentary).
+ * `ready` (AI output) or `fallback` (deterministic rule-based commentary) FIRST
+ * so text delivery has zero latency, then immediately synthesizes & caches Chirp 3 HD
+ * Leda MP3 voice narrations in the same background task.
  * Guarantees the report row NEVER remains stuck in `generating` on any error.
  */
 async function runAiCommentary(
@@ -89,6 +104,8 @@ async function runAiCommentary(
 ): Promise<void> {
   const apiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
   const model = Deno.env.get('GEMINI_MODEL')?.trim() || DEFAULT_GEMINI_MODEL;
+  const ttsEnabled = hasGoogleTtsApiKey();
+  const initialAudioStatus: GodEyeAudioStatus = ttsEnabled ? 'generating' : 'unavailable';
 
   try {
     const { aiJson, modelUsed } = await generateGeminiGodEyeCommentary(factsJson, {
@@ -105,6 +122,8 @@ async function runAiCommentary(
         ai_json: aiJson,
         model_used: modelUsed,
         completed_at: nowIso,
+        audio_status: initialAudioStatus,
+        audio_paths: null,
         updated_at: nowIso,
       })
       .eq('room_id', roomId)
@@ -112,13 +131,22 @@ async function runAiCommentary(
     if (expectedStartedAt) {
       readyQuery = readyQuery.eq('started_at', expectedStartedAt);
     }
-    const { error: readyErr } = await readyQuery;
+    const { data: savedRow, error: readyErr } = await readyQuery
+      .select('room_id')
+      .maybeSingle();
 
     if (readyErr) {
       console.error('[analyze-god-eye] SAVE_READY_ERROR:', {
         roomId,
         code: readyErr.code,
         message: readyErr.message,
+      });
+      return;
+    }
+
+    if (savedRow && ttsEnabled) {
+      await synthesizeAndCacheReportAudio(adminClient, roomId, aiJson, {
+        requireGeneratingStatus: true,
       });
     }
   } catch (err) {
@@ -145,6 +173,8 @@ async function runAiCommentary(
           status: 'fallback',
           ai_json: fallbackJson,
           model_used: 'rule-based-fallback',
+          audio_status: initialAudioStatus,
+          audio_paths: null,
           updated_at: nowIso,
         })
         .eq('room_id', roomId)
@@ -152,13 +182,22 @@ async function runAiCommentary(
       if (expectedStartedAt) {
         fbQuery = fbQuery.eq('started_at', expectedStartedAt);
       }
-      const { error: fbErr } = await fbQuery;
+      const { data: savedFallbackRow, error: fbErr } = await fbQuery
+        .select('room_id')
+        .maybeSingle();
 
       if (fbErr) {
         console.error('[analyze-god-eye] SAVE_FALLBACK_ERROR:', {
           roomId,
           code: fbErr.code,
           message: fbErr.message,
+        });
+        return;
+      }
+
+      if (savedFallbackRow && ttsEnabled) {
+        await synthesizeAndCacheReportAudio(adminClient, roomId, fallbackJson, {
+          requireGeneratingStatus: true,
         });
       }
     } catch (innerErr) {
@@ -198,7 +237,7 @@ async function tryRecoverZombieLock(
     : query.is('started_at', null);
 
   const { data, error } = await guarded
-    .select('room_id, status, facts_json, ai_json, model_used, retry_count, started_at, completed_at')
+    .select(REPORT_SELECT_COLUMNS)
     .maybeSingle();
 
   if (error) {
@@ -219,7 +258,7 @@ async function fetchReportRow(
 ): Promise<MatchGodEyeReportRow | null> {
   const { data, error } = await adminClient
     .from('match_god_eye_reports')
-    .select('room_id, status, facts_json, ai_json, model_used, retry_count, started_at, completed_at')
+    .select(REPORT_SELECT_COLUMNS)
     .eq('room_id', roomId)
     .limit(1)
     .maybeSingle();
@@ -228,6 +267,134 @@ async function fetchReportRow(
     throw error;
   }
   return (data as MatchGodEyeReportRow | null) ?? null;
+}
+
+/**
+ * Quietly backfills Leda TTS audio for legacy `ready`/`fallback` reports whose
+ * `audio_status` is still `'pending'`, and also releases stale audio locks (> 45s).
+ */
+async function maybeBackfillLegacyAudio(
+  adminClient: SupabaseClient,
+  report: MatchGodEyeReportRow,
+): Promise<MatchGodEyeReportRow> {
+  if (report.status === 'generating' || !report.ai_json) {
+    return report;
+  }
+
+  // Safety guard: release crashed audio_status='generating' older than 45s
+  if (report.audio_status === 'generating' && report.updated_at) {
+    const updatedMs = Date.parse(report.updated_at);
+    if (Number.isFinite(updatedMs) && Date.now() - updatedMs >= AUDIO_ZOMBIE_LOCK_MS) {
+      const nowIso = new Date().toISOString();
+      const { data: unstuck } = await adminClient
+        .from('match_god_eye_reports')
+        .update({ audio_status: 'unavailable', updated_at: nowIso })
+        .eq('room_id', report.room_id)
+        .eq('audio_status', 'generating')
+        .select(REPORT_SELECT_COLUMNS)
+        .maybeSingle();
+      return (unstuck as MatchGodEyeReportRow | null) ?? { ...report, audio_status: 'unavailable' };
+    }
+    return report;
+  }
+
+  if (report.audio_status !== 'pending') {
+    return report;
+  }
+
+  const nowIso = new Date().toISOString();
+  if (!hasGoogleTtsApiKey()) {
+    const { data: markedUnavailable } = await adminClient
+      .from('match_god_eye_reports')
+      .update({ audio_status: 'unavailable', updated_at: nowIso })
+      .eq('room_id', report.room_id)
+      .eq('audio_status', 'pending')
+      .select(REPORT_SELECT_COLUMNS)
+      .maybeSingle();
+    return (
+      (markedUnavailable as MatchGodEyeReportRow | null) ?? {
+        ...report,
+        audio_status: 'unavailable',
+      }
+    );
+  }
+
+  // Atomic CAS claim (`pending` -> `generating`) so concurrent viewers never duplicate TTS calls
+  const { data: claimed, error: claimErr } = await adminClient
+    .from('match_god_eye_reports')
+    .update({ audio_status: 'generating', updated_at: nowIso })
+    .eq('room_id', report.room_id)
+    .eq('audio_status', 'pending')
+    .select(REPORT_SELECT_COLUMNS)
+    .maybeSingle();
+
+  if (claimErr) {
+    console.error('[analyze-god-eye] AUDIO_BACKFILL_CLAIM_ERROR:', {
+      roomId: report.room_id,
+      code: claimErr.code,
+      message: claimErr.message,
+    });
+    return report;
+  }
+
+  if (claimed) {
+    const updatedRow = claimed as MatchGodEyeReportRow;
+    scheduleBackground(
+      synthesizeAndCacheReportAudio(adminClient, updatedRow.room_id, updatedRow.ai_json!, {
+        requireGeneratingStatus: true,
+      }),
+    );
+    return updatedRow;
+  }
+
+  const latest = await fetchReportRow(adminClient, report.room_id);
+  return latest ?? report;
+}
+
+/**
+ * Generates 1-hour signed download URLs in parallel for every cached highlight MP3
+ * inside the strictly private `god-eye-audio` bucket.
+ */
+async function signAudioUrls(
+  adminClient: SupabaseClient,
+  audioPaths: Record<string, string> | null | undefined,
+): Promise<Record<string, string>> {
+  if (!audioPaths || typeof audioPaths !== 'object') return {};
+
+  const entries = Object.entries(audioPaths).filter(
+    ([highlightId, objectPath]) =>
+      typeof highlightId === 'string' &&
+      highlightId.length > 0 &&
+      typeof objectPath === 'string' &&
+      objectPath.length > 0,
+  );
+  if (entries.length === 0) return {};
+
+  const settled = await Promise.allSettled(
+    entries.map(async ([highlightId, objectPath]) => {
+      const { data, error } = await adminClient.storage
+        .from(TTS_BUCKET_NAME)
+        .createSignedUrl(objectPath, AUDIO_SIGNED_URL_EXPIRES_SEC);
+
+      if (error || !data?.signedUrl) {
+        console.error('[analyze-god-eye] CREATE_SIGNED_URL_FAILED:', {
+          highlightId,
+          objectPath,
+          message: error?.message,
+        });
+        return null;
+      }
+      return [highlightId, data.signedUrl] as const;
+    }),
+  );
+
+  const signed: Record<string, string> = {};
+  for (const item of settled) {
+    if (item.status === 'fulfilled' && item.value) {
+      signed[item.value[0]] = item.value[1];
+    }
+  }
+  return signed;
 }
 
 async function hasUserUnlockedReport(
@@ -272,11 +439,18 @@ async function refundIfCharged(
   return true;
 }
 
-function formatReportPayload(
+async function formatReportPayload(
+  adminClient: SupabaseClient,
   report: MatchGodEyeReportRow,
   access?: ConsumeGodEyeAccessResult,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   const retryCount = Math.max(0, Number(report.retry_count) || 0);
+  const audioStatus: GodEyeAudioStatus = report.audio_status ?? 'pending';
+  const audioUrls =
+    report.status !== 'generating' && report.audio_paths
+      ? await signAudioUrls(adminClient, report.audio_paths)
+      : {};
+
   const base: Record<string, unknown> = {
     ok: true,
     status: report.status,
@@ -285,6 +459,8 @@ function formatReportPayload(
     retry_count: retryCount,
     can_retry: report.status === 'fallback' && retryCount < MAX_FREE_RETRIES,
     model_used: report.model_used,
+    audio_status: audioStatus,
+    audio_urls: audioUrls,
   };
   if (access) {
     base.access = access;
@@ -381,11 +557,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
           scheduleBackground(
             runAiCommentary(adminClient, roomId, recovered.facts_json, recovered.started_at),
           );
-          return jsonResponse(formatReportPayload(recovered), 200);
+          return jsonResponse(await formatReportPayload(adminClient, recovered), 200);
         }
       }
 
-      return jsonResponse(formatReportPayload(report), 200);
+      const hydratedReport = await maybeBackfillLegacyAudio(adminClient, report);
+      return jsonResponse(await formatReportPayload(adminClient, hydratedReport), 200);
     }
 
     // ========================================================================
@@ -403,7 +580,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
 
       if (report.status === 'ready') {
-        return jsonResponse(formatReportPayload(report), 200);
+        const hydrated = await maybeBackfillLegacyAudio(adminClient, report);
+        return jsonResponse(await formatReportPayload(adminClient, hydrated), 200);
       }
 
       const curRetryCount = Math.max(0, Number(report.retry_count) || 0);
@@ -432,6 +610,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
             status: 'generating',
             retry_count: curRetryCount + 1,
             started_at: nowIso,
+            audio_status: 'pending',
+            audio_paths: null,
             updated_at: nowIso,
           })
           .eq('room_id', roomId)
@@ -446,7 +626,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         }
 
         const { data: lockedRow, error: lockErr } = await updateQuery
-          .select('room_id, status, facts_json, ai_json, model_used, retry_count, started_at, completed_at')
+          .select(REPORT_SELECT_COLUMNS)
           .maybeSingle();
 
         if (lockErr) {
@@ -463,18 +643,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
           scheduleBackground(
             runAiCommentary(adminClient, roomId, updated.facts_json, updated.started_at),
           );
-          return jsonResponse(formatReportPayload(updated), 200);
+          return jsonResponse(await formatReportPayload(adminClient, updated), 200);
         }
 
         // Another concurrent request won the CAS lock -> re-read & return without duplicate Gemini call
         const latest = await fetchReportRow(adminClient, roomId);
         if (latest) {
-          return jsonResponse(formatReportPayload(latest), 200);
+          return jsonResponse(await formatReportPayload(adminClient, latest), 200);
         }
       }
 
       // Still freshly generating (< 45s)
-      return jsonResponse(formatReportPayload(report), 200);
+      return jsonResponse(await formatReportPayload(adminClient, report), 200);
     }
 
     // ========================================================================
@@ -507,7 +687,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const existingReport = await fetchReportRow(adminClient, roomId);
     if (existingReport) {
       if (existingReport.status === 'ready') {
-        return jsonResponse(formatReportPayload(existingReport, access), 200);
+        const hydrated = await maybeBackfillLegacyAudio(adminClient, existingReport);
+        return jsonResponse(await formatReportPayload(adminClient, hydrated, access), 200);
       }
 
       if (existingReport.status === 'generating') {
@@ -521,14 +702,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
             scheduleBackground(
               runAiCommentary(adminClient, roomId, recovered.facts_json, recovered.started_at),
             );
-            return jsonResponse(formatReportPayload(recovered, access), 200);
+            return jsonResponse(await formatReportPayload(adminClient, recovered, access), 200);
           }
         }
-        return jsonResponse(formatReportPayload(existingReport, access), 200);
+        return jsonResponse(await formatReportPayload(adminClient, existingReport, access), 200);
       }
 
       // `status === 'fallback'`
-      return jsonResponse(formatReportPayload(existingReport, access), 200);
+      const hydratedFallback = await maybeBackfillLegacyAudio(adminClient, existingReport);
+      return jsonResponse(await formatReportPayload(adminClient, hydratedFallback, access), 200);
     }
 
     // First-ever generation for this room: build deterministic `facts_json` synchronously (< 0.3s)
@@ -603,6 +785,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
           retry_count: 0,
           started_at: nowIso,
           completed_at: null,
+          audio_status: 'pending',
+          audio_paths: null,
           updated_at: nowIso,
         },
         {
@@ -610,7 +794,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           ignoreDuplicates: true,
         },
       )
-      .select('room_id, status, facts_json, ai_json, model_used, retry_count, started_at, completed_at');
+      .select(REPORT_SELECT_COLUMNS);
 
     if (insertErr) {
       console.error('[analyze-god-eye] REPORT_INSERT_ERROR:', {
@@ -628,13 +812,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
       scheduleBackground(
         runAiCommentary(adminClient, roomId, created.facts_json, created.started_at),
       );
-      return jsonResponse(formatReportPayload(created, access), 200);
+      return jsonResponse(await formatReportPayload(adminClient, created, access), 200);
     }
 
     // Concurrent request created the report row first -> re-read & return cleanly (0 duplicate Gemini calls!)
     const racedReport = await fetchReportRow(adminClient, roomId);
     if (racedReport) {
-      return jsonResponse(formatReportPayload(racedReport, access), 200);
+      const hydrated = await maybeBackfillLegacyAudio(adminClient, racedReport);
+      return jsonResponse(await formatReportPayload(adminClient, hydrated, access), 200);
     }
 
     const refunded = await refundIfCharged(adminClient, roomId, user.id, access);

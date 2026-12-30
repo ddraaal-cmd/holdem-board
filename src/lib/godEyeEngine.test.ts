@@ -15,7 +15,17 @@ import {
   validateAndNormalizeAiJson,
 } from '../../supabase/functions/analyze-god-eye/gemini.ts';
 import { buildGodEyeFactsJson } from '../../supabase/functions/analyze-god-eye/scoring.ts';
+import {
+  DEFAULT_TTS_VOICE,
+  TTS_BUCKET_NAME,
+  buildGoogleTtsRequestBody,
+  buildHighlightNarrationText,
+  decodeBase64ToUint8Array,
+  synthesizeAndCacheReportAudio,
+  type TtsAdminClientLike,
+} from '../../supabase/functions/analyze-god-eye/tts.ts';
 import type {
+  GodEyeAiJson,
   MatchHandLogDbRow,
   RoomPlayerStandingInput,
 } from '../../supabase/functions/analyze-god-eye/types.ts';
@@ -202,9 +212,10 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
       lp_delta: 28,
     });
 
-    // Selects top 4 (all human hands #2, #3, #4, #5; bot-only #6 excluded!)
+    // Selects base 3 (`is_bonus: false`) + 4th super-special bonus (`is_bonus: true`)
     expect(factsA.highlights).toHaveLength(4);
     expect(factsA.highlights.map((h) => h.highlight_id)).toEqual(['h1', 'h2', 'h3', 'h4']);
+    expect(factsA.highlights.map((h) => h.is_bonus)).toEqual([false, false, false, true]);
     const selectedHandNos = factsA.highlights.map((h) => h.hand_no).sort((a, b) => a - b);
     expect(selectedHandNos).toEqual([2, 3, 4, 5]);
 
@@ -398,5 +409,177 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     await expect(
       generateGeminiGodEyeCommentary(facts, { apiKey: '' }),
     ).rejects.toBeInstanceOf(GeminiCommentaryError);
+  });
+
+  it('Step 4-4: returns strictly 3 base highlights unless 4th candidate satisfies super-special bonus criteria', () => {
+    const baseLogs = makeSampleHandLogs();
+
+    // Replace Hand #5 (big all-in bust) with a routine small-pot showdown (no bonus trigger!)
+    const ordinaryLogs: MatchHandLogDbRow[] = baseLogs.map((h) =>
+      h.hand_no === 5
+        ? {
+            ...h,
+            pot_size: 160,
+            small_blind: 10,
+            big_blind: 20,
+            players_snapshot: [
+              { seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, table_pos: 'BTN', starting_chips: 1820, ending_chips: 1900, chip_delta: 80, hole_cards: ['Qd', 'Js'], folded_street: null, final_hand_rank: 1, final_hand_name: '원페어 (Q)', is_winner: true },
+              { seat: 1, user_id: null, nickname: '한강샤크', is_bot: true, table_pos: 'BB', starting_chips: 400, ending_chips: 320, chip_delta: -80, hole_cards: ['Ah', '9s'], folded_street: null, final_hand_rank: 0, final_hand_name: '하이카드 (A)', is_winner: false },
+            ],
+            actions_timeline: [
+              { street: 'flop', seat: 0, action: 'bet', amount: 60, pot_before: 40, pot_ratio_pct: 150, is_all_in: false },
+              { street: 'flop', seat: 1, action: 'call', amount: 60, pot_before: 100, pot_ratio_pct: 60, is_all_in: false },
+            ],
+          }
+        : h,
+    );
+
+    const threeOnly = buildGodEyeFactsJson({
+      roomId: ROOM_ID,
+      matchType: 'ranked',
+      handLogs: ordinaryLogs,
+      players: STANDINGS,
+    });
+
+    expect(threeOnly.highlights).toHaveLength(3);
+    expect(threeOnly.highlights.map((h) => h.highlight_id)).toEqual(['h1', 'h2', 'h3']);
+    expect(threeOnly.highlights.every((h) => h.is_bonus === false)).toBe(true);
+
+    // Upgrade Hand #5 to a 3-way all-in with 2 simultaneous busts -> MUST unlock 4th bonus highlight!
+    const multiAllInLogs: MatchHandLogDbRow[] = ordinaryLogs.map((h) =>
+      h.hand_no === 5
+        ? {
+            ...h,
+            pot_size: 420,
+            players_snapshot: [
+              { seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, table_pos: 'BTN', starting_chips: 1000, ending_chips: 1280, chip_delta: 280, hole_cards: ['Kd', 'Ks'], folded_street: null, final_hand_rank: 6, final_hand_name: '풀하우스 (K)', is_winner: true },
+              { seat: 1, user_id: null, nickname: '한강샤크', is_bot: true, table_pos: 'SB', starting_chips: 140, ending_chips: 0, chip_delta: -140, hole_cards: ['Ah', 'Qs'], folded_street: null, final_hand_rank: 1, final_hand_name: '원페어 (A)', is_winner: false },
+              { seat: 2, user_id: null, nickname: '여의도직장인', is_bot: true, table_pos: 'BB', starting_chips: 140, ending_chips: 0, chip_delta: -140, hole_cards: ['Jh', 'Jd'], folded_street: null, final_hand_rank: 1, final_hand_name: '원페어 (J)', is_winner: false },
+            ],
+            actions_timeline: [
+              { street: 'preflop', seat: 1, action: 'all_in', amount: 140, pot_before: 30, pot_ratio_pct: 467, is_all_in: true },
+              { street: 'preflop', seat: 2, action: 'all_in', amount: 140, pot_before: 170, pot_ratio_pct: 82, is_all_in: true },
+              { street: 'preflop', seat: 0, action: 'all_in', amount: 140, pot_before: 310, pot_ratio_pct: 45, is_all_in: true },
+            ],
+          }
+        : h,
+    );
+
+    const fourWithBonus = buildGodEyeFactsJson({
+      roomId: ROOM_ID,
+      matchType: 'ranked',
+      handLogs: multiAllInLogs,
+      players: STANDINGS,
+    });
+
+    expect(fourWithBonus.highlights).toHaveLength(4);
+    expect(fourWithBonus.highlights.map((h) => h.is_bonus)).toEqual([false, false, false, true]);
+  });
+
+  it('Step 4-4: builds Chirp 3 HD Leda TTS payload strictly without pitch, caches MP3s in parallel, and handles missing key/partial errors cleanly', async () => {
+    // 1. Plain narration text joins title + commentary cleanly without emojis or double punctuation
+    expect(
+      buildHighlightNarrationText({
+        witty_title: '🔥 7-2 배짱 뻥카',
+        commentary: '주성이가 끝까지 밀어붙여 팟을 가져갔습니다.',
+      }),
+    ).toBe('7-2 배짱 뻥카. 주성이가 끝까지 밀어붙여 팟을 가져갔습니다.');
+
+    // 2. Request body strictly omits `pitch` and uses plain `input.text` + Leda voice
+    const reqBody = buildGoogleTtsRequestBody('테스트 대본입니다.');
+    expect(reqBody).toEqual({
+      input: { text: '테스트 대본입니다.' },
+      voice: { languageCode: 'ko-KR', name: DEFAULT_TTS_VOICE },
+      audioConfig: { audioEncoding: 'MP3' },
+    });
+    expect('pitch' in reqBody.audioConfig).toBe(false);
+    expect('ssml' in reqBody.input).toBe(false);
+
+    // 3. Base64 decode produces exact bytes
+    const decoded = decodeBase64ToUint8Array(btoa('ID3-MP3-TEST'));
+    expect(new TextDecoder().decode(decoded)).toBe('ID3-MP3-TEST');
+
+    const sampleAiJson: GodEyeAiJson = {
+      match_headline: '명승부 요약',
+      match_one_liner: '끝까지 손에 땀을 쥔 한 판이었네요.',
+      highlights: [
+        { highlight_id: 'h1', witty_title: '첫 장면', spoiler_teaser: '티저 1', commentary: '첫 번째 해설입니다.', mvp_reaction: '최고' },
+        { highlight_id: 'h2', witty_title: '둘째 장면', spoiler_teaser: '티저 2', commentary: '두 번째 해설입니다.', mvp_reaction: '대박' },
+        { highlight_id: 'h3', witty_title: '셋째 장면', spoiler_teaser: '티저 3', commentary: '세 번째 해설입니다.', mvp_reaction: '짜릿' },
+      ],
+    };
+
+    const makeMockAdmin = () => {
+      const uploaded: Array<{ bucket: string; path: string; bytesLen: number; contentType?: string; upsert?: boolean }> = [];
+      const dbUpdates: Array<Record<string, unknown>> = [];
+
+      const client: TtsAdminClientLike = {
+        from: () => ({
+          update: (payload: Record<string, unknown>) => {
+            dbUpdates.push(payload);
+            const chain = {
+              eq: () => chain,
+              then: (resolve: (v: { error: null }) => void) => resolve({ error: null }),
+            };
+            return chain;
+          },
+        }),
+        storage: {
+          from: (bucketId: string) => ({
+            upload: async (path: string, bytes: Uint8Array, opts?: { upsert?: boolean; contentType?: string }) => {
+              uploaded.push({
+                bucket: bucketId,
+                path,
+                bytesLen: bytes.byteLength,
+                contentType: opts?.contentType,
+                upsert: opts?.upsert,
+              });
+              return { data: { path }, error: null };
+            },
+          }),
+        },
+      };
+
+      return { client, uploaded, dbUpdates };
+    };
+
+    // 4. Missing API key immediately marks `unavailable` with 0 fetch/upload calls
+    const missingMock = makeMockAdmin();
+    const missingRes = await synthesizeAndCacheReportAudio(missingMock.client, ROOM_ID, sampleAiJson, {
+      apiKey: '',
+    });
+    expect(missingRes).toEqual({ audio_status: 'unavailable', audio_paths: null });
+    expect(missingMock.uploaded).toHaveLength(0);
+    expect(missingMock.dbUpdates[0]?.audio_status).toBe('unavailable');
+
+    // 5. Partial TTS failure still uploads successful highlights and marks `ready`
+    const partialMock = makeMockAdmin();
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    let callIdx = 0;
+    const partialRes = await synthesizeAndCacheReportAudio(partialMock.client, ROOM_ID, sampleAiJson, {
+      apiKey: 'fake-tts-key',
+      fetchImpl: (async (_url, init) => {
+        callIdx += 1;
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        capturedBodies.push(parsed);
+        if (callIdx === 2) {
+          return new Response('rate limit', { status: 429 });
+        }
+        return new Response(JSON.stringify({ audioContent: btoa('FAKE_MP3_BYTES') }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch,
+    });
+
+    expect(partialRes.audio_status).toBe('ready');
+    expect(partialRes.audio_paths).toEqual({
+      h1: `${ROOM_ID}/h1.mp3`,
+      h3: `${ROOM_ID}/h3.mp3`,
+    });
+    expect(partialMock.uploaded).toHaveLength(2);
+    expect(partialMock.uploaded.every((u) => u.bucket === TTS_BUCKET_NAME && u.upsert === true && u.contentType === 'audio/mpeg')).toBe(true);
+    // Double-check NONE of the actual HTTP request bodies included `pitch`
+    expect(capturedBodies.every((b) => !('pitch' in ((b.audioConfig as Record<string, unknown>) ?? {})))).toBe(true);
   });
 });

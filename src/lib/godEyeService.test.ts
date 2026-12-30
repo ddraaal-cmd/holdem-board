@@ -10,6 +10,11 @@ import {
   type GodEyeCategoryCode,
   type GodEyeQuota,
 } from './godEyeService';
+import {
+  SILENT_WAV_DATA_URI,
+  isAutoPlayBlockedError,
+  shouldAutoPlayHighlightAudio,
+} from '../utils/godEyeAudio';
 
 describe('Step 4-3: AI God Eye Frontend State, Card Peeling & Quota Helpers', () => {
   const fullQuota: GodEyeQuota = {
@@ -127,5 +132,106 @@ describe('Step 4-3: AI God Eye Frontend State, Card Peeling & Quota Helpers', ()
       daily_free_remaining: 1,
       stored_tickets: 2,
     });
+  });
+
+  it('Step 4-4: enforces strict card-peel audio autoplay timing and ships a valid silent unlock WAV', () => {
+    // 1. Validate silent unlock WAV data URI decodes to a proper RIFF/WAVE PCM header
+    const b64 = SILENT_WAV_DATA_URI.replace('data:audio/wav;base64,', '');
+    const raw = atob(b64);
+    expect(raw.slice(0, 4)).toBe('RIFF');
+    expect(raw.slice(8, 12)).toBe('WAVE');
+    expect(raw.slice(12, 16)).toBe('fmt ');
+    expect(raw.slice(36, 40)).toBe('data');
+
+    const played = new Set<string>();
+
+    // 2. STRICT RULE 1: 2 hidden cards with 1 revealed (unpeeledHiddenCount = 1) -> NEVER auto-play!
+    expect(
+      shouldAutoPlayHighlightAudio({
+        highlightId: 'h1',
+        isGeneratingText: false,
+        unpeeledHiddenCount: 1,
+        voiceEnabled: true,
+        hasAudioSource: true,
+        alreadyPlayedIds: played,
+      }),
+    ).toBe(false);
+
+    // 3. STRICT RULE 2: All hidden cards revealed (unpeeledHiddenCount = 0) -> auto-play IMMEDIATELY!
+    expect(
+      shouldAutoPlayHighlightAudio({
+        highlightId: 'h1',
+        isGeneratingText: false,
+        unpeeledHiddenCount: 0,
+        voiceEnabled: true,
+        hasAudioSource: true,
+        alreadyPlayedIds: played,
+      }),
+    ).toBe(true);
+
+    // 4. STRICT RULE 3: Once tracked in `playedHighlightIds`, revisiting tab NEVER auto-plays again!
+    played.add('h1');
+    expect(
+      shouldAutoPlayHighlightAudio({
+        highlightId: 'h1',
+        isGeneratingText: false,
+        unpeeledHiddenCount: 0,
+        voiceEnabled: true,
+        hasAudioSource: true,
+        alreadyPlayedIds: played,
+      }),
+    ).toBe(false);
+
+    // 5. Pure showdown tab (h2, 0 hidden cards) auto-plays cleanly on first visit
+    expect(
+      shouldAutoPlayHighlightAudio({
+        highlightId: 'h2',
+        isGeneratingText: false,
+        unpeeledHiddenCount: 0,
+        voiceEnabled: true,
+        hasAudioSource: true,
+        alreadyPlayedIds: played,
+      }),
+    ).toBe(true);
+
+    // 6. Respects mute toggle, pending audio, and generating text
+    expect(
+      shouldAutoPlayHighlightAudio({
+        highlightId: 'h2',
+        isGeneratingText: false,
+        unpeeledHiddenCount: 0,
+        voiceEnabled: false,
+        hasAudioSource: true,
+        alreadyPlayedIds: played,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoPlayHighlightAudio({
+        highlightId: 'h2',
+        isGeneratingText: false,
+        unpeeledHiddenCount: 0,
+        voiceEnabled: true,
+        hasAudioSource: false,
+        alreadyPlayedIds: played,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoPlayHighlightAudio({
+        highlightId: 'h2',
+        isGeneratingText: true,
+        unpeeledHiddenCount: 0,
+        voiceEnabled: true,
+        hasAudioSource: true,
+        alreadyPlayedIds: played,
+      }),
+    ).toBe(false);
+
+    // 7. Browser autoplay rejection classification
+    const notAllowed = new Error('play() failed because the user did not interact');
+    notAllowed.name = 'NotAllowedError';
+    expect(isAutoPlayBlockedError(notAllowed)).toBe(true);
+    expect(isAutoPlayBlockedError(new Error('Network error'))).toBe(false);
   });
 });

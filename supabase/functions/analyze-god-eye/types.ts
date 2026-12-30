@@ -17,6 +17,8 @@ export type GodEyeCategoryCode =
 
 export type GodEyeReportStatus = 'generating' | 'ready' | 'fallback';
 
+export type GodEyeAudioStatus = 'pending' | 'generating' | 'ready' | 'unavailable';
+
 export type GodEyeFallbackReason = 'RATE_LIMITED' | 'TIMEOUT' | 'UNAVAILABLE';
 
 export interface MatchHandLogDbRow {
@@ -102,6 +104,7 @@ export interface GodEyeKeyAction {
 
 export interface GodEyeHighlightFact {
   highlight_id: string;
+  is_bonus: boolean;
   hand_no: number;
   category_code: GodEyeCategoryCode;
   drama_score: number;
@@ -162,4 +165,7 @@ export interface MatchGodEyeReportRow {
   retry_count: number;
   started_at: string | null;
   completed_at: string | null;
+  updated_at?: string | null;
+  audio_status: GodEyeAudioStatus;
+  audio_paths: Record<string, string> | null;
 }

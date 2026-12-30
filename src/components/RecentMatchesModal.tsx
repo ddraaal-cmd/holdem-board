@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Clock,
@@ -9,6 +9,7 @@ import {
   ScrollText,
   Sparkles,
   Ticket,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -25,6 +26,7 @@ import {
   mapGodEyeErrorKo,
   resolveGodEyeEntryState,
 } from '../lib/godEyeService';
+import { unlockGodEyeAudio } from '../utils/godEyeAudio';
 import { GodEyeReportModal } from './GodEyeReportModal';
 
 interface RecentMatchesModalProps {
@@ -53,6 +55,7 @@ export function RecentMatchesModal({
     roomId: string;
     initialResponse: GodEyeAnalyzeResponse;
   } | null>(null);
+  const godEyeAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -141,6 +144,9 @@ export function RecentMatchesModal({
       showToast(QUOTA_EXHAUSTED_TOAST);
       return;
     }
+
+    // Synchronously unlock shared HTMLAudioElement inside user tap for mobile autoplay
+    godEyeAudioRef.current = unlockGodEyeAudio();
 
     setOpeningRoomId(match.room_id);
     setToastMsg(null);
@@ -408,8 +414,8 @@ export function RecentMatchesModal({
                         </span>
                       ) : entry.statusKind === 'unlocked' ? (
                         <span className="inline-flex items-center gap-1 text-[11px] font-black text-emerald-200">
-                          <Eye className="w-3.5 h-3.5 text-cyan-300" />
-                          <span>다시 보기 (무료)</span>
+                          <Volume2 className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                          <span>음성 다시 보기</span>
                         </span>
                       ) : entry.statusKind === 'insufficient_hands' ? (
                         <span className="text-[11px] font-bold">
@@ -418,8 +424,8 @@ export function RecentMatchesModal({
                       ) : (
                         <>
                           <span className="inline-flex items-center gap-1 text-[11px] font-black">
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>신의 시선 열기</span>
+                            <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>음성 복기 열기</span>
                           </span>
                           <span
                             className={`text-[9.5px] font-bold mt-0.5 ${
@@ -452,6 +458,7 @@ export function RecentMatchesModal({
         isOpen={Boolean(activeReport)}
         roomId={activeReport?.roomId ?? null}
         initialResponse={activeReport?.initialResponse ?? null}
+        audioElement={godEyeAudioRef.current}
         onClose={() => setActiveReport(null)}
         onQuotaUpdated={applyQuotaPatch}
         onReportStatusChanged={handleReportStatusChanged}

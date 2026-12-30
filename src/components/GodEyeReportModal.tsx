@@ -3,11 +3,18 @@ import {
   AlertCircle,
   Crown,
   Eye,
+  Flame,
   Lock,
+  Mic,
+  Pause,
+  Play,
   RefreshCw,
+  RotateCcw,
   Snowflake,
   Sparkles,
   Unlock,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -22,7 +29,13 @@ import {
   mapGodEyeErrorKo,
 } from '../lib/godEyeService';
 import { loadDeckColorMode } from '../lib/uiPrefs';
-import { playBadgeUnlock } from '../utils/soundEngine';
+import {
+  getSharedGodEyeAudio,
+  isAutoPlayBlockedError,
+  shouldAutoPlayHighlightAudio,
+  stopGodEyeAudio,
+} from '../utils/godEyeAudio';
+import { isSoundEnabled, playBadgeUnlock } from '../utils/soundEngine';
 import { CardPeelReveal } from './CardPeelReveal';
 import { PlayingCard } from './PlayingCard';
 
@@ -30,18 +43,20 @@ interface GodEyeReportModalProps {
   isOpen: boolean;
   roomId: string | null;
   initialResponse: GodEyeAnalyzeResponse | null;
+  audioElement?: HTMLAudioElement | null;
   onClose: () => void;
   onQuotaUpdated?: (patch: Partial<GodEyeQuota>) => void;
   onReportStatusChanged?: (roomId: string, status: GodEyeReportStatus) => void;
 }
 
 const POLL_INTERVAL_MS = 2500;
-const MAX_AUTO_POLLS = 20;
+const MAX_AUTO_POLLS = 24;
 
 export function GodEyeReportModal({
   isOpen,
   roomId,
   initialResponse,
+  audioElement,
   onClose,
   onQuotaUpdated,
   onReportStatusChanged,
@@ -54,19 +69,103 @@ export function GodEyeReportModal({
   const [pollLimitReached, setPollLimitReached] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // Step 4-4: Voice narration playback & MP3 Blob preload state
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(() => isSoundEnabled());
+  const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
+  const [preloadingIds, setPreloadingIds] = useState<Set<string>>(() => new Set());
+  const [playingHighlightId, setPlayingHighlightId] = useState<string | null>(null);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [autoplayBlockedHighlightId, setAutoplayBlockedHighlightId] = useState<string | null>(null);
+
   const pollCountRef = useRef(0);
+  const revealedKeysRef = useRef<Set<string>>(new Set());
+  const blobUrlsRef = useRef<Record<string, string>>({});
+  const inFlightPreloadRef = useRef<Set<string>>(new Set());
+  const preloadSessionIdRef = useRef(0);
+  const playedHighlightIdsRef = useRef<Set<string>>(new Set());
+  const playbackTokenRef = useRef(0);
+
   const deckColorMode = useMemo(() => loadDeckColorMode(), [isOpen]);
 
-  // Reset modal view state whenever opened for a new room / initial payload
+  const resolveAudio = useCallback(
+    (): HTMLAudioElement | null => audioElement ?? getSharedGodEyeAudio(),
+    [audioElement],
+  );
+
+  const stopCurrentPlayback = useCallback(() => {
+    playbackTokenRef.current += 1;
+    const audio = resolveAudio();
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      stopGodEyeAudio(audio);
+    }
+    setPlayingHighlightId(null);
+    setIsSpeaking(false);
+    setIsPaused(false);
+    setAutoplayBlockedHighlightId(null);
+  }, [resolveAudio]);
+
+  const revokeAllPreloadedBlobs = useCallback(() => {
+    preloadSessionIdRef.current += 1;
+    const current = blobUrlsRef.current;
+    for (const url of Object.values(current)) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore revoke errors
+      }
+    }
+    blobUrlsRef.current = {};
+    inFlightPreloadRef.current.clear();
+    setBlobUrls({});
+    setPreloadingIds(new Set());
+  }, []);
+
+  // Ensure audio stops and Blob URLs are revoked cleanly on unmount
   useEffect(() => {
-    if (!isOpen) return;
+    return () => {
+      playbackTokenRef.current += 1;
+      const audio = resolveAudio();
+      if (audio) {
+        audio.onended = null;
+        audio.onerror = null;
+        stopGodEyeAudio(audio);
+      }
+      for (const url of Object.values(blobUrlsRef.current)) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore revoke errors
+        }
+      }
+      blobUrlsRef.current = {};
+    };
+  }, [resolveAudio]);
+
+  // Reset modal view, audio state & preloaded blobs whenever opened/closed/changed
+  useEffect(() => {
+    if (!isOpen) {
+      stopCurrentPlayback();
+      revokeAllPreloadedBlobs();
+      playedHighlightIdsRef.current.clear();
+      return;
+    }
+
+    stopCurrentPlayback();
+    revokeAllPreloadedBlobs();
+    playedHighlightIdsRef.current.clear();
+
     setReport(initialResponse);
     setActiveIdx(0);
+    revealedKeysRef.current = new Set();
     setRevealedKeys(new Set());
     setIsRetrying(false);
     setIsManualPolling(false);
     setPollLimitReached(false);
     setActionError(null);
+    setVoiceEnabled(isSoundEnabled());
     pollCountRef.current = 0;
 
     if (initialResponse) {
@@ -78,20 +177,25 @@ export function GodEyeReportModal({
         onReportStatusChanged(roomId, initialResponse.status);
       }
     }
-  }, [isOpen, roomId, initialResponse]);
+  }, [isOpen, roomId, initialResponse, stopCurrentPlayback, revokeAllPreloadedBlobs]);
 
-  // Close cleanly on ESC key
+  const handleClose = useCallback(() => {
+    stopCurrentPlayback();
+    onClose();
+  }, [stopCurrentPlayback, onClose]);
+
+  // Close cleanly on ESC key (immediately stopping audio)
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') handleClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, handleClose]);
 
   const runPollOnce = useCallback(
-    async (targetRoomId: string): Promise<GodEyeReportStatus | null> => {
+    async (targetRoomId: string): Promise<GodEyeAnalyzeResponse | null> => {
       const res = await invokeAnalyzeGodEye(targetRoomId, 'poll');
       if (res.ok && res.status) {
         setReport((prev) => ({
@@ -102,7 +206,7 @@ export function GodEyeReportModal({
         if (onReportStatusChanged) {
           onReportStatusChanged(targetRoomId, res.status);
         }
-        return res.status;
+        return res;
       }
       if (res.error) {
         setActionError(mapGodEyeErrorKo(res.error));
@@ -112,9 +216,12 @@ export function GodEyeReportModal({
     [onReportStatusChanged],
   );
 
-  // Automatic 2.5s polling while `status === 'generating'` (max 20 polls / ~50s safety guard)
+  // Automatic 2.5s polling while text OR Leda audio is generating (max 24 polls / ~60s)
+  const needsBackgroundPolling =
+    report?.status === 'generating' || report?.audio_status === 'generating';
+
   useEffect(() => {
-    if (!isOpen || !roomId || report?.status !== 'generating') return;
+    if (!isOpen || !roomId || !needsBackgroundPolling) return;
     if (pollLimitReached) return;
 
     let cancelled = false;
@@ -127,9 +234,11 @@ export function GodEyeReportModal({
         return;
       }
 
-      void runPollOnce(roomId).then((nextStatus) => {
-        if (cancelled) return;
-        if (nextStatus === 'ready' || nextStatus === 'fallback') {
+      void runPollOnce(roomId).then((nextRes) => {
+        if (cancelled || !nextRes) return;
+        const stillWorking =
+          nextRes.status === 'generating' || nextRes.audio_status === 'generating';
+        if (!stillWorking) {
           window.clearInterval(timer);
           setPollLimitReached(false);
         }
@@ -140,7 +249,192 @@ export function GodEyeReportModal({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [isOpen, roomId, report?.status, pollLimitReached, runPollOnce]);
+  }, [isOpen, roomId, needsBackgroundPolling, pollLimitReached, runPollOnce]);
+
+  // Preload signed MP3 URLs into in-memory Blob URLs as soon as `audio_urls` arrives
+  useEffect(() => {
+    if (!isOpen) return;
+    const audioUrls = report?.audio_urls;
+    if (!audioUrls || typeof audioUrls !== 'object') return;
+
+    const entries = Object.entries(audioUrls).filter(
+      ([hId, signedUrl]) =>
+        Boolean(hId) &&
+        typeof signedUrl === 'string' &&
+        signedUrl.length > 0 &&
+        !blobUrlsRef.current[hId] &&
+        !inFlightPreloadRef.current.has(hId),
+    );
+    if (entries.length === 0) return;
+
+    const sessionId = preloadSessionIdRef.current;
+
+    for (const [hId, signedUrl] of entries) {
+      inFlightPreloadRef.current.add(hId);
+      setPreloadingIds((prev) => {
+        const next = new Set(prev);
+        next.add(hId);
+        return next;
+      });
+
+      void fetch(signedUrl)
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP_${res.status}`);
+          const blob = await res.blob();
+          const objectUrl = URL.createObjectURL(blob);
+
+          if (preloadSessionIdRef.current !== sessionId) {
+            URL.revokeObjectURL(objectUrl);
+            return;
+          }
+
+          blobUrlsRef.current[hId] = objectUrl;
+          setBlobUrls((prev) => ({ ...prev, [hId]: objectUrl }));
+        })
+        .catch(() => {
+          // Graceful fallback: direct signed URL remains usable if Blob preload fails
+        })
+        .finally(() => {
+          inFlightPreloadRef.current.delete(hId);
+          if (preloadSessionIdRef.current === sessionId) {
+            setPreloadingIds((prev) => {
+              if (!prev.has(hId)) return prev;
+              const next = new Set(prev);
+              next.delete(hId);
+              return next;
+            });
+          }
+        });
+    }
+  }, [isOpen, report?.audio_urls]);
+
+  const playHighlightAudio = useCallback(
+    async (
+      highlightId: string,
+      opts: { isAutoPlay: boolean; overrideSrc?: string },
+    ): Promise<boolean> => {
+      const src =
+        opts.overrideSrc ??
+        blobUrlsRef.current[highlightId] ??
+        report?.audio_urls?.[highlightId];
+
+      if (!src) return false;
+      if (opts.isAutoPlay && playedHighlightIdsRef.current.has(highlightId)) {
+        return false;
+      }
+
+      const audio = resolveAudio();
+      if (!audio) return false;
+
+      // Mark immediately so overlapping renders never double-autoplay the same highlight
+      playedHighlightIdsRef.current.add(highlightId);
+
+      playbackTokenRef.current += 1;
+      const token = playbackTokenRef.current;
+
+      audio.onended = null;
+      audio.onerror = null;
+      stopGodEyeAudio(audio);
+
+      audio.muted = false;
+      audio.src = src;
+
+      audio.onended = () => {
+        if (playbackTokenRef.current !== token) return;
+        setIsSpeaking(false);
+        setIsPaused(false);
+        setPlayingHighlightId(null);
+      };
+
+      audio.onerror = () => {
+        if (playbackTokenRef.current !== token) return;
+        setIsSpeaking(false);
+        setIsPaused(false);
+        setPlayingHighlightId(null);
+      };
+
+      setPlayingHighlightId(highlightId);
+      setIsSpeaking(true);
+      setIsPaused(false);
+      setAutoplayBlockedHighlightId(null);
+
+      try {
+        await audio.play();
+        if (playbackTokenRef.current !== token) {
+          stopGodEyeAudio(audio);
+          return false;
+        }
+        return true;
+      } catch (err) {
+        if (playbackTokenRef.current !== token) return false;
+        setIsSpeaking(false);
+        setIsPaused(false);
+        setPlayingHighlightId(null);
+        if (isAutoPlayBlockedError(err)) {
+          setAutoplayBlockedHighlightId(highlightId);
+        }
+        return false;
+      }
+    },
+    [report?.audio_urls, resolveAudio],
+  );
+
+  const handlePauseAudio = useCallback(() => {
+    const audio = resolveAudio();
+    if (!audio) return;
+    try {
+      audio.pause();
+      setIsSpeaking(false);
+      setIsPaused(true);
+    } catch {
+      // Ignore pause errors
+    }
+  }, [resolveAudio]);
+
+  const handleResumeAudio = useCallback(async () => {
+    const audio = resolveAudio();
+    if (!audio || !playingHighlightId) return;
+    setVoiceEnabled(true);
+    setAutoplayBlockedHighlightId(null);
+    try {
+      await audio.play();
+      setIsSpeaking(true);
+      setIsPaused(false);
+    } catch (err) {
+      if (isAutoPlayBlockedError(err)) {
+        setAutoplayBlockedHighlightId(playingHighlightId);
+      }
+    }
+  }, [playingHighlightId, resolveAudio]);
+
+  const handleReplayActiveHighlight = useCallback(
+    (highlightId: string) => {
+      setVoiceEnabled(true);
+      const src = blobUrlsRef.current[highlightId] ?? report?.audio_urls?.[highlightId];
+      if (!src) return;
+      void playHighlightAudio(highlightId, { isAutoPlay: false, overrideSrc: src });
+    },
+    [playHighlightAudio, report?.audio_urls],
+  );
+
+  const handleToggleVoiceEnabled = useCallback(() => {
+    setVoiceEnabled((prev) => {
+      const next = !prev;
+      if (!next) {
+        stopCurrentPlayback();
+      }
+      return next;
+    });
+  }, [stopCurrentPlayback]);
+
+  const handleSelectTab = useCallback(
+    (idx: number) => {
+      if (idx === activeIdx) return;
+      stopCurrentPlayback();
+      setActiveIdx(idx);
+    },
+    [activeIdx, stopCurrentPlayback],
+  );
 
   const handleManualRefreshPoll = async () => {
     if (!roomId || isManualPolling) return;
@@ -148,8 +442,8 @@ export function GodEyeReportModal({
     setIsManualPolling(true);
     try {
       pollCountRef.current = 0;
-      const nextStatus = await runPollOnce(roomId);
-      if (nextStatus === 'generating') {
+      const nextRes = await runPollOnce(roomId);
+      if (nextRes && (nextRes.status === 'generating' || nextRes.audio_status === 'generating')) {
         setPollLimitReached(false);
       }
     } finally {
@@ -162,6 +456,9 @@ export function GodEyeReportModal({
     if (!roomId || isRetrying) return;
     setActionError(null);
     setIsRetrying(true);
+    stopCurrentPlayback();
+    revokeAllPreloadedBlobs();
+    playedHighlightIdsRef.current.clear();
     try {
       const res = await invokeAnalyzeGodEye(roomId, 'retry');
       if (res.ok && res.status) {
@@ -186,25 +483,28 @@ export function GodEyeReportModal({
     }
   };
 
-  if (!isOpen || !roomId || !report?.facts_json) return null;
-
-  const facts = report.facts_json;
-  const ai = report.ai_json ?? null;
-  const status = report.status ?? 'generating';
+  const facts = report?.facts_json ?? null;
+  const ai = report?.ai_json ?? null;
+  const status = report?.status ?? 'generating';
+  const audioStatus = report?.audio_status ?? 'pending';
   const isGenerating = status === 'generating';
   const isFallback = status === 'fallback';
-  const canRetry = Boolean(report.can_retry && (report.retry_count ?? 0) < 3);
+  const canRetry = Boolean(report?.can_retry && (report?.retry_count ?? 0) < 3);
 
-  const highlights = facts.highlights ?? [];
+  const highlights = facts?.highlights ?? [];
   const safeActiveIdx = Math.min(Math.max(0, activeIdx), Math.max(0, highlights.length - 1));
   const activeHighlight = highlights[safeActiveIdx] ?? null;
-  const activeAiHighlight = activeHighlight && ai
-    ? ai.highlights.find((item) => item.highlight_id === activeHighlight.highlight_id) ?? null
-    : null;
+  const activeAiHighlight =
+    activeHighlight && ai
+      ? ai.highlights.find((item) => item.highlight_id === activeHighlight.highlight_id) ?? null
+      : null;
 
   const makePeelKey = (highlightId: string, seat: number) => `${highlightId}:${seat}`;
 
-  const getUnpeeledCount = (hId: string, targets: typeof activeHighlight.peel_targets) =>
+  const getUnpeeledCount = (
+    hId: string,
+    targets: NonNullable<typeof activeHighlight>['peel_targets'],
+  ) =>
     targets.filter((t) => t.was_hidden_in_game && !revealedKeys.has(makePeelKey(hId, t.seat)))
       .length;
 
@@ -213,45 +513,135 @@ export function GodEyeReportModal({
     : 0;
   const isCommentaryLocked = activeUnpeeledCount > 0;
 
-  const handleRevealTarget = (highlightId: string, seat: number) => {
-    setRevealedKeys((prev) => {
-      const next = new Set(prev);
-      next.add(makePeelKey(highlightId, seat));
+  // Prefer in-memory Blob URL for zero-latency playback; fall back to signed URL once preload settles
+  const activeHighlightId = activeHighlight?.highlight_id ?? null;
+  const activeSignedUrl = activeHighlightId ? report?.audio_urls?.[activeHighlightId] ?? null : null;
+  const activeBlobUrl = activeHighlightId ? blobUrls[activeHighlightId] ?? null : null;
+  const isPreloadingActive = activeHighlightId ? preloadingIds.has(activeHighlightId) : false;
+  const activeReadyAudioSrc =
+    activeBlobUrl ?? (!isPreloadingActive && activeSignedUrl ? activeSignedUrl : null);
+  const activeAnyAudioSrc = activeBlobUrl ?? activeSignedUrl;
 
-      // Play subtle celebration chime when the final hidden card of a highlight opens commentary
-      if (activeHighlight && activeHighlight.highlight_id === highlightId) {
-        const remainingAfter = activeHighlight.peel_targets.filter(
-          (t) => t.was_hidden_in_game && !next.has(makePeelKey(highlightId, t.seat)),
-        ).length;
-        if (remainingAfter === 0) {
-          window.setTimeout(() => playBadgeUnlock(), 180);
-        }
-      }
-      return next;
+  const isAudioStillPreparing =
+    audioStatus === 'generating' ||
+    (audioStatus === 'ready' && Boolean(activeSignedUrl) && isPreloadingActive);
+
+  // Strict Auto-Play Effect:
+  //   - Fires on pure-showdown highlights (0 hidden cards) right upon entering the tab
+  //   - Fires immediately when preloaded audio arrives AFTER user finished peeling all hidden cards
+  //   - NEVER fires if >= 1 hidden card remains unpeeled or if already in `playedHighlightIds`
+  useEffect(() => {
+    if (!isOpen || !activeHighlightId) return;
+    const canAutoPlay = shouldAutoPlayHighlightAudio({
+      highlightId: activeHighlightId,
+      isGeneratingText: isGenerating,
+      unpeeledHiddenCount: activeUnpeeledCount,
+      voiceEnabled,
+      hasAudioSource: Boolean(activeReadyAudioSrc),
+      alreadyPlayedIds: playedHighlightIdsRef.current,
     });
+
+    if (canAutoPlay && activeReadyAudioSrc) {
+      void playHighlightAudio(activeHighlightId, {
+        isAutoPlay: true,
+        overrideSrc: activeReadyAudioSrc,
+      });
+    }
+  }, [
+    isOpen,
+    activeHighlightId,
+    isGenerating,
+    activeUnpeeledCount,
+    voiceEnabled,
+    activeReadyAudioSrc,
+    playHighlightAudio,
+  ]);
+
+  if (!isOpen || !roomId || !facts) return null;
+
+  const handleRevealTarget = (highlightId: string, seat: number) => {
+    const nextKeys = new Set(revealedKeysRef.current);
+    nextKeys.add(makePeelKey(highlightId, seat));
+    revealedKeysRef.current = nextKeys;
+    setRevealedKeys(nextKeys);
+
+    if (!activeHighlight || activeHighlight.highlight_id !== highlightId) return;
+
+    // STRICT TIMING GUARD: Only trigger when remaining unpeeled hidden cards hits ZERO!
+    const remainingAfter = activeHighlight.peel_targets.filter(
+      (t) => t.was_hidden_in_game && !nextKeys.has(makePeelKey(highlightId, t.seat)),
+    ).length;
+
+    if (remainingAfter > 0) {
+      // 1 of 2+ hidden cards revealed -> NEVER play audio yet!
+      return;
+    }
+
+    const immediateSrc = activeReadyAudioSrc ?? activeAnyAudioSrc;
+    const canPlayNow = shouldAutoPlayHighlightAudio({
+      highlightId,
+      isGeneratingText: isGenerating,
+      unpeeledHiddenCount: 0,
+      voiceEnabled,
+      hasAudioSource: Boolean(immediateSrc),
+      alreadyPlayedIds: playedHighlightIdsRef.current,
+    });
+
+    if (canPlayNow && immediateSrc) {
+      // Invoke directly inside pointer/click gesture for maximum iOS Safari reliability
+      void playHighlightAudio(highlightId, {
+        isAutoPlay: true,
+        overrideSrc: immediateSrc,
+      });
+    } else if (!voiceEnabled || audioStatus === 'unavailable') {
+      window.setTimeout(() => playBadgeUnlock(), 180);
+    }
   };
 
   const handleRevealAllActive = () => {
     if (!activeHighlight) return;
-    setRevealedKeys((prev) => {
-      const next = new Set(prev);
-      for (const t of activeHighlight.peel_targets) {
-        if (t.was_hidden_in_game) {
-          next.add(makePeelKey(activeHighlight.highlight_id, t.seat));
-        }
+    const hId = activeHighlight.highlight_id;
+    const nextKeys = new Set(revealedKeysRef.current);
+    for (const t of activeHighlight.peel_targets) {
+      if (t.was_hidden_in_game) {
+        nextKeys.add(makePeelKey(hId, t.seat));
       }
-      return next;
+    }
+    revealedKeysRef.current = nextKeys;
+    setRevealedKeys(nextKeys);
+
+    const immediateSrc = activeReadyAudioSrc ?? activeAnyAudioSrc;
+    const canPlayNow = shouldAutoPlayHighlightAudio({
+      highlightId: hId,
+      isGeneratingText: isGenerating,
+      unpeeledHiddenCount: 0,
+      voiceEnabled,
+      hasAudioSource: Boolean(immediateSrc),
+      alreadyPlayedIds: playedHighlightIdsRef.current,
     });
-    playBadgeUnlock();
+
+    if (canPlayNow && immediateSrc) {
+      void playHighlightAudio(hId, {
+        isAutoPlay: true,
+        overrideSrc: immediateSrc,
+      });
+    } else if (!voiceEnabled || audioStatus === 'unavailable') {
+      playBadgeUnlock();
+    }
   };
 
   const matchLabel = facts.match_summary.match_type === 'ranked' ? '공식 랭크전' : '친선전';
   const activeCatMeta = activeHighlight ? getGodEyeCategoryMeta(activeHighlight.category_code) : null;
+  const isThisSpeaking = Boolean(activeHighlightId && playingHighlightId === activeHighlightId && isSpeaking);
+  const isThisPaused = Boolean(activeHighlightId && playingHighlightId === activeHighlightId && isPaused);
+  const isThisAutoplayBlocked = Boolean(
+    activeHighlightId && autoplayBlockedHighlightId === activeHighlightId,
+  );
 
   return (
     <div
       className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-md p-0 sm:p-4"
-      onClick={onClose}
+      onClick={handleClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="god-eye-report-title"
@@ -260,7 +650,7 @@ export function GodEyeReportModal({
         className="w-full sm:max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-gradient-to-b from-slate-900 via-[#0c1626] to-slate-950 border-t sm:border border-indigo-400/50 shadow-2xl shadow-indigo-950/70 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Pinned Top Header */}
+        {/* Pinned Top Header with Global Voice Toggle */}
         <div className="shrink-0 px-4 pt-3.5 pb-3 border-b border-slate-800/90 bg-slate-950/60 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500/35 to-cyan-500/25 border border-indigo-400/60 flex items-center justify-center shrink-0">
@@ -287,14 +677,40 @@ export function GodEyeReportModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="리포트 닫기"
-            className="w-8 h-8 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-300 flex items-center justify-center active:scale-95 touch-manipulation transition shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleVoiceEnabled}
+              aria-pressed={voiceEnabled}
+              aria-label={voiceEnabled ? '성우 음성 음소거' : '성우 음성 켜기'}
+              className={`h-8 px-2.5 rounded-xl border text-[10.5px] font-extrabold inline-flex items-center gap-1 active:scale-95 touch-manipulation transition ${
+                voiceEnabled
+                  ? 'bg-cyan-500/15 border-cyan-400/55 text-cyan-200 hover:bg-cyan-500/25'
+                  : 'bg-slate-800/90 border-slate-700 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {voiceEnabled ? (
+                <>
+                  <Volume2 className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  <span>성우 ON</span>
+                </>
+              ) : (
+                <>
+                  <VolumeX className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>음소거</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleClose}
+              aria-label="리포트 닫기"
+              className="w-8 h-8 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-300 flex items-center justify-center active:scale-95 touch-manipulation transition shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Content Body (with Mobile Safe-Zone bottom clearance) */}
@@ -401,33 +817,47 @@ export function GodEyeReportModal({
             </div>
           )}
 
-          {/* Highlight Navigation Tabs (명장면 1 ~ N) */}
+          {/* Highlight Navigation Tabs (기본 3개 + 초특급 보너스 1개) */}
           {highlights.length > 0 && (
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
               {highlights.map((h, idx) => {
                 const isSelected = idx === safeActiveIdx;
                 const cat = getGodEyeCategoryMeta(h.category_code);
                 const unpeeled = getUnpeeledCount(h.highlight_id, h.peel_targets);
+                const isBonus = Boolean(h.is_bonus);
                 return (
                   <button
                     key={h.highlight_id}
                     type="button"
-                    onClick={() => setActiveIdx(idx)}
+                    onClick={() => handleSelectTab(idx)}
                     className={`relative shrink-0 px-3 py-2 rounded-2xl border text-left transition active:scale-[0.98] touch-manipulation ${
                       isSelected
-                        ? 'bg-gradient-to-br from-indigo-900/80 to-slate-900 border-cyan-400/75 shadow-md shadow-cyan-950/50'
-                        : 'bg-slate-900/75 border-slate-800 hover:border-slate-700'
+                        ? isBonus
+                          ? 'bg-gradient-to-br from-orange-950/85 via-amber-950/70 to-slate-900 border-orange-400/80 shadow-md shadow-orange-950/60'
+                          : 'bg-gradient-to-br from-indigo-900/80 to-slate-900 border-cyan-400/75 shadow-md shadow-cyan-950/50'
+                        : isBonus
+                          ? 'bg-slate-900/85 border-orange-500/40 hover:border-orange-400/70'
+                          : 'bg-slate-900/75 border-slate-800 hover:border-slate-700'
                     }`}
                   >
                     <div className="flex items-center gap-1.5">
                       <span
                         className={`text-[11px] font-black ${
-                          isSelected ? 'text-cyan-200' : 'text-slate-300'
+                          isSelected
+                            ? isBonus
+                              ? 'text-orange-200'
+                              : 'text-cyan-200'
+                            : 'text-slate-300'
                         }`}
                       >
                         명장면 {idx + 1}
                       </span>
                       <span className="text-[10px] font-mono text-slate-400">#{h.hand_no}</span>
+                      {isBonus && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full bg-orange-500/25 border border-orange-400/65 text-[9.5px] font-black text-orange-200">
+                          🔥 보너스
+                        </span>
+                      )}
                       {unpeeled > 0 && (
                         <span
                           title="아직 쪼이지 않은 숨겨진 패 있음"
@@ -450,12 +880,18 @@ export function GodEyeReportModal({
               {/* Highlight Title & Spoiler-Free Teaser Banner */}
               <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-3.5 space-y-2">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span
                       className={`px-2 py-0.5 rounded-full border text-[10.5px] font-extrabold ${activeCatMeta.pillClass}`}
                     >
                       {activeCatMeta.label}
                     </span>
+                    {activeHighlight.is_bonus && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-orange-500/25 to-amber-500/25 border border-orange-400/65 text-[10px] font-black text-orange-200">
+                        <Flame className="w-3 h-3 text-orange-300 shrink-0" />
+                        <span>초특급 보너스</span>
+                      </span>
+                    )}
                     <span className="text-[11px] font-mono font-bold text-slate-400">
                       Hand #{activeHighlight.hand_no}
                     </span>
@@ -585,20 +1021,110 @@ export function GodEyeReportModal({
                 </div>
               )}
 
-              {/* Anti-Spoiler Referee Commentary Box */}
-              <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950/35 to-slate-950 border border-indigo-400/40 p-3.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-black text-indigo-200 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                    <span>심판 중계 해설</span>
-                  </span>
-
-                  {!isGenerating && !isCommentaryLocked && activeAiHighlight && (
-                    <span className="animate-lp-pop inline-flex items-center px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400/25 to-fuchsia-500/25 border border-amber-400/60 text-[10.5px] font-black text-amber-200">
-                      {activeAiHighlight.mvp_reaction}
+              {/* Anti-Spoiler Referee Commentary Box + Leda Voice Narration Controls */}
+              <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950/35 to-slate-950 border border-indigo-400/40 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-black text-indigo-200 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                      <span>심판 중계 해설</span>
                     </span>
-                  )}
+
+                    {/* Live Speaking Equalizer Wave */}
+                    {isThisSpeaking && (
+                      <span
+                        aria-label="심판 음성 재생 중"
+                        className="inline-flex items-end gap-[2.5px] h-3.5 px-1.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/50"
+                      >
+                        <span
+                          className="w-[2.5px] h-2.5 rounded-full bg-cyan-300 god-eye-wave-bar"
+                          style={{ animationDelay: '0ms' }}
+                        />
+                        <span
+                          className="w-[2.5px] h-3 rounded-full bg-amber-300 god-eye-wave-bar"
+                          style={{ animationDelay: '160ms' }}
+                        />
+                        <span
+                          className="w-[2.5px] h-2 rounded-full bg-cyan-300 god-eye-wave-bar"
+                          style={{ animationDelay: '320ms' }}
+                        />
+                        <span
+                          className="w-[2.5px] h-2.5 rounded-full bg-emerald-300 god-eye-wave-bar"
+                          style={{ animationDelay: '480ms' }}
+                        />
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Right side: Voice Controls OR MVP Reaction */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {!isGenerating && !isCommentaryLocked && activeHighlightId && (
+                      <>
+                        {voiceEnabled && isAudioStillPreparing && !activeReadyAudioSrc && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/45 text-[10px] font-extrabold text-cyan-200 animate-pulse">
+                            <Mic className="w-3 h-3 text-cyan-300 shrink-0" />
+                            <span>🎙️ 심판 음성 준비 중...</span>
+                          </span>
+                        )}
+
+                        {isThisSpeaking && (
+                          <button
+                            type="button"
+                            onClick={handlePauseAudio}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/95 hover:bg-slate-700 border border-cyan-400/50 text-[10px] font-extrabold text-cyan-200 active:scale-95 touch-manipulation transition"
+                          >
+                            <Pause className="w-3 h-3" />
+                            <span>일시정지</span>
+                          </button>
+                        )}
+
+                        {isThisPaused && (
+                          <button
+                            type="button"
+                            onClick={() => void handleResumeAudio()}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-[10px] font-extrabold text-cyan-100 active:scale-95 touch-manipulation transition"
+                          >
+                            <Play className="w-3 h-3" />
+                            <span>이어 듣기</span>
+                          </button>
+                        )}
+
+                        {activeAnyAudioSrc && !isThisAutoplayBlocked && (
+                          <button
+                            type="button"
+                            onClick={() => handleReplayActiveHighlight(activeHighlightId)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-[10px] font-extrabold text-slate-200 active:scale-95 touch-manipulation transition"
+                          >
+                            <RotateCcw className="w-3 h-3 text-amber-300" />
+                            <span>다시 듣기</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+
+                    {!isGenerating && !isCommentaryLocked && activeAiHighlight && (
+                      <span className="animate-lp-pop inline-flex items-center px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400/25 to-fuchsia-500/25 border border-amber-400/60 text-[10.5px] font-black text-amber-200">
+                        {activeAiHighlight.mvp_reaction}
+                      </span>
+                    )}
+                  </div>
                 </div>
+
+                {/* Quiet 1-Click Fallback Pill ONLY when Browser Autoplay Raises NotAllowedError */}
+                {!isGenerating &&
+                  !isCommentaryLocked &&
+                  activeHighlightId &&
+                  isThisAutoplayBlocked &&
+                  activeAnyAudioSrc && (
+                    <button
+                      type="button"
+                      onClick={() => handleReplayActiveHighlight(activeHighlightId)}
+                      className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-500/20 to-indigo-500/25 hover:from-cyan-500/30 hover:to-indigo-500/35 border border-cyan-400/60 text-xs font-extrabold text-cyan-100 flex items-center justify-center gap-1.5 active:scale-[0.99] touch-manipulation transition"
+                    >
+                      <Volume2 className="w-4 h-4 text-cyan-300 shrink-0" />
+                      <span>🔊 탭해서 심판 음성 듣기</span>
+                    </button>
+                  )}
 
                 {isGenerating ? (
                   <div className="space-y-2 py-1">

@@ -22,6 +22,7 @@ import {
   TrendingUp,
   Trophy,
   Users,
+  Volume2,
 } from 'lucide-react';
 import { BADGE_BY_ID, RARITY_META } from '../constants/badges';
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
@@ -46,6 +47,7 @@ import {
 } from '../lib/godEyeService';
 import { isLpFloorProtectedSnapshot } from '../lib/rankedLp';
 import { loadDeckColorMode } from '../lib/uiPrefs';
+import { unlockGodEyeAudio } from '../utils/godEyeAudio';
 import { playBadgeUnlock, playMatchWin } from '../utils/soundEngine';
 import { BadgeIcon } from './BadgeIcon';
 import { FriendlyShareCardModal } from './FriendlyShareCardModal';
@@ -182,6 +184,7 @@ export function FinalStandings({
     null,
   );
   const [isGodEyeModalOpen, setIsGodEyeModalOpen] = useState(false);
+  const godEyeAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const ranked = [...players].sort((a, b) => {
     const rankA = a.finish_rank ?? 999;
@@ -329,6 +332,9 @@ export function FinalStandings({
       setGodEyeToast(QUOTA_EXHAUSTED_TOAST);
       return;
     }
+
+    // Synchronously unlock shared HTMLAudioElement inside user tap for mobile autoplay
+    godEyeAudioRef.current = unlockGodEyeAudio();
 
     setGodEyeToast(null);
     setIsOpeningGodEye(true);
@@ -735,8 +741,9 @@ export function FinalStandings({
                 </>
               ) : (
                 <>
-                  <Eye className="w-4 h-4 shrink-0" />
-                  <span>AI 신의 시선으로 명장면 복기하기</span>
+                  <Volume2 className="w-4 h-4 shrink-0" />
+                  <span>AI 신의 시선 · 음성 복기</span>
+                  <Eye className="w-4 h-4 shrink-0 opacity-80" />
                 </>
               )}
             </button>
@@ -1085,6 +1092,7 @@ export function FinalStandings({
           isOpen={isGodEyeModalOpen}
           roomId={room.id}
           initialResponse={godEyeReportResponse}
+          audioElement={godEyeAudioRef.current}
           onClose={() => setIsGodEyeModalOpen(false)}
           onQuotaUpdated={(patch) => {
             setGodEyeQuota((prev) => ({
