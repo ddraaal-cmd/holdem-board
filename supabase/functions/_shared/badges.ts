@@ -5,7 +5,12 @@ import {
   evaluateHand,
 } from './poker/index.ts';
 
-export const BLIND_BBS = [10, 20, 40, 80, 100, 200] as const;
+export const BLIND_BBS = [10, 20, 30, 50, 100, 160, 240, 400] as const;
+
+export function getBigBlindForLevel(blindLevel: number | null | undefined): number {
+  const safeLevel = Math.max(1, Math.min(BLIND_BBS.length, Math.floor(blindLevel ?? 1)));
+  return BLIND_BBS[safeLevel - 1];
+}
 
 export function getBigBlindForHand(handNumber: number): number {
   const idx = Math.min(Math.floor((Math.max(1, handNumber) - 1) / 8), BLIND_BBS.length - 1);
@@ -56,6 +61,8 @@ export interface HandBadgeEvent {
 
 export interface RankedHandBadgeEvaluationInput {
   handNumber: number;
+  /** Exact Big Blind for this hand (derived from `rooms.blind_level` 8-level table). */
+  bigBlind?: number;
   settlementType: 'fold_win' | 'showdown';
   communityCards: readonly string[];
   allInBeforeRiver: boolean;
@@ -97,6 +104,7 @@ export function evaluateRankedHandBadgeEvents(
 ): HandBadgeEvent[] {
   const {
     handNumber,
+    bigBlind,
     settlementType,
     communityCards,
     allInBeforeRiver,
@@ -110,7 +118,8 @@ export function evaluateRankedHandBadgeEvents(
     totalReturns,
   } = input;
 
-  const currentBb = getBigBlindForHand(handNumber);
+  const currentBb =
+    typeof bigBlind === 'number' && bigBlind > 0 ? bigBlind : getBigBlindForHand(handNumber);
   const playerById = new Map(players.map((p) => [p.id, p]));
   const eventsByPlayerId = new Map<string, HandBadgeEvent>();
 

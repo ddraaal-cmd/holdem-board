@@ -8,6 +8,8 @@ import { corsHeaders } from '../_shared/cors.ts';
 import {
   type TelemetryEventRow,
   buildMatchHandLogPayload,
+  getBlindsForHand,
+  getBlindsForLevel,
 } from '../_shared/matchHandLog.ts';
 import {
   type EvaluatedHand,
@@ -23,6 +25,7 @@ interface DbRoom {
   is_ranked: boolean;
   status: string;
   hand_number: number;
+  blind_level?: number | null;
   street: string;
   pot: number;
   dealer_seat: number;
@@ -263,16 +266,29 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     // ------------------------------------------------------------------------
-    // Server-side Source of Truth Queries
+    // Server-side Source of Truth Queries (with 42703 fallback if blind_level not yet migrated)
     // ------------------------------------------------------------------------
-    const { data: roomData, error: roomError } = await adminClient
+    let { data: roomData, error: roomError } = await adminClient
       .from('rooms')
       .select(
-        'id, game_mode, is_ranked, status, hand_number, street, pot, dealer_seat, community_cards, all_in_before_river',
+        'id, game_mode, is_ranked, status, hand_number, blind_level, street, pot, dealer_seat, community_cards, all_in_before_river',
       )
       .eq('id', roomId)
       .limit(1)
       .maybeSingle();
+
+    if (roomError && (roomError.code === '42703' || roomError.code === 'PGRST204')) {
+      const fallbackRoomRes = await adminClient
+        .from('rooms')
+        .select(
+          'id, game_mode, is_ranked, status, hand_number, street, pot, dealer_seat, community_cards, all_in_before_river',
+        )
+        .eq('id', roomId)
+        .limit(1)
+        .maybeSingle();
+      roomData = fallbackRoomRes.data as typeof roomData;
+      roomError = fallbackRoomRes.error;
+    }
 
     if (roomError) {
       console.error('[settle-hand] ROOM_QUERY_FAILED:', {
@@ -590,8 +606,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
         handActionEvents = actionsRes.data as HandActionEvent[];
       }
 
+      const activeHandBlinds =
+        typeof room.blind_level === 'number' && room.blind_level >= 1
+          ? getBlindsForLevel(room.blind_level)
+          : getBlindsForHand(room.hand_number);
       const handBadgeEvents = evaluateRankedHandBadgeEvents({
         handNumber: room.hand_number,
+        bigBlind: activeHandBlinds.bb,
         settlementType,
         communityCards,
         allInBeforeRiver: Boolean(room.all_in_before_river),
@@ -846,9 +867,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
     //   Idempotency enforced via `ON CONFLICT (room_id, hand_no) DO NOTHING`.
     // ------------------------------------------------------------------------
     try {
+      const loggedHandBlinds =
+        typeof room.blind_level === 'number' && room.blind_level >= 1
+          ? getBlindsForLevel(room.blind_level)
+          : getBlindsForHand(room.hand_number);
       const handLogRow = buildMatchHandLogPayload({
         roomId,
         handNo: room.hand_number,
+        smallBlind: loggedHandBlinds.sb,
+        bigBlind: loggedHandBlinds.bb,
         dealerSeat: room.dealer_seat,
         settlementType,
         communityCards,

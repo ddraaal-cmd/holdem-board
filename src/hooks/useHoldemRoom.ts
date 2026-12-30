@@ -21,7 +21,7 @@ import type {
 import {
   advanceToNextHand,
   applyPlayerAction,
-  getBlindInfo,
+  getBlindInfoFromRoom,
   resolveShowdown,
   startGame,
 } from '../lib/pokerEngine';
@@ -1498,7 +1498,7 @@ export function useHoldemRoom() {
     const guardKey = `${room.id}:${room.hand_number}:${room.street}:${room.version}:${activeBot.id}`;
     if (botTurnGuardRef.current === guardKey) return;
 
-    const bigBlind = getBlindInfo(room.hand_number).bb;
+    const bigBlind = getBlindInfoFromRoom(room).bb;
     const facingBet = Math.max(0, room.current_bet - activeBot.current_bet);
     const hasAllInOpponent = players.some(
       (p) => p.id !== activeBot.id && !p.is_eliminated && !p.is_folded && p.is_all_in,

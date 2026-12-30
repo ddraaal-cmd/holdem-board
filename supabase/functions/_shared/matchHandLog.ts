@@ -91,6 +91,9 @@ export interface MatchHandLogRowPayload {
 export interface BuildMatchHandLogInput {
   roomId: string;
   handNo: number;
+  /** Exact blinds for this hand from `rooms.blind_level` (preserves identical log schema). */
+  smallBlind?: number;
+  bigBlind?: number;
   dealerSeat: number;
   settlementType: 'fold_win' | 'showdown';
   communityCards: readonly string[];
@@ -109,11 +112,18 @@ export interface BuildMatchHandLogInput {
 const BLIND_LEVELS: ReadonlyArray<{ sb: number; bb: number }> = [
   { sb: 5, bb: 10 },
   { sb: 10, bb: 20 },
-  { sb: 20, bb: 40 },
-  { sb: 40, bb: 80 },
+  { sb: 15, bb: 30 },
+  { sb: 25, bb: 50 },
   { sb: 50, bb: 100 },
-  { sb: 100, bb: 200 },
+  { sb: 80, bb: 160 },
+  { sb: 120, bb: 240 },
+  { sb: 200, bb: 400 },
 ];
+
+export function getBlindsForLevel(blindLevel: number | null | undefined): { sb: number; bb: number } {
+  const safeLevel = Math.max(1, Math.min(BLIND_LEVELS.length, Math.floor(blindLevel ?? 1)));
+  return BLIND_LEVELS[safeLevel - 1];
+}
 
 export function getBlindsForHand(handNo: number): { sb: number; bb: number } {
   const idx = Math.min(Math.floor((Math.max(1, handNo) - 1) / 8), BLIND_LEVELS.length - 1);
@@ -211,7 +221,11 @@ export function buildMatchHandLogPayload(input: BuildMatchHandLogInput): MatchHa
     preflopVpipPlayerIds,
   } = input;
 
-  const blinds = getBlindsForHand(handNo);
+  const fallbackBlinds = getBlindsForHand(handNo);
+  const blinds = {
+    sb: typeof input.smallBlind === 'number' && input.smallBlind > 0 ? input.smallBlind : fallbackBlinds.sb,
+    bb: typeof input.bigBlind === 'number' && input.bigBlind > 0 ? input.bigBlind : fallbackBlinds.bb,
+  };
   const boardCards = [...communityCards];
   const isShowdown = settlementType === 'showdown';
 

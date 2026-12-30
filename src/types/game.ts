@@ -10,6 +10,8 @@ export type CommunityStreet = 'flop' | 'turn' | 'river';
 
 export type ActionType = 'fold' | 'check' | 'call' | 'raise';
 
+export type BlindUpReason = 'hands' | 'elimination';
+
 export type FinishReason =
   | 'normal'
   | 'forfeit_leave'
@@ -51,6 +53,13 @@ export interface Room {
   is_ranked: boolean;
   status: RoomStatus;
   hand_number: number;
+  blind_level: number;
+  hands_in_blind_level: number;
+  blind_up_reason: BlindUpReason | null;
+  previous_blind_level: number | null;
+  blind_up_hand_number: number | null;
+  is_final_turbo: boolean;
+  final_turbo_triggered_at: string | null;
   street: Street;
   pot: number;
   current_bet: number;

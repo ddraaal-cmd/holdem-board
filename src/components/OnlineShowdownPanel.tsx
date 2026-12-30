@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, ChevronDown, ChevronUp, Loader2, RotateCcw, Timer, Trophy } from 'lucide-react';
 import type { HandSettlementRecord, Player, Room } from '../types/game';
-import { getBlindInfo } from '../lib/pokerEngine';
+import { getNextHandBlindPreview } from '../lib/pokerEngine';
 import type { DeckColorMode } from '../lib/uiPrefs';
 import { PlayingCard } from './PlayingCard';
 
@@ -141,9 +141,10 @@ export function OnlineShowdownPanel({
     }
   }
 
-  const currentBlind = getBlindInfo(room.hand_number);
-  const nextBlind = getBlindInfo(room.hand_number + 1);
-  const isBlindUpNext = nextBlind.level > currentBlind.level;
+  const aliveSurvivors = players.filter((p) => !p.is_eliminated && p.chips > 0).length;
+  const nextBlindPreview = getNextHandBlindPreview(room, aliveSurvivors);
+  const nextBlind = nextBlindPreview.nextBlind;
+  const isBlindUpNext = nextBlindPreview.isBlindUpNext;
   const hasExpandableDetails =
     (data.settlementType === 'showdown' && data.contenders.length > 0) ||
     uncalledEntries.length > 0;

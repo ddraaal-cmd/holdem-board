@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Minus, PlayCircle, Plus, Timer } from 'lucide-react';
 import type { ActionType, Player, Room } from '../types/game';
-import { getActionBounds, getBlindInfo } from '../lib/pokerEngine';
+import { getActionBounds, getBlindInfoFromRoom } from '../lib/pokerEngine';
 
 export interface TurnTimerState {
   active: boolean;
@@ -39,7 +39,7 @@ export function ActionPanel({
   );
 
   const bounds = me ? getActionBounds(room, me) : null;
-  const blind = getBlindInfo(room.hand_number);
+  const blind = getBlindInfoFromRoom(room);
   const [raiseOpen, setRaiseOpen] = useState(false);
   const [raiseAmount, setRaiseAmount] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);

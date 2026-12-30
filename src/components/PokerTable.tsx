@@ -27,7 +27,7 @@ import type {
 } from '../types/game';
 import { buildRankedBotPublicMeta } from '../lib/botEngine';
 import { evaluateHand } from '../lib/poker';
-import { getBlindInfo, getRoleSeats, STREET_LABELS } from '../lib/pokerEngine';
+import { getBlindInfoFromRoom, getRoleSeats, STREET_LABELS } from '../lib/pokerEngine';
 import { computeExpectedForfeitRank, isPlayerSpectatingEliminated } from '../lib/rankedLp';
 import {
   type DeckColorMode,
@@ -45,6 +45,13 @@ import {
 } from '../utils/soundEngine';
 import { ActionPanel, type TurnTimerState } from './ActionPanel';
 import { BadgeMiniPill } from './BadgeMiniPill';
+import {
+  BlindEventBanner,
+  type BlindBannerEvent,
+  type BlindTransitionSnapshot,
+  detectBlindBannerTransition,
+  extractBlindTransitionSnapshot,
+} from './BlindEventBanner';
 import { HandRankingsModal } from './HandRankingsModal';
 import { IceHeartArmedPill } from './IceHeartHud';
 import { OnlineShowdownPanel } from './OnlineShowdownPanel';
@@ -115,11 +122,14 @@ export function PokerTable({
   const [selectedPotIndex, setSelectedPotIndex] = useState(0);
   const [timerTickNowMs, setTimerTickNowMs] = useState<number>(() => Date.now());
   const [iceHeartPulseNonce, setIceHeartPulseNonce] = useState(0);
+  const [activeBlindBanner, setActiveBlindBanner] = useState<BlindBannerEvent | null>(null);
   const lastBeepKeyRef = useRef<string | null>(null);
   const prevArmedRef = useRef<{ roomId: string; isArmed: boolean | null }>({
     roomId: '',
     isArmed: null,
   });
+  const prevBlindSnapRef = useRef<BlindTransitionSnapshot | null>(null);
+  const blindBannerNonceRef = useRef<number>(0);
 
   // Reset per-hand UI state when moving to a new hand
   useEffect(() => {
@@ -169,8 +179,41 @@ export function PokerTable({
     });
   };
 
-  const blind = getBlindInfo(room.hand_number);
+  const alivePlayerCount = useMemo(
+    () => players.filter((p) => !p.is_eliminated && (p.chips > 0 || p.total_hand_bet > 0 || p.is_all_in)).length,
+    [players],
+  );
+  const blind = getBlindInfoFromRoom(room, alivePlayerCount);
   const roles = getRoleSeats(players, room.dealer_seat);
+
+  // Trigger Elimination Blind-Up or Final Turbo large center banner on live room state transitions
+  useEffect(() => {
+    const currSnap = extractBlindTransitionSnapshot(room);
+    const prevSnap = prevBlindSnapRef.current;
+
+    if (!prevSnap || prevSnap.roomId !== currSnap.roomId) {
+      prevBlindSnapRef.current = currSnap;
+      return;
+    }
+
+    const detected = detectBlindBannerTransition(prevSnap, currSnap);
+    prevBlindSnapRef.current = currSnap;
+
+    if (detected) {
+      blindBannerNonceRef.current += 1;
+      setActiveBlindBanner({
+        ...detected,
+        nonce: blindBannerNonceRef.current,
+      });
+    }
+  }, [
+    room.id,
+    room.blind_level,
+    room.previous_blind_level,
+    room.blind_up_reason,
+    room.blind_up_hand_number,
+    room.final_turbo_triggered_at,
+  ]);
   const isOnlineMode = room.game_mode === 'online';
   const isTimedOnlineRoom =
     isOnlineMode && typeof room.turn_timer_seconds === 'number' && room.turn_timer_seconds > 0;
@@ -597,7 +640,10 @@ export function PokerTable({
 
   const compactBlindText = blind.isMaxLevel
     ? `${blind.sb}/${blind.bb} · MAX`
-    : `${blind.sb}/${blind.bb} · ${blind.handInLevel}/${blind.handsPerLevel}`;
+    : `${blind.sb}/${blind.bb} · 다음 업 ${blind.handsRemaining}핸드`;
+  const fullBlindTooltip = blind.isMaxLevel
+    ? `최고 블라인드 ${blind.sb}/${blind.bb} 유지`
+    : `다음 블라인드(${blind.nextBlind?.sb}/${blind.nextBlind?.bb})까지 ${blind.handsRemaining}핸드 (${blind.handInLevel}/${blind.handsPerLevel})`;
 
   const getPlayerCardHighlight = (player: Player, cardCode: string): PlayingCardHighlight => {
     if (!showdownHighlight.isActive) return 'none';
@@ -1232,14 +1278,26 @@ export function PokerTable({
       {/* ZONE 1: Ultra-Compact Single-Row Top Header (shrink-0)              */}
       {/*         Room code & copy UI are strictly hidden during active play  */}
       {/* =================================================================== */}
-      <header className="shrink-0 z-20 bg-[#07111a]/95 backdrop-blur-md border-b border-emerald-900/50 px-2.5 py-1.5">
+      <header className="shrink-0 z-20 bg-[#07111a]/95 backdrop-blur-md border-b border-emerald-900/50 px-2.5 py-1.5 space-y-1">
         <div className="flex items-center justify-between gap-1.5">
-          {/* Compact Blind & Hand Counter + Unified Mode Pill */}
-          <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-950/80 border border-emerald-700/50 text-[10px] sm:text-[11px] font-semibold text-emerald-200 min-w-0">
-            <span className="truncate">
+          {/* Compact Blind & Remaining-Hands Counter + Unified Mode Pill */}
+          <div
+            title={fullBlindTooltip}
+            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] sm:text-[11px] font-semibold min-w-0 ${
+              blind.isFinalTurbo
+                ? 'bg-amber-950/75 border-amber-500/60 text-amber-100'
+                : 'bg-emerald-950/80 border-emerald-700/50 text-emerald-200'
+            }`}
+          >
+            <span className="truncate font-mono sm:font-sans">
               <span className="hidden sm:inline">블라인드 </span>
               {compactBlindText}
             </span>
+            {blind.isFinalTurbo && (
+              <span className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full bg-gradient-to-r from-amber-500/25 to-orange-500/25 border border-amber-400/65 text-[9.5px] font-extrabold text-amber-200 whitespace-nowrap shrink-0">
+                🔥 파이널 터보 · 5핸드 업
+              </span>
+            )}
             {(() => {
               const badgeKind = getRoomBadgeKind(room.game_mode, room.is_ranked);
               const badgeStyle =
@@ -1307,6 +1365,18 @@ export function PokerTable({
             </button>
           </div>
         </div>
+
+        {/* Mobile-only compact permanent Final Turbo badge strip (avoids overflowing Row 1 on 360px screens) */}
+        {blind.isFinalTurbo && (
+          <div className="sm:hidden flex items-center justify-between gap-2 px-2 py-0.5 rounded-lg bg-gradient-to-r from-amber-500/20 via-orange-500/15 to-amber-500/20 border border-amber-400/55 text-[10px] font-extrabold text-amber-200">
+            <span className="whitespace-nowrap">🔥 파이널 터보 · 5핸드 업</span>
+            <span className="font-mono text-amber-100/90 whitespace-nowrap">
+              {blind.isMaxLevel
+                ? `MAX ${blind.sb}/${blind.bb}`
+                : `다음 업까지 ${blind.handsRemaining}핸드`}
+            </span>
+          </div>
+        )}
       </header>
 
       {/* =================================================================== */}
@@ -1592,6 +1662,9 @@ export function PokerTable({
           onClose={() => setSelectedPopover(null)}
         />
       )}
+
+      {/* Elimination Blind-Up & Final Turbo Center Arcade Banner (3.1s stay, pointer-events-none) */}
+      <BlindEventBanner event={activeBlindBanner} />
     </div>
   );
 }

@@ -3,14 +3,17 @@ import type { PlayerContribution } from './poker/types';
 
 export const STARTING_CHIPS = 1000;
 export const HANDS_PER_BLIND_LEVEL = 8;
+export const FINAL_TURBO_HANDS_PER_LEVEL = 5;
 
 export const BLIND_LEVELS: readonly BlindLevel[] = [
   { level: 1, sb: 5, bb: 10 },
   { level: 2, sb: 10, bb: 20 },
-  { level: 3, sb: 20, bb: 40 },
-  { level: 4, sb: 40, bb: 80 },
+  { level: 3, sb: 15, bb: 30 },
+  { level: 4, sb: 25, bb: 50 },
   { level: 5, sb: 50, bb: 100 },
-  { level: 6, sb: 100, bb: 200 },
+  { level: 6, sb: 80, bb: 160 },
+  { level: 7, sb: 120, bb: 240 },
+  { level: 8, sb: 200, bb: 400 },
 ] as const;
 
 export const STREET_LABELS: Record<Street, string> = {
@@ -27,8 +30,17 @@ export interface BlindInfo {
   bb: number;
   handInLevel: number;
   handsPerLevel: number;
+  handsRemaining: number;
   isMaxLevel: boolean;
+  isFinalTurbo: boolean;
   nextBlind: BlindLevel | null;
+  previousBlind: BlindLevel | null;
+  blindUpReason: Room['blind_up_reason'];
+}
+
+export function getBlindLevelByNumber(level: number | null | undefined): BlindLevel {
+  const safeLevel = Math.max(1, Math.min(BLIND_LEVELS.length, Math.floor(level ?? 1)));
+  return BLIND_LEVELS[safeLevel - 1];
 }
 
 export function getBlindInfo(handNumber: number): BlindInfo {
@@ -45,8 +57,116 @@ export function getBlindInfo(handNumber: number): BlindInfo {
     bb: current.bb,
     handInLevel,
     handsPerLevel: HANDS_PER_BLIND_LEVEL,
+    handsRemaining: isMaxLevel ? 0 : Math.max(1, HANDS_PER_BLIND_LEVEL - handInLevel + 1),
     isMaxLevel,
+    isFinalTurbo: false,
     nextBlind: isMaxLevel ? null : BLIND_LEVELS[levelIndex + 1],
+    previousBlind: null,
+    blindUpReason: null,
+  };
+}
+
+export function getBlindInfoFromRoom(
+  room: Pick<
+    Room,
+    | 'hand_number'
+    | 'blind_level'
+    | 'hands_in_blind_level'
+    | 'is_final_turbo'
+    | 'previous_blind_level'
+    | 'blind_up_reason'
+  >,
+  aliveCount?: number,
+): BlindInfo {
+  const hasExplicitLevel =
+    typeof room.blind_level === 'number' && Number.isFinite(room.blind_level) && room.blind_level >= 1;
+  const fallback = getBlindInfo(room.hand_number);
+  const current = hasExplicitLevel ? getBlindLevelByNumber(room.blind_level) : getBlindLevelByNumber(fallback.level);
+  const levelIndex = current.level - 1;
+  const isMaxLevel = levelIndex >= BLIND_LEVELS.length - 1;
+  const isFinalTurbo = Boolean(room.is_final_turbo) || aliveCount === 2;
+  const handsPerLevel = isFinalTurbo ? FINAL_TURBO_HANDS_PER_LEVEL : HANDS_PER_BLIND_LEVEL;
+  const rawHandInLevel =
+    typeof room.hands_in_blind_level === 'number' &&
+    Number.isFinite(room.hands_in_blind_level) &&
+    room.hands_in_blind_level >= 0
+      ? Math.floor(room.hands_in_blind_level)
+      : fallback.handInLevel;
+  const handInLevel = Math.min(handsPerLevel, rawHandInLevel);
+  const handsRemaining = isMaxLevel
+    ? 0
+    : handInLevel === 0
+      ? handsPerLevel
+      : Math.max(1, handsPerLevel - handInLevel + 1);
+
+  const previousBlind =
+    typeof room.previous_blind_level === 'number' && room.previous_blind_level >= 1
+      ? getBlindLevelByNumber(room.previous_blind_level)
+      : null;
+
+  return {
+    level: current.level,
+    sb: current.sb,
+    bb: current.bb,
+    handInLevel,
+    handsPerLevel,
+    handsRemaining,
+    isMaxLevel,
+    isFinalTurbo,
+    nextBlind: isMaxLevel ? null : BLIND_LEVELS[levelIndex + 1],
+    previousBlind,
+    blindUpReason: room.blind_up_reason ?? null,
+  };
+}
+
+export interface NextHandBlindPreview {
+  isBlindUpNext: boolean;
+  nextBlind: BlindLevel;
+  reason: 'elimination' | 'hands' | null;
+}
+
+/**
+ * Predicts the exact blind posted when the upcoming hand starts from a settled showdown.
+ * Accounts for elimination instant blind-up (already applied with `hands_in_blind_level = 0`)
+ * and normal/Final-Turbo hand-count blind-ups (`8` or `5` hands).
+ */
+export function getNextHandBlindPreview(
+  room: Pick<
+    Room,
+    | 'hand_number'
+    | 'blind_level'
+    | 'hands_in_blind_level'
+    | 'is_final_turbo'
+    | 'previous_blind_level'
+    | 'blind_up_reason'
+  >,
+  survivorCount?: number,
+): NextHandBlindPreview {
+  const info = getBlindInfoFromRoom(room, survivorCount);
+  const currentLevelObj = getBlindLevelByNumber(info.level);
+
+  // Elimination already bumped `room.blind_level` and reset `hands_in_blind_level = 0`
+  if (room.blind_up_reason === 'elimination' && room.hands_in_blind_level === 0) {
+    return {
+      isBlindUpNext: true,
+      nextBlind: currentLevelObj,
+      reason: 'elimination',
+    };
+  }
+
+  // Hand-count bump will trigger when starting the next hand
+  if (!info.isMaxLevel && info.handInLevel >= info.handsPerLevel && info.nextBlind) {
+    return {
+      isBlindUpNext: true,
+      nextBlind: info.nextBlind,
+      reason: 'hands',
+    };
+  }
+
+  return {
+    isBlindUpNext: false,
+    nextBlind: currentLevelObj,
+    reason: null,
   };
 }
 
@@ -183,11 +303,20 @@ export function startGame(room: Room, players: Player[]): GameStateSnapshot {
   }));
 
   const firstDealerSeat = resetPlayers[0].seat_index;
+  const startsHeadsUp = resetPlayers.length === 2;
 
   const nextRoom: Room = {
     ...room,
     status: 'playing',
     hand_number: 1,
+    blind_level: 1,
+    hands_in_blind_level: 1,
+    blind_up_reason: null,
+    previous_blind_level: null,
+    blind_up_hand_number: null,
+    // 2-player rooms start in 5-hand Final Turbo immediately (HUD mini badge ONLY, NO center banner!)
+    is_final_turbo: startsHeadsUp,
+    final_turbo_triggered_at: null,
     dealer_seat: firstDealerSeat,
   };
 
@@ -195,7 +324,8 @@ export function startGame(room: Room, players: Player[]): GameStateSnapshot {
 }
 
 /**
- * Sets up a fresh hand: snapshots hand_start_chips, posts SB/BB, determines first actor.
+ * Sets up a fresh hand: snapshots hand_start_chips, posts SB/BB for `room.blind_level`,
+ * and determines first actor.
  */
 function setupNewHand(
   baseRoom: Room,
@@ -205,7 +335,7 @@ function setupNewHand(
   prefixActionText?: string,
 ): GameStateSnapshot {
   const { room, players } = cloneState(baseRoom, basePlayers);
-  const blind = getBlindInfo(handNumber);
+  const blind = getBlindLevelByNumber(room.blind_level);
 
   // Reset per-hand fields and snapshot hand_start_chips BEFORE blinds
   for (const p of players) {
@@ -298,7 +428,7 @@ export interface ActionBounds {
 }
 
 export function getActionBounds(room: Room, player: Player): ActionBounds {
-  const blind = getBlindInfo(room.hand_number);
+  const blind = getBlindInfoFromRoom(room);
   const toCall = Math.max(0, room.current_bet - player.current_bet);
   const callAmount = Math.min(player.chips, toCall);
   const maxRaiseTo = player.current_bet + player.chips;
@@ -484,7 +614,7 @@ function advanceStreet(room: Room, players: Player[], lastActionText: string): G
   }
 
   const nextStreet = NEXT_STREET[room.street as Exclude<Street, 'showdown'>];
-  const blind = getBlindInfo(room.hand_number);
+  const blind = getBlindInfoFromRoom(room);
 
   room.street = nextStreet;
   room.current_bet = 0;
@@ -516,8 +646,8 @@ function advanceStreet(room: Room, players: Player[], lastActionText: string): G
 
 /**
  * Advances a settled online hand (`pot === 0`, `street === 'showdown'`) to the next hand:
- * rotates dealer button clockwise among survivors, increments hand_number (auto blind-up every 8 hands),
- * and posts SB/BB (auto heads-up BTN=SB reversal).
+ * rotates dealer button clockwise among survivors, applies 8-hand / 5-hand Final Turbo blind-up
+ * respecting elimination counter resets, and posts SB/BB (auto heads-up BTN=SB reversal).
  */
 export function advanceToNextHand(baseRoom: Room, basePlayers: Player[]): GameStateSnapshot {
   const { room, players } = cloneState(baseRoom, basePlayers);
@@ -533,6 +663,36 @@ export function advanceToNextHand(baseRoom: Room, basePlayers: Player[]): GameSt
 
   const nextDealer = findNextClockwise(survivors, room.dealer_seat)!;
   const nextHandNumber = room.hand_number + 1;
+
+  const currentInfo = getBlindInfoFromRoom(room, survivors.length);
+  const prevLevel = currentInfo.level;
+  const nextIsFinalTurbo = currentInfo.isFinalTurbo;
+  const handsPerLevel = currentInfo.handsPerLevel;
+  const curHandsInLevel =
+    typeof room.hands_in_blind_level === 'number' && Number.isFinite(room.hands_in_blind_level)
+      ? Math.max(0, Math.floor(room.hands_in_blind_level))
+      : currentInfo.handInLevel;
+
+  if (curHandsInLevel >= handsPerLevel) {
+    const nextLevel = Math.min(BLIND_LEVELS.length, prevLevel + 1);
+    room.blind_level = nextLevel;
+    room.hands_in_blind_level = 1;
+    if (nextLevel > prevLevel) {
+      room.blind_up_reason = 'hands';
+      room.previous_blind_level = prevLevel;
+      room.blind_up_hand_number = nextHandNumber;
+    } else {
+      room.blind_up_reason = null;
+    }
+  } else {
+    room.blind_level = prevLevel;
+    room.hands_in_blind_level = curHandsInLevel + 1;
+    // Preserve elimination blind-up metadata across the immediate `0 -> 1` transition; clear thereafter
+    if (curHandsInLevel > 0) {
+      room.blind_up_reason = null;
+    }
+  }
+  room.is_final_turbo = nextIsFinalTurbo;
 
   return setupNewHand(room, players, nextDealer.seat_index, nextHandNumber);
 }
@@ -645,9 +805,57 @@ function settleHandAndAdvance(
     return { room, players };
   }
 
-  // Advance dealer button clockwise to next surviving player
+  // Advance dealer button clockwise to next surviving player & compute next blind state
   const nextDealer = findNextClockwise(survivors, room.dealer_seat)!;
   const nextHandNumber = room.hand_number + 1;
+
+  const currentInfo = getBlindInfoFromRoom(room);
+  const survivorsBefore = survivors.length + newlyEliminated.length;
+  const prevLevel = currentInfo.level;
+  const wasFinalTurbo = Boolean(room.is_final_turbo);
+  const nextIsFinalTurbo = wasFinalTurbo || survivors.length === 2;
+  const enteredFinalTurbo = !wasFinalTurbo && survivorsBefore >= 3 && survivors.length === 2;
+
+  if (newlyEliminated.length > 0) {
+    // Elimination instant blind-up: MAX +1 level per hand even on simultaneous busts + counter reset
+    const nextLevel = Math.min(BLIND_LEVELS.length, prevLevel + 1);
+    room.blind_level = nextLevel;
+    room.hands_in_blind_level = 1;
+    if (nextLevel > prevLevel) {
+      room.blind_up_reason = 'elimination';
+      room.previous_blind_level = prevLevel;
+      room.blind_up_hand_number = nextHandNumber;
+    } else {
+      room.blind_up_reason = null;
+    }
+    room.is_final_turbo = nextIsFinalTurbo;
+    if (enteredFinalTurbo) {
+      room.final_turbo_triggered_at = new Date().toISOString();
+    }
+  } else {
+    const handsPerLevel = nextIsFinalTurbo ? FINAL_TURBO_HANDS_PER_LEVEL : HANDS_PER_BLIND_LEVEL;
+    const curHandsInLevel =
+      typeof room.hands_in_blind_level === 'number' && Number.isFinite(room.hands_in_blind_level)
+        ? Math.max(0, Math.floor(room.hands_in_blind_level))
+        : currentInfo.handInLevel;
+    if (curHandsInLevel >= handsPerLevel) {
+      const nextLevel = Math.min(BLIND_LEVELS.length, prevLevel + 1);
+      room.blind_level = nextLevel;
+      room.hands_in_blind_level = 1;
+      if (nextLevel > prevLevel) {
+        room.blind_up_reason = 'hands';
+        room.previous_blind_level = prevLevel;
+        room.blind_up_hand_number = nextHandNumber;
+      } else {
+        room.blind_up_reason = null;
+      }
+    } else {
+      room.blind_level = prevLevel;
+      room.hands_in_blind_level = curHandsInLevel + 1;
+      room.blind_up_reason = null;
+    }
+    room.is_final_turbo = nextIsFinalTurbo;
+  }
 
   return setupNewHand(room, players, nextDealer.seat_index, nextHandNumber, summaryText);
 }

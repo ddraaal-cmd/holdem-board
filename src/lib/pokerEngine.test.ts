@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import {
+  detectBlindBannerTransition,
+  extractBlindTransitionSnapshot,
+} from '../components/BlindEventBanner';
 import type { Player, Room } from '../types/game';
 import { distributePots, evaluateHand } from './poker';
 import {
+  advanceToNextHand,
   applyPlayerAction,
+  BLIND_LEVELS,
   buildPlayerContributions,
   getBlindInfo,
+  getBlindInfoFromRoom,
+  getNextHandBlindPreview,
   getRoleSeats,
   getSeatOrderByPlayerId,
   resolveShowdown,
@@ -20,6 +28,13 @@ function makeRoom(overrides: Partial<Room> = {}): Room {
     is_ranked: false,
     status: 'waiting',
     hand_number: 0,
+    blind_level: 1,
+    hands_in_blind_level: 0,
+    blind_up_reason: null,
+    previous_blind_level: null,
+    blind_up_hand_number: null,
+    is_final_turbo: false,
+    final_turbo_triggered_at: null,
     street: 'preflop',
     pot: 0,
     current_bet: 0,
@@ -35,6 +50,7 @@ function makeRoom(overrides: Partial<Room> = {}): Room {
     finish_reason: null,
     lp_settled: false,
     lp_settled_at: null,
+    session_awards: null,
     version: 0,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -71,15 +87,267 @@ function makePlayers(count: number): Player[] {
 }
 
 describe('pokerEngine', () => {
-  it('increases blinds every 8 completed hands', () => {
-    expect(getBlindInfo(1)).toMatchObject({ sb: 5, bb: 10, handInLevel: 1 });
-    expect(getBlindInfo(8)).toMatchObject({ sb: 5, bb: 10, handInLevel: 8 });
-    expect(getBlindInfo(9)).toMatchObject({ sb: 10, bb: 20, handInLevel: 1 });
-    expect(getBlindInfo(17)).toMatchObject({ sb: 20, bb: 40, handInLevel: 1 });
-    expect(getBlindInfo(25)).toMatchObject({ sb: 40, bb: 80, handInLevel: 1 });
-    expect(getBlindInfo(33)).toMatchObject({ sb: 50, bb: 100, handInLevel: 1 });
-    expect(getBlindInfo(41)).toMatchObject({ sb: 100, bb: 200, handInLevel: 1, isMaxLevel: true });
-    expect(getBlindInfo(60)).toMatchObject({ sb: 100, bb: 200, isMaxLevel: true });
+  it('increases blinds through all 8 levels every 8 completed hands and caps safely at 200/400', () => {
+    expect(BLIND_LEVELS.map((b) => `${b.sb}/${b.bb}`)).toEqual([
+      '5/10',
+      '10/20',
+      '15/30',
+      '25/50',
+      '50/100',
+      '80/160',
+      '120/240',
+      '200/400',
+    ]);
+    expect(getBlindInfo(1)).toMatchObject({ level: 1, sb: 5, bb: 10, handInLevel: 1, handsRemaining: 8, isMaxLevel: false });
+    expect(getBlindInfo(8)).toMatchObject({ level: 1, sb: 5, bb: 10, handInLevel: 8, handsRemaining: 1, isMaxLevel: false });
+    expect(getBlindInfo(9)).toMatchObject({ level: 2, sb: 10, bb: 20, handInLevel: 1, isMaxLevel: false });
+    expect(getBlindInfo(17)).toMatchObject({ level: 3, sb: 15, bb: 30, handInLevel: 1, isMaxLevel: false });
+    expect(getBlindInfo(25)).toMatchObject({ level: 4, sb: 25, bb: 50, handInLevel: 1, isMaxLevel: false });
+    expect(getBlindInfo(33)).toMatchObject({ level: 5, sb: 50, bb: 100, handInLevel: 1, isMaxLevel: false });
+    expect(getBlindInfo(41)).toMatchObject({ level: 6, sb: 80, bb: 160, handInLevel: 1, isMaxLevel: false });
+    expect(getBlindInfo(49)).toMatchObject({ level: 7, sb: 120, bb: 240, handInLevel: 1, isMaxLevel: false });
+    expect(getBlindInfo(57)).toMatchObject({ level: 8, sb: 200, bb: 400, handInLevel: 1, isMaxLevel: true });
+    expect(getBlindInfo(99)).toMatchObject({ level: 8, sb: 200, bb: 400, isMaxLevel: true });
+  });
+
+  it('triggers elimination instant +1 blind-up and resets hand counter (no back-to-back double-up on Hand 8)', () => {
+    // 4 survivors on Hand 7 of Level 1 (5/10), 1 player busts -> immediately Level 2 (10/20), counter reset to 1
+    const room = makeRoom({
+      status: 'playing',
+      hand_number: 7,
+      blind_level: 1,
+      hands_in_blind_level: 7,
+      street: 'showdown',
+      pot: 1000,
+      dealer_seat: 0,
+      current_turn_seat: null,
+    });
+    const players = makePlayers(4);
+    players[0].chips = 2000;
+    players[1].chips = 1000;
+    players[2].chips = 1000;
+    players[3].chips = 0; // busted on Hand 7
+
+    const afterElim = resolveShowdown(room, players, ['p0']);
+    expect(afterElim.room.hand_number).toBe(8);
+    expect(afterElim.room.blind_level).toBe(2);
+    expect(afterElim.room.hands_in_blind_level).toBe(1);
+    expect(afterElim.room.blind_up_reason).toBe('elimination');
+    expect(afterElim.room.previous_blind_level).toBe(1);
+    expect(afterElim.room.is_final_turbo).toBe(false);
+    expect(afterElim.room.pot).toBe(30); // 10/20 posted immediately
+
+    // Next hand (Hand 8 -> Hand 9) with NO elimination must stay Level 2 (NO consecutive bump!)
+    const nextHand = advanceToNextHand(
+      { ...afterElim.room, street: 'showdown', pot: 0 },
+      afterElim.players,
+    );
+    expect(nextHand.room.hand_number).toBe(9);
+    expect(nextHand.room.blind_level).toBe(2);
+    expect(nextHand.room.hands_in_blind_level).toBe(2);
+    expect(nextHand.room.pot).toBe(30);
+  });
+
+  it('caps simultaneous multi-player bust to strictly +1 blind level per hand', () => {
+    const room = makeRoom({
+      status: 'playing',
+      hand_number: 4,
+      blind_level: 2,
+      hands_in_blind_level: 4,
+      street: 'showdown',
+      pot: 2000,
+      dealer_seat: 0,
+      current_turn_seat: null,
+    });
+    const players = makePlayers(5);
+    players[0].chips = 2000;
+    players[1].chips = 1500;
+    players[2].chips = 1500;
+    players[3].chips = 0; // bust #1
+    players[4].chips = 0; // bust #2
+
+    const afterDoubleBust = resolveShowdown(room, players, ['p0']);
+    expect(afterDoubleBust.room.blind_level).toBe(3); // 10/20 -> 15/30 (strictly +1, never +2!)
+    expect(afterDoubleBust.room.previous_blind_level).toBe(2);
+    expect(afterDoubleBust.room.hands_in_blind_level).toBe(1);
+    expect(afterDoubleBust.room.pot).toBe(45); // 15 + 30
+  });
+
+  it('activates Final Turbo (5-hand cycle) on 3 -> 2 transition and respects 2-player start without center banner', () => {
+    // Case A: 3 -> 2 elimination triggers Final Turbo + elimination instant +1 blind-up
+    const room3 = makeRoom({
+      status: 'playing',
+      hand_number: 10,
+      blind_level: 3,
+      hands_in_blind_level: 2,
+      is_final_turbo: false,
+      final_turbo_triggered_at: null,
+      street: 'showdown',
+      pot: 500,
+      dealer_seat: 0,
+      current_turn_seat: null,
+    });
+    const players3 = makePlayers(3);
+    players3[0].chips = 2000;
+    players3[1].chips = 1000;
+    players3[2].chips = 0;
+
+    const huState = resolveShowdown(room3, players3, ['p0']);
+    expect(huState.room.blind_level).toBe(4); // 15/30 -> 25/50
+    expect(huState.room.hands_in_blind_level).toBe(1);
+    expect(huState.room.is_final_turbo).toBe(true);
+    expect(huState.room.final_turbo_triggered_at).toBeTruthy();
+    expect(getBlindInfoFromRoom(huState.room, 2)).toMatchObject({
+      level: 4,
+      sb: 25,
+      bb: 50,
+      handsPerLevel: 5,
+      handsRemaining: 5,
+      isFinalTurbo: true,
+    });
+
+    // After 5 completed hands in Final Turbo (hands_in_blind_level = 5), next hand bumps to Level 5 (50/100)
+    const turboBump = advanceToNextHand(
+      { ...huState.room, hands_in_blind_level: 5, street: 'showdown', pot: 0 },
+      huState.players,
+    );
+    expect(turboBump.room.blind_level).toBe(5);
+    expect(turboBump.room.hands_in_blind_level).toBe(1);
+    expect(turboBump.room.blind_up_reason).toBe('hands');
+    expect(turboBump.room.pot).toBe(150); // 50 + 100
+
+    // Case B: 2-player start immediately uses 5-hand cycle, with final_turbo_triggered_at = null (NO center banner)
+    const start2 = startGame(makeRoom(), makePlayers(2));
+    expect(start2.room.is_final_turbo).toBe(true);
+    expect(start2.room.final_turbo_triggered_at).toBeNull();
+    expect(getBlindInfoFromRoom(start2.room, 2)).toMatchObject({
+      level: 1,
+      sb: 5,
+      bb: 10,
+      handsPerLevel: 5,
+      handsRemaining: 5,
+      isFinalTurbo: true,
+    });
+
+    // Case C: MAX Level 8 (200/400) never exceeds level 8 even on eliminations or 5-hand boundaries
+    const maxRoom = makeRoom({
+      status: 'playing',
+      hand_number: 50,
+      blind_level: 8,
+      hands_in_blind_level: 5,
+      is_final_turbo: true,
+      street: 'showdown',
+      pot: 0,
+      dealer_seat: 0,
+    });
+    const maxPlayers = makePlayers(2);
+    maxPlayers[0].chips = 3000;
+    maxPlayers[1].chips = 3000;
+    const afterMax = advanceToNextHand(maxRoom, maxPlayers);
+    expect(afterMax.room.blind_level).toBe(8);
+    expect(afterMax.room.pot).toBe(600); // 200 + 400
+  });
+
+  it('deduplicates center banners (Final Turbo suppresses elimination on 3->2, no replay on reload, accurate previews)', () => {
+    const base = makeRoom({
+      id: 'room-banner',
+      status: 'playing',
+      hand_number: 12,
+      blind_level: 3,
+      hands_in_blind_level: 3,
+      is_final_turbo: false,
+      final_turbo_triggered_at: null,
+    });
+    const snapBase = extractBlindTransitionSnapshot(base);
+
+    // 1) Initial mount / reload -> null
+    expect(detectBlindBannerTransition(null, snapBase)).toBeNull();
+
+    // 2) 4 -> 3 elimination -> crimson elimination banner
+    const after4to3 = extractBlindTransitionSnapshot({
+      ...base,
+      blind_level: 4,
+      hands_in_blind_level: 0,
+      blind_up_reason: 'elimination',
+      previous_blind_level: 3,
+      blind_up_hand_number: 12,
+    });
+    expect(detectBlindBannerTransition(snapBase, after4to3)).toEqual({
+      kind: 'elimination',
+      prevLabel: '15/30',
+      nextLabel: '25/50',
+    });
+
+    // 3) 3 -> 2 transition (BOTH elimination blind-up AND Final Turbo triggered) -> ONLY Final Turbo!
+    const after3to2 = extractBlindTransitionSnapshot({
+      ...base,
+      blind_level: 5,
+      hands_in_blind_level: 0,
+      blind_up_reason: 'elimination',
+      previous_blind_level: 4,
+      blind_up_hand_number: 14,
+      is_final_turbo: true,
+      final_turbo_triggered_at: '2026-12-31T06:00:00.000Z',
+    });
+    expect(detectBlindBannerTransition(after4to3, after3to2)).toEqual({
+      kind: 'final_turbo',
+      prevLabel: '25/50',
+      nextLabel: '50/100',
+    });
+
+    // 4) 3 -> 2 transition when already at MAX Level 8 (200/400) -> Final Turbo with prevLabel: null
+    const maxBefore = extractBlindTransitionSnapshot({
+      ...base,
+      blind_level: 8,
+      is_final_turbo: false,
+      final_turbo_triggered_at: null,
+    });
+    const maxAfter = extractBlindTransitionSnapshot({
+      ...base,
+      blind_level: 8,
+      is_final_turbo: true,
+      final_turbo_triggered_at: '2026-12-31T06:05:00.000Z',
+    });
+    expect(detectBlindBannerTransition(maxBefore, maxAfter)).toEqual({
+      kind: 'final_turbo',
+      prevLabel: null,
+      nextLabel: '200/400',
+    });
+
+    // 5) Next-hand blind preview handles elimination reset (hands_in_blind_level = 0) & 5-hand Final Turbo boundary
+    expect(
+      getNextHandBlindPreview(
+        {
+          ...base,
+          blind_level: 4,
+          hands_in_blind_level: 0,
+          blind_up_reason: 'elimination',
+          previous_blind_level: 3,
+        },
+        3,
+      ),
+    ).toEqual({
+      isBlindUpNext: true,
+      nextBlind: { level: 4, sb: 25, bb: 50 },
+      reason: 'elimination',
+    });
+
+    expect(
+      getNextHandBlindPreview(
+        {
+          ...base,
+          blind_level: 5,
+          hands_in_blind_level: 5,
+          blind_up_reason: null,
+          is_final_turbo: true,
+        },
+        2,
+      ),
+    ).toEqual({
+      isBlindUpNext: true,
+      nextBlind: { level: 6, sb: 80, bb: 160 },
+      reason: 'hands',
+    });
   });
 
   it('gives BB an option in preflop when everyone limps', () => {

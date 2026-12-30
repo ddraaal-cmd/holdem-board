@@ -20,6 +20,13 @@ function makeOnlineRoom(overrides: Partial<Room> = {}): Room {
     is_ranked: false,
     status: 'waiting',
     hand_number: 0,
+    blind_level: 1,
+    hands_in_blind_level: 0,
+    blind_up_reason: null,
+    previous_blind_level: null,
+    blind_up_hand_number: null,
+    is_final_turbo: false,
+    final_turbo_triggered_at: null,
     street: 'preflop',
     pot: 0,
     current_bet: 0,
@@ -35,6 +42,7 @@ function makeOnlineRoom(overrides: Partial<Room> = {}): Room {
     finish_reason: null,
     lp_settled: false,
     lp_settled_at: null,
+    session_awards: null,
     version: 0,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -111,6 +119,9 @@ describe('Step 3-0: Zero-Trust Edge Settlement Boundary & Online Flow', () => {
     const room = makeOnlineRoom({
       status: 'playing',
       hand_number: 8,
+      blind_level: 1,
+      hands_in_blind_level: 5,
+      is_final_turbo: true,
       street: 'showdown',
       pot: 0,
       dealer_seat: 0,
@@ -121,6 +132,8 @@ describe('Step 3-0: Zero-Trust Edge Settlement Boundary & Online Flow', () => {
 
     const next = advanceToNextHand(room, players);
     expect(next.room.hand_number).toBe(9);
+    expect(next.room.blind_level).toBe(2);
+    expect(next.room.hands_in_blind_level).toBe(1);
     expect(next.room.dealer_seat).toBe(1);
     expect(next.room.pot).toBe(30); // New blind level 10/20!
     expect(next.room.current_turn_seat).toBe(1); // Heads-up preflop: BTN=SB acts first!

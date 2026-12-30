@@ -188,6 +188,25 @@ input[type='range'].poker-slider::-moz-range-thumb {
   animation: iceArcadePopIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes blindBannerPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.84) translateY(10px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.03) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-blind-banner-in {
+  animation: blindBannerPopIn 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @keyframes godEyeUnblurReveal {
   0% {
     opacity: 0.35;

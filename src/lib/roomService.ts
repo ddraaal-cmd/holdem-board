@@ -60,10 +60,37 @@ function normalizeRoom(raw: Room): Room {
       ? raw.finish_reason
       : null;
 
+  const validBlindUpReason =
+    raw.blind_up_reason === 'hands' || raw.blind_up_reason === 'elimination'
+      ? raw.blind_up_reason
+      : null;
+
   return {
     ...raw,
     game_mode: raw.game_mode === 'online' ? 'online' : 'offline',
     is_ranked: Boolean(raw.is_ranked),
+    blind_level:
+      typeof raw.blind_level === 'number' && raw.blind_level >= 1
+        ? Math.min(8, Math.floor(raw.blind_level))
+        : Math.min(8, Math.floor((Math.max(1, raw.hand_number || 1) - 1) / 8) + 1),
+    hands_in_blind_level:
+      typeof raw.hands_in_blind_level === 'number' && raw.hands_in_blind_level >= 0
+        ? Math.floor(raw.hands_in_blind_level)
+        : raw.hand_number > 0
+          ? ((raw.hand_number - 1) % 8) + 1
+          : 0,
+    blind_up_reason: validBlindUpReason,
+    previous_blind_level:
+      typeof raw.previous_blind_level === 'number' && raw.previous_blind_level >= 1
+        ? Math.min(8, Math.floor(raw.previous_blind_level))
+        : null,
+    blind_up_hand_number:
+      typeof raw.blind_up_hand_number === 'number' && raw.blind_up_hand_number >= 1
+        ? Math.floor(raw.blind_up_hand_number)
+        : null,
+    is_final_turbo: Boolean(raw.is_final_turbo),
+    final_turbo_triggered_at:
+      typeof raw.final_turbo_triggered_at === 'string' ? raw.final_turbo_triggered_at : null,
     community_cards: Array.isArray(raw.community_cards) ? raw.community_cards : [],
     turn_timer_seconds:
       typeof raw.turn_timer_seconds === 'number' && raw.turn_timer_seconds > 0
@@ -621,6 +648,13 @@ export async function commitGameState(
   const roomPatch: Record<string, unknown> = {
     status: nextState.room.status,
     hand_number: nextState.room.hand_number,
+    blind_level: nextState.room.blind_level,
+    hands_in_blind_level: nextState.room.hands_in_blind_level,
+    blind_up_reason: nextState.room.blind_up_reason,
+    previous_blind_level: nextState.room.previous_blind_level,
+    blind_up_hand_number: nextState.room.blind_up_hand_number,
+    is_final_turbo: nextState.room.is_final_turbo,
+    final_turbo_triggered_at: nextState.room.final_turbo_triggered_at,
     street: nextState.room.street,
     pot: nextState.room.pot,
     current_bet: nextState.room.current_bet,

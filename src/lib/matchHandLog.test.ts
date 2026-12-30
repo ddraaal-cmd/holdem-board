@@ -314,4 +314,67 @@ describe('Step 4-1: match_hand_logs Precision Telemetry Builder', () => {
     expect(botOnlyPayload.is_showdown).toBe(true);
     expect(botOnlyPayload.has_human_participation).toBe(false);
   });
+
+  it('records high-level Final Turbo blinds (80/160 and MAX 200/400) accurately without altering match_hand_logs schema', () => {
+    const p0 = makeHandPlayer({
+      id: 'hu0',
+      seat_index: 0,
+      user_id: 'u-hu0',
+      nickname: '결승진출자',
+      chips: 1600,
+      hand_start_chips: 2000,
+      total_hand_bet: 400,
+      has_acted: true,
+    });
+    const p1 = makeHandPlayer({
+      id: 'hu1',
+      seat_index: 1,
+      user_id: null,
+      is_bot: true,
+      nickname: '샤크봇',
+      chips: 3600,
+      hand_start_chips: 4000,
+      total_hand_bet: 400,
+      has_acted: true,
+    });
+    const board = ['As', 'Ks', 'Qs', '2d', '7c'];
+    const h0 = evaluateHand(['Js', 'Ts', ...board]);
+    const h1 = evaluateHand(['Ah', 'Kd', ...board]);
+    const dist = distributePots({
+      contributions: [
+        { userId: 'hu0', totalContributed: 400, isFolded: false },
+        { userId: 'hu1', totalContributed: 400, isFolded: false },
+      ],
+      handsByUserId: { hu0: h0, hu1: h1 },
+      seatOrderFromLeftOfButton: ['hu1', 'hu0'],
+    });
+
+    const maxBlindPayload = buildMatchHandLogPayload({
+      roomId: '44444444-4444-4444-4444-444444444444',
+      handNo: 26, // Reached level 8 early via elimination blind-ups + Final Turbo!
+      smallBlind: 200,
+      bigBlind: 400,
+      dealerSeat: 0,
+      settlementType: 'showdown',
+      communityCards: board,
+      players: [p0, p1],
+      holeCardsByPlayerId: new Map([
+        ['hu0', ['Js', 'Ts']],
+        ['hu1', ['Ah', 'Kd']],
+      ]),
+      evaluatedHandsByPlayerId: { hu0: h0, hu1: h1 },
+      telemetryEvents: [],
+      potResults: dist.potResults,
+      payouts: dist.payouts,
+      uncalledRefunds: dist.uncalledRefunds,
+      totalReturns: dist.totalReturns,
+      iceHeartSnipeSeats: [],
+      preflopVpipPlayerIds: new Set(['hu0', 'hu1']),
+    });
+
+    expect(maxBlindPayload.small_blind).toBe(200);
+    expect(maxBlindPayload.big_blind).toBe(400);
+    expect(maxBlindPayload.pot_size).toBe(800);
+    expect(maxBlindPayload.winners[0]).toMatchObject({ seat: 0, amount_won: 800 });
+  });
 });
