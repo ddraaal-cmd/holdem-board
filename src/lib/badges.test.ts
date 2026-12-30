@@ -6,6 +6,7 @@ import {
   formatBadgePopoverRecord,
   getNextWeeklySettlementCountdown,
   getTierFromLp,
+  isTopHalfFinish,
   isWeeklyBadgeActive,
   OFFICIAL_BADGES,
 } from '../constants/badges';
@@ -27,6 +28,32 @@ describe('Step 3-5 Final: 18 Official Badges, Trump Card Tiers & Formatting', ()
     }
     expect(counts).toEqual({ common: 4, rare: 5, epic: 7, legendary: 2 });
     expect(modeCounts).toEqual({ milestone: 2, cumulative: 14, best_record: 1, weekly: 1 });
+  });
+
+  it('enforces Top-Half cut metadata & copy on the exact 7 skill badges', () => {
+    const expectedTopHalfIds = [
+      'bluff_master',
+      'allin_winner_10',
+      'table_reaper',
+      'hero_call',
+      'hero_fold',
+      'seven_two_curse',
+      'river_miracle',
+    ].sort();
+
+    const actualTopHalf = OFFICIAL_BADGES.filter((b) => b.requiresTopHalf);
+    expect(actualTopHalf.map((b) => b.id).sort()).toEqual(expectedTopHalfIds);
+    for (const b of actualTopHalf) {
+      expect(b.description).toContain('순방(상위 50%) 시 반영');
+    }
+
+    // Verify Top-Half cutoff math: 6p -> <=3, 4p -> <=2, 2p -> 1
+    expect(isTopHalfFinish(3, 6)).toBe(true);
+    expect(isTopHalfFinish(4, 6)).toBe(false);
+    expect(isTopHalfFinish(2, 4)).toBe(true);
+    expect(isTopHalfFinish(3, 4)).toBe(false);
+    expect(isTopHalfFinish(1, 2)).toBe(true);
+    expect(isTopHalfFinish(2, 2)).toBe(false);
   });
 
   it('maps LP boundaries accurately to all 6 trump card tiers', () => {
@@ -361,5 +388,64 @@ describe('Step 3-5 Final: Zero-Trust Server Per-Hand Badge Evaluator', () => {
       playerId: 'p2',
       official_badbeat: 1,
     });
+  });
+
+  it('tracks pots_won and AI bot stats ONLY when includeBots is true (friendly room ephemeral awards)', () => {
+    const friendlyPlayers = [
+      { id: 'h1', user_id: 'u1', is_bot: false, chips: 1000, is_all_in: false, is_eliminated: false },
+      { id: 'b1', user_id: null, is_bot: true, chips: 1000, is_all_in: false, is_eliminated: false },
+    ];
+
+    const rankedEvents = evaluateRankedHandBadgeEvents({
+      handNumber: 1,
+      settlementType: 'fold_win',
+      communityCards: ['Kh', '9d', '4c'],
+      allInBeforeRiver: false,
+      includeBots: false,
+      players: friendlyPlayers,
+      holeCardsByPlayerId: new Map(),
+      evaluatedHandsByPlayerId: {},
+      handActionEvents: [],
+      potResults: [
+        {
+          potIndex: 0,
+          potName: '메인 팟',
+          potAmount: 60,
+          eligibleUserIds: ['b1'],
+          winnerUserIds: ['b1'],
+          winningHandName: null,
+          payouts: { b1: 60 },
+        },
+      ],
+      payouts: { b1: 60 },
+      totalReturns: { b1: 60 },
+    });
+    expect(rankedEvents).toEqual([]);
+
+    const friendlyEvents = evaluateRankedHandBadgeEvents({
+      handNumber: 1,
+      settlementType: 'fold_win',
+      communityCards: ['Kh', '9d', '4c'],
+      allInBeforeRiver: false,
+      includeBots: true,
+      players: friendlyPlayers,
+      holeCardsByPlayerId: new Map(),
+      evaluatedHandsByPlayerId: {},
+      handActionEvents: [],
+      potResults: [
+        {
+          potIndex: 0,
+          potName: '메인 팟',
+          potAmount: 60,
+          eligibleUserIds: ['b1'],
+          winnerUserIds: ['b1'],
+          winningHandName: null,
+          payouts: { b1: 60 },
+        },
+      ],
+      payouts: { b1: 60 },
+      totalReturns: { b1: 60 },
+    });
+    expect(friendlyEvents).toEqual([{ playerId: 'b1', pots_won: 1 }]);
   });
 });

@@ -6,7 +6,6 @@ import {
   ChevronDown,
   Coins,
   Eye,
-  Info,
   LogIn,
   Pencil,
   PlusCircle,
@@ -394,14 +393,6 @@ export function EntryScreen({
             <ArrowRight className="w-4 h-4 shrink-0" />
           </button>
         )}
-
-        <p className="flex items-start gap-1.5 text-[10px] text-slate-400 leading-relaxed pt-0.5">
-          <Info className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
-          <span>
-            20초 내 인원 미달 시 실력 구간에 맞는 아레나 AI가 합류하며, AI는 리더보드에 집계되지
-            않습니다.
-          </span>
-        </p>
       </section>
 
       {/* ================================================================= */}

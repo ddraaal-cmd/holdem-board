@@ -20,6 +20,27 @@ export type FinishReason =
 
 export type BotStyle = 'tight' | 'balanced' | 'aggressive';
 
+export type SessionAwardId =
+  | 'bluff_king'
+  | 'badbeat_king'
+  | 'hero_call_king'
+  | 'god_intuition'
+  | 'human_phoenix'
+  | 'seven_two_maniac'
+  | 'table_reaper'
+  | 'allin_beast'
+  | 'chip_predator';
+
+export interface SessionAward {
+  awardId: SessionAwardId;
+  title: string;
+  playerId: string;
+  nickname: string;
+  isBot?: boolean;
+  count: number;
+  detail: string;
+}
+
 export interface Room {
   id: string;
   code: string;
@@ -43,6 +64,7 @@ export interface Room {
   finish_reason: FinishReason | null;
   lp_settled: boolean;
   lp_settled_at: string | null;
+  session_awards: SessionAward[] | null;
   version: number;
   created_at: string;
   updated_at: string;

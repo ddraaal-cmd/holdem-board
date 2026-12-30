@@ -502,10 +502,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
       };
     }
 
-    // Official Ranked ONLY: compute Zero-Trust per-hand badge events & attach for sealed DB storage
-    // (`settle_online_hand` writes strictly into sealed `room_match_stats` and strips `_handBadgeEvents`
-    // before saving `hand_settlements.result_json` — zero mid-match information leakage!)
-    if (room.is_ranked) {
+    // Online Rooms (Official Ranked + Friendly Practice):
+    // Compute Zero-Trust per-hand events & store strictly into sealed `room_match_stats`
+    // (`settle_online_hand` strips `_handBadgeEvents` before saving `hand_settlements.result_json`).
+    // - Official Ranked (`is_ranked = true`): humans only, flushed with Top-Half cut on match end.
+    // - Friendly Online (`is_ranked = false`): all seated players (incl. bots/guests), flushed ONLY into
+    //   ephemeral `rooms.session_awards` on match end (NEVER writes permanent badges/LP/profiles!).
+    {
       let handActionEvents: HandActionEvent[] = [];
 
       // Fetch sealed Turn/River action events & full server-side hole cards (WITHOUT revealing any folded cards!)
@@ -544,6 +547,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         settlementType,
         communityCards,
         allInBeforeRiver: Boolean(room.all_in_before_river),
+        includeBots: !room.is_ranked,
         players,
         holeCardsByPlayerId: badgeHoleCardsByPlayerId,
         evaluatedHandsByPlayerId: badgeEvaluatedHands,
@@ -600,6 +604,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     let newlyUnlockedBadges: string[] = [];
     let earnedGodEyeTicket = false;
+    let sessionAwards: unknown = null;
+
     if (room.is_ranked) {
       const { data: myPlayerRow } = await adminClient
         .from('players')
@@ -615,6 +621,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
           : [];
         earnedGodEyeTicket = Boolean(myPlayerRow.earned_god_eye_ticket);
       }
+    } else {
+      const { data: updatedRoomRow } = await adminClient
+        .from('rooms')
+        .select('status, session_awards')
+        .eq('id', roomId)
+        .limit(1)
+        .maybeSingle();
+
+      if (updatedRoomRow?.status === 'finished' && Array.isArray(updatedRoomRow.session_awards)) {
+        sessionAwards = updatedRoomRow.session_awards;
+      }
     }
 
     return jsonResponse(
@@ -623,6 +640,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         settlement: settledResult,
         newly_unlocked_badges: newlyUnlockedBadges,
         earned_god_eye_ticket: earnedGodEyeTicket,
+        session_awards: sessionAwards,
       },
       200,
     );

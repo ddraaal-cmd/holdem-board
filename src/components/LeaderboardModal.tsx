@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Clock, Crown, Info, Loader2, RefreshCw, Trophy, X } from 'lucide-react';
+import { Clock, Crown, Loader2, RefreshCw, Trophy, X } from 'lucide-react';
 import { getNextWeeklySettlementCountdown } from '../constants/badges';
 import { fetchRankedLeaderboard } from '../lib/roomService';
 import type { LeaderboardResponse, PlayerProfile } from '../types/game';
@@ -234,15 +234,6 @@ export function LeaderboardModal({
               );
             })
           )}
-
-          {/* AI Disclaimer Notice */}
-          <div className="pt-2 pb-1 px-1 flex items-start gap-1.5 text-[10.5px] text-slate-400 leading-relaxed">
-            <Info className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
-            <span>
-              20초 내 인원 미달 시 실력 구간에 맞는 아레나 AI가 합류하며, AI는 리더보드에 집계되지
-              않습니다.
-            </span>
-          </div>
         </div>
 
         {/* Sticky Footer: My Current Rank or Qualification Progress (Safe-Zone Aware) */}

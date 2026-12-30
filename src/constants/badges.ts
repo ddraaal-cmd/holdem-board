@@ -36,6 +36,8 @@ export interface BadgeDefinition {
   unitLabel: string;
   iconKey: string;
   isWeekly?: boolean;
+  /** True for the 7 skill badges gated by Top-Half cut (`finishRank <= ceil(totalPlayers / 2)`) */
+  requiresTopHalf?: boolean;
 }
 
 export const RARITY_META: Record<
@@ -117,20 +119,24 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     name: '히어로 콜',
     rarity: 'epic',
     displayMode: 'cumulative',
-    description: '리버에서 원페어 이하로 팟 50% 이상 상대 베팅을 콜해 쇼다운 승리 누적 5회',
+    description:
+      '리버에서 원페어 이하로 팟 50% 이상 상대 베팅을 콜해 쇼다운 승리 누적 5회 · 순방(상위 50%) 시 반영',
     target: 5,
     unitLabel: '회',
     iconKey: 'eye',
+    requiresTopHalf: true,
   },
   {
     id: 'hero_fold',
     name: '히어로 폴드',
     rarity: 'epic',
     displayMode: 'cumulative',
-    description: '리버에서 투페어 이상으로 폴드했는데 상대 패가 실제로 더 강했던 순간 누적 5회',
+    description:
+      '리버에서 투페어 이상으로 폴드했는데 상대 패가 실제로 더 강했던 순간 누적 5회 · 순방(상위 50%) 시 반영',
     target: 5,
     unitLabel: '회',
     iconKey: 'shield-check',
+    requiresTopHalf: true,
   },
   {
     id: 'phoenix',
@@ -157,20 +163,24 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     name: '7-2의 저주',
     rarity: 'epic',
     displayMode: 'cumulative',
-    description: '7-2 오프수딧으로 리버(보드 5장)까지 진행해 10 BB 이상 팟 획득',
+    description:
+      '7-2 오프수딧으로 리버(보드 5장)까지 진행해 10 BB 이상 팟 획득 · 순방(상위 50%) 시 반영',
     target: 1,
     unitLabel: '회',
     iconKey: 'skull',
+    requiresTopHalf: true,
   },
   {
     id: 'river_miracle',
     name: '리버의 축복',
     rarity: 'epic',
     displayMode: 'cumulative',
-    description: '리버 전 올인 쇼다운에서 턴 시점 열세를 리버 1장으로 역전 승리 누적 5회',
+    description:
+      '리버 전 올인 쇼다운에서 턴 시점 열세를 리버 1장으로 역전 승리 누적 5회 · 순방(상위 50%) 시 반영',
     target: 5,
     unitLabel: '회',
     iconKey: 'waves',
+    requiresTopHalf: true,
   },
   {
     id: 'hand_quads',
@@ -188,10 +198,12 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     name: '블러핑 장인',
     rarity: 'rare',
     displayMode: 'cumulative',
-    description: '턴/리버에서 원페어 이하로 베팅·레이즈해 더 강한 패의 상대를 전원 폴드시킴 누적 10회',
+    description:
+      '턴/리버에서 원페어 이하로 베팅·레이즈해 더 강한 패의 상대를 전원 폴드시킴 누적 10회 · 순방(상위 50%) 시 반영',
     target: 10,
     unitLabel: '회',
     iconKey: 'ghost',
+    requiresTopHalf: true,
   },
   {
     id: 'official_badbeat',
@@ -218,20 +230,23 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     name: '올인 승부사',
     rarity: 'rare',
     displayMode: 'cumulative',
-    description: '올인 쇼다운 누적 10회 승리',
+    description: '올인 쇼다운 누적 10회 승리 · 순방(상위 50%) 시 반영',
     target: 10,
     unitLabel: '회',
     iconKey: 'swords',
+    requiresTopHalf: true,
   },
   {
     id: 'table_reaper',
     name: '테이블 학살자',
     rarity: 'rare',
     displayMode: 'cumulative',
-    description: '한 공식 랭크 매치에서 상대 3명 이상 직접 탈락(버스트)시킴',
+    description:
+      '한 공식 랭크 매치에서 상대 3명 이상 직접 탈락(버스트)시킴 · 순방(상위 50%) 시 반영',
     target: 1,
     unitLabel: '회',
     iconKey: 'target',
+    requiresTopHalf: true,
   },
   // Common (4)
   {
@@ -279,6 +294,16 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
 export const BADGE_BY_ID: Readonly<Record<string, BadgeDefinition>> = Object.fromEntries(
   OFFICIAL_BADGES.map((b) => [b.id, b]),
 );
+
+/**
+ * Top-Half cut helper matching server SQL `finish_rank <= ceil(total_players / 2.0)`:
+ * 6p -> <= 3, 4p -> <= 2, 2p -> 1.
+ */
+export function isTopHalfFinish(finishRank: number, totalPlayers: number): boolean {
+  if (!Number.isFinite(finishRank) || !Number.isFinite(totalPlayers)) return false;
+  if (finishRank < 1 || totalPlayers < 1) return false;
+  return finishRank <= Math.ceil(totalPlayers / 2);
+}
 
 export type TierKey = 'ten' | 'jack' | 'queen' | 'king' | 'ace' | 'royal';
 

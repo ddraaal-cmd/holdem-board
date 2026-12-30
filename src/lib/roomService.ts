@@ -14,6 +14,7 @@ import type {
   RankedQueueResponse,
   Room,
   RoomPlayerPublicMeta,
+  SessionAward,
   Street,
   UpdateNicknameResult,
   UserBadge,
@@ -61,6 +62,12 @@ function normalizeRoom(raw: Room): Room {
     finish_reason: validFinishReason,
     lp_settled: Boolean(raw.lp_settled),
     lp_settled_at: typeof raw.lp_settled_at === 'string' ? raw.lp_settled_at : null,
+    session_awards: Array.isArray(raw.session_awards)
+      ? (raw.session_awards.filter(
+          (a): a is SessionAward =>
+            Boolean(a && typeof a.title === 'string' && typeof a.nickname === 'string'),
+        ) as SessionAward[])
+      : null,
   };
 }
 

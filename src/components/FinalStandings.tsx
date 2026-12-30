@@ -3,21 +3,36 @@ import {
   Check,
   Crown,
   Eye,
+  Flame,
+  Ghost,
+  HeartCrack,
   LogOut,
   RotateCcw,
+  Share2,
   Shield,
   ShieldCheck,
+  Skull,
   Sparkles,
+  Swords,
+  Target,
   TrendingDown,
   TrendingUp,
   Trophy,
 } from 'lucide-react';
 import { BADGE_BY_ID, RARITY_META } from '../constants/badges';
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
-import type { HandSettlementRecord, Player, PlayerProfile, Room } from '../types/game';
+import type {
+  HandSettlementRecord,
+  Player,
+  PlayerProfile,
+  Room,
+  SessionAward,
+  SessionAwardId,
+} from '../types/game';
 import { isLpFloorProtectedSnapshot } from '../lib/rankedLp';
 import { loadDeckColorMode } from '../lib/uiPrefs';
 import { BadgeIcon } from './BadgeMiniPill';
+import { FriendlyShareCardModal } from './FriendlyShareCardModal';
 import { PlayingCard } from './PlayingCard';
 import { TierEmblem } from './TierEmblem';
 
@@ -42,6 +57,74 @@ function formatLpDelta(delta: number): string {
   return '±0 LP';
 }
 
+function getAwardStyle(awardId: SessionAwardId) {
+  switch (awardId) {
+    case 'bluff_king':
+      return {
+        icon: Ghost,
+        cardClass: 'bg-gradient-to-br from-purple-950/65 to-slate-950 border-purple-400/45',
+        badgeClass: 'bg-purple-500/20 border-purple-400/50 text-purple-200',
+        titleClass: 'text-purple-200',
+      };
+    case 'badbeat_king':
+      return {
+        icon: HeartCrack,
+        cardClass: 'bg-gradient-to-br from-rose-950/65 to-slate-950 border-rose-400/45',
+        badgeClass: 'bg-rose-500/20 border-rose-400/50 text-rose-200',
+        titleClass: 'text-rose-200',
+      };
+    case 'hero_call_king':
+      return {
+        icon: Eye,
+        cardClass: 'bg-gradient-to-br from-sky-950/65 to-slate-950 border-sky-400/45',
+        badgeClass: 'bg-sky-500/20 border-sky-400/50 text-sky-200',
+        titleClass: 'text-sky-200',
+      };
+    case 'god_intuition':
+      return {
+        icon: ShieldCheck,
+        cardClass: 'bg-gradient-to-br from-indigo-950/65 to-slate-950 border-indigo-400/45',
+        badgeClass: 'bg-indigo-500/20 border-indigo-400/50 text-indigo-200',
+        titleClass: 'text-indigo-200',
+      };
+    case 'human_phoenix':
+      return {
+        icon: Flame,
+        cardClass: 'bg-gradient-to-br from-amber-950/65 to-slate-950 border-amber-400/55',
+        badgeClass: 'bg-amber-500/20 border-amber-400/55 text-amber-200',
+        titleClass: 'text-amber-200',
+      };
+    case 'seven_two_maniac':
+      return {
+        icon: Skull,
+        cardClass: 'bg-gradient-to-br from-fuchsia-950/65 to-slate-950 border-fuchsia-400/45',
+        badgeClass: 'bg-fuchsia-500/20 border-fuchsia-400/50 text-fuchsia-200',
+        titleClass: 'text-fuchsia-200',
+      };
+    case 'table_reaper':
+      return {
+        icon: Target,
+        cardClass: 'bg-gradient-to-br from-red-950/65 to-slate-950 border-red-400/45',
+        badgeClass: 'bg-red-500/20 border-red-400/50 text-red-200',
+        titleClass: 'text-red-200',
+      };
+    case 'allin_beast':
+      return {
+        icon: Swords,
+        cardClass: 'bg-gradient-to-br from-emerald-950/65 to-slate-950 border-emerald-400/45',
+        badgeClass: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200',
+        titleClass: 'text-emerald-200',
+      };
+    default:
+      return {
+        icon: Trophy,
+        cardClass: 'bg-gradient-to-br from-amber-950/55 to-emerald-950/45 border-amber-400/50',
+        badgeClass: 'bg-amber-400/20 border-amber-400/50 text-amber-200',
+        titleClass: 'text-amber-200',
+      };
+  }
+}
+
 export function FinalStandings({
   room,
   players,
@@ -56,6 +139,8 @@ export function FinalStandings({
 }: FinalStandingsProps) {
   const [equippingBadgeId, setEquippingBadgeId] = useState<string | null>(null);
   const [equipError, setEquipError] = useState<string | null>(null);
+  const [isShareCardOpen, setIsShareCardOpen] = useState(false);
+
   const ranked = [...players].sort((a, b) => {
     const rankA = a.finish_rank ?? 999;
     const rankB = b.finish_rank ?? 999;
@@ -67,6 +152,25 @@ export function FinalStandings({
   const champion = ranked[0];
   const isOnlineMode = room.game_mode === 'online';
   const isOfficialRanked = isOnlineMode && room.is_ranked;
+  const isFriendlyOnline = isOnlineMode && !room.is_ranked;
+
+  const friendlySessionAwards: SessionAward[] = isFriendlyOnline
+    ? room.session_awards && room.session_awards.length > 0
+      ? room.session_awards
+      : champion
+        ? [
+            {
+              awardId: 'chip_predator',
+              title: '오늘의 칩 포식자',
+              playerId: champion.id,
+              nickname: champion.nickname,
+              isBot: champion.is_bot,
+              count: 1,
+              detail: '최종 테이블 칩 선두',
+            },
+          ]
+        : []
+    : [];
 
   const myLpBefore = isOfficialRanked ? (me?.lp_before ?? null) : null;
   const myLpAfter = isOfficialRanked ? (me?.lp_after ?? null) : null;
@@ -516,10 +620,77 @@ export function FinalStandings({
             );
           })}
         </div>
+
+        {/* Friendly Online Room ONLY: Ephemeral Session Highlight Awards */}
+        {isFriendlyOnline && friendlySessionAwards.length > 0 && (
+          <div className="rounded-3xl bg-slate-900/90 border border-amber-400/40 p-3.5 space-y-2.5 shadow-lg shadow-black/40">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-black text-amber-300">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>오늘 이 방의 어워즈</span>
+              </div>
+              <span className="text-[10px] font-semibold text-slate-400">친선전 일회성 기록</span>
+            </div>
+
+            <div
+              className={`grid gap-2 ${
+                friendlySessionAwards.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+              }`}
+            >
+              {friendlySessionAwards.map((award) => {
+                const st = getAwardStyle(award.awardId);
+                const AwardIcon = st.icon;
+                return (
+                  <div
+                    key={`${award.awardId}-${award.playerId}`}
+                    className={`rounded-2xl border p-2.5 flex flex-col justify-between gap-1.5 ${st.cardClass}`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${st.badgeClass}`}
+                      >
+                        <AwardIcon className="w-3.5 h-3.5" />
+                      </span>
+                      <span className={`text-[11px] font-black truncate ${st.titleClass}`}>
+                        {award.title}
+                      </span>
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span className="text-xs sm:text-sm font-black text-slate-50 truncate">
+                          {award.nickname}
+                        </span>
+                        {award.isBot && (
+                          <span className="text-[8.5px] font-extrabold px-1 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 shrink-0">
+                            AI
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-300 truncate mt-0.5">{award.detail}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Pinned Bottom Action Buttons (Always above Safe-Zone pb-16) */}
       <div className="shrink-0 pt-2.5 space-y-2">
+        {/* Friendly Online Room ONLY: KakaoTalk / SNS Share Card Generator */}
+        {isFriendlyOnline && (
+          <button
+            type="button"
+            onClick={() => setIsShareCardOpen(true)}
+            className="w-full min-h-[46px] py-2.5 rounded-2xl font-black text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 via-amber-400 to-emerald-400 hover:from-amber-400 hover:to-emerald-300 text-slate-950 shadow-lg shadow-amber-950/50 active:scale-[0.99] touch-manipulation transition"
+          >
+            <Share2 className="w-4 h-4 shrink-0" />
+            <span>단톡방 공유 카드 만들기</span>
+          </button>
+        )}
+
         {isHost && !room.is_ranked && (
           <button
             type="button"
@@ -541,6 +712,17 @@ export function FinalStandings({
           로비로 돌아가기
         </button>
       </div>
+
+      {/* Friendly Online Room ONLY: Pure HTML5 Canvas Share Card Modal */}
+      {isFriendlyOnline && (
+        <FriendlyShareCardModal
+          isOpen={isShareCardOpen}
+          room={room}
+          rankedPlayers={ranked}
+          awards={friendlySessionAwards}
+          onClose={() => setIsShareCardOpen(false)}
+        />
+      )}
     </div>
   );
 }

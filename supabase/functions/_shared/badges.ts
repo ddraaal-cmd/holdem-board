@@ -51,6 +51,7 @@ export interface HandBadgeEvent {
   hand_quads?: number;
   royal_blood?: number;
   bust_kills?: number;
+  pots_won?: number;
 }
 
 export interface RankedHandBadgeEvaluationInput {
@@ -58,6 +59,8 @@ export interface RankedHandBadgeEvaluationInput {
   settlementType: 'fold_win' | 'showdown';
   communityCards: readonly string[];
   allInBeforeRiver: boolean;
+  /** True ONLY for friendly online rooms (`is_ranked = false`) to include bots/guests in ephemeral session awards */
+  includeBots?: boolean;
   players: readonly {
     id: string;
     user_id: string | null;
@@ -97,6 +100,7 @@ export function evaluateRankedHandBadgeEvents(
     settlementType,
     communityCards,
     allInBeforeRiver,
+    includeBots = false,
     players,
     holeCardsByPlayerId,
     evaluatedHandsByPlayerId,
@@ -112,7 +116,8 @@ export function evaluateRankedHandBadgeEvents(
 
   const ensureEvent = (playerId: string): HandBadgeEvent | null => {
     const p = playerById.get(playerId);
-    if (!p || p.is_bot || !p.user_id) return null;
+    if (!p) return null;
+    if (!includeBots && (p.is_bot || !p.user_id)) return null;
     let evt = eventsByPlayerId.get(playerId);
     if (!evt) {
       evt = { playerId };
@@ -161,10 +166,18 @@ export function evaluateRankedHandBadgeEvents(
     }
   }
 
-  // Collect all pot winners (payouts > 0)
+  // Collect all pot winners (payouts > 0) & record pots_won for friendly fallback award
   const winnerIds = new Set<string>();
   for (const [pid, amt] of Object.entries(payouts)) {
-    if (amt > 0) winnerIds.add(pid);
+    if (amt > 0) {
+      winnerIds.add(pid);
+      if (includeBots) {
+        const winEvt = ensureEvent(pid);
+        if (winEvt) {
+          winEvt.pots_won = 1;
+        }
+      }
+    }
   }
 
   if (settlementType === 'fold_win') {
