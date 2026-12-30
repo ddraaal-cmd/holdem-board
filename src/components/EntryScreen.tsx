@@ -7,7 +7,9 @@ import {
   Coins,
   Eye,
   HelpCircle,
+  Link2,
   LogIn,
+  LogOut,
   Pencil,
   PlusCircle,
   RotateCcw,
@@ -25,6 +27,7 @@ import {
 import { APP_NAME, APP_NAME_EN, APP_SUBTITLE, MODE_LABELS } from '../constants/branding';
 import type {
   ActiveRankedRoomInfo,
+  AuthAccountState,
   GameMode,
   MyRankedStanding,
   PlayerProfile,
@@ -35,6 +38,8 @@ import type {
 import type { RankedQueueViewState } from '../hooks/useHoldemRoom';
 import type { JoinRoomExpectedMode } from '../lib/roomAccess';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { formatProviderLabel } from '../utils/authHelper';
+import type { AccountLinkModalMode } from './AccountLinkModal';
 import { BadgeCollectionModal } from './BadgeCollectionModal';
 import { BadgeMiniPill } from './BadgeMiniPill';
 import { LeaderboardModal } from './LeaderboardModal';
@@ -47,6 +52,7 @@ import { TierGuideModal, TierProgressBar } from './TierGuideModal';
 interface EntryScreenProps {
   initialRoomCode: string;
   initialJoinMode?: JoinRoomExpectedMode;
+  authState: AuthAccountState;
   myProfile: PlayerProfile | null;
   myBadges: UserBadge[];
   myBadgeProgress: UserBadgeProgress[];
@@ -67,6 +73,8 @@ interface EntryScreenProps {
   onJoinRankedQueue: (nickname: string) => Promise<void>;
   onCancelRankedQueue: () => Promise<void>;
   onRejoinActiveRankedRoom: () => Promise<void>;
+  onOpenAccountLink: (mode?: AccountLinkModalMode) => void;
+  onSignOut: () => Promise<void>;
   onClearError: () => void;
 }
 
@@ -83,6 +91,7 @@ const sanitizeRoomCode = (raw: string) =>
 export function EntryScreen({
   initialRoomCode,
   initialJoinMode = 'friendly',
+  authState,
   myProfile,
   myBadges,
   myBadgeProgress,
@@ -99,6 +108,8 @@ export function EntryScreen({
   onJoinRankedQueue,
   onCancelRankedQueue,
   onRejoinActiveRankedRoom,
+  onOpenAccountLink,
+  onSignOut,
   onClearError,
 }: EntryScreenProps) {
   const [friendlyTab, setFriendlyTab] = useState<'create' | 'join'>(
@@ -326,6 +337,52 @@ export function EntryScreen({
           </div>
           <TierProgressBar lp={myProfile?.lp ?? 1000} />
         </div>
+
+        {/* Account Status Strip: Guest Link CTA OR Verified Permanent Member Badge + Safe Sign-Out */}
+        {isSupabaseConfigured && (
+          authState.isGuest ? (
+            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-800/70">
+              <button
+                type="button"
+                onClick={() => onOpenAccountLink('link')}
+                className="flex-1 min-h-[32px] px-2.5 py-1 rounded-xl bg-amber-400/12 hover:bg-amber-400/20 border border-amber-400/40 text-[10.5px] font-extrabold text-amber-200 flex items-center justify-center gap-1.5 active:scale-[0.99] touch-manipulation transition"
+              >
+                <Link2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span className="truncate">임시 게스트 · 연동하고 #태그 없애기</span>
+              </button>
+              {!myProfile && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAccountLink('signin')}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl bg-slate-950/85 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-slate-300 whitespace-nowrap active:scale-[0.98] touch-manipulation transition shrink-0"
+                >
+                  기존 기록 불러오기
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/70">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-400/45 text-[10.5px] font-extrabold text-emerald-200">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span>고정 멤버 · {formatProviderLabel(authState.linkedProvider)}</span>
+              </span>
+              <button
+                type="button"
+                disabled={isBusy || hasActiveRankedLock}
+                onClick={() => {
+                  if (window.confirm('로그아웃하시겠습니까? 다시 소셜 로그인하면 기록을 그대로 이어서 플레이할 수 있습니다.')) {
+                    void onSignOut();
+                  }
+                }}
+                title={hasActiveRankedLock ? '진행 중인 랭크 게임이 끝난 뒤 로그아웃할 수 있습니다' : '로그아웃'}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-950/85 hover:bg-slate-800 border border-slate-700/90 text-[10.5px] font-bold text-slate-300 hover:text-slate-100 disabled:opacity-40 active:scale-[0.98] touch-manipulation transition shrink-0"
+              >
+                <LogOut className="w-3 h-3 shrink-0" />
+                <span>로그아웃</span>
+              </button>
+            </div>
+          )
+        )}
 
         {/* Quick Access Buttons: Top 100 Leaderboard & Official Badge Collection (18) */}
         <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800/80">
@@ -721,10 +778,11 @@ export function EntryScreen({
         )}
       </section>
 
-      {/* Nickname Setup / Edit Modal (Zero-Trust update_nickname RPC) */}
+      {/* Nickname Setup / Edit Modal (Guest #tag vs Permanent Pure Nickname) */}
       <NicknameEditModal
         isOpen={isNicknameModalOpen}
         myProfile={myProfile}
+        isGuest={authState.isGuest}
         serverClockOffsetMs={serverClockOffsetMs}
         hasActiveGame={hasActiveRankedLock || rankedQueue.isOpen}
         contextHint={nicknameContextHint}
@@ -734,6 +792,8 @@ export function EntryScreen({
           setNicknameContextHint(null);
         }}
         onSubmitNickname={onUpdateNickname}
+        onOpenExistingAccountLogin={() => onOpenAccountLink('signin')}
+        onOpenAccountLink={() => onOpenAccountLink('link')}
         onSuccess={(savedNickname) => {
           if (pendingAction) {
             const actionToRun = pendingAction;
@@ -763,12 +823,21 @@ export function EntryScreen({
       {/* Official 18-Badge Collection & Equip Overlay */}
       <BadgeCollectionModal
         isOpen={isBadgeCollectionOpen}
+        authState={authState}
         myProfile={myProfile}
         myBadges={myBadges}
         myBadgeProgress={myBadgeProgress}
         myRankedStanding={myRankedStanding}
         serverClockOffsetMs={serverClockOffsetMs}
         onEquipBadge={onEquipBadge}
+        onOpenAccountLink={() => {
+          setIsBadgeCollectionOpen(false);
+          onOpenAccountLink('link');
+        }}
+        onSignOut={async () => {
+          setIsBadgeCollectionOpen(false);
+          await onSignOut();
+        }}
         onClose={() => setIsBadgeCollectionOpen(false)}
       />
 

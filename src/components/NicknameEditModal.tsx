@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, Clock, ShieldAlert, UserPen, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Link2, ShieldAlert, UserPen, X } from 'lucide-react';
 import type { PlayerProfile, UpdateNicknameResult } from '../types/game';
 import {
   getNicknameCooldownInfo,
@@ -9,27 +9,34 @@ import {
   validateNicknameClient,
 } from '../lib/nicknamePolicy';
 import { loadLastNickname } from '../lib/storage';
+import { stripGuestTag } from '../utils/authHelper';
 
 interface NicknameEditModalProps {
   isOpen: boolean;
   myProfile: PlayerProfile | null;
+  isGuest?: boolean;
   serverClockOffsetMs: number;
   hasActiveGame: boolean;
   contextHint?: string | null;
   onClose: () => void;
   onSubmitNickname: (nickname: string) => Promise<UpdateNicknameResult>;
   onSuccess?: (nickname: string) => void;
+  onOpenExistingAccountLogin?: () => void;
+  onOpenAccountLink?: () => void;
 }
 
 export function NicknameEditModal({
   isOpen,
   myProfile,
+  isGuest = true,
   serverClockOffsetMs,
   hasActiveGame,
   contextHint,
   onClose,
   onSubmitNickname,
   onSuccess,
+  onOpenExistingAccountLogin,
+  onOpenAccountLink,
 }: NicknameEditModalProps) {
   const [inputValue, setInputValue] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -37,10 +44,11 @@ export function NicknameEditModal({
   const [serverCooldownNextAt, setServerCooldownNextAt] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // Initialize input whenever modal opens
+  // Initialize input whenever modal opens (strip `#1234` guest suffix when editing base name)
   useEffect(() => {
     if (!isOpen) return;
-    const initial = myProfile?.nickname ?? loadLastNickname().trim().slice(0, NICKNAME_MAX_LENGTH);
+    const rawInitial = myProfile?.nickname ?? loadLastNickname().trim();
+    const initial = stripGuestTag(rawInitial).slice(0, NICKNAME_MAX_LENGTH);
     setInputValue(initial);
     setErrorMsg(null);
     setServerCooldownNextAt(null);
@@ -197,7 +205,11 @@ export function NicknameEditModal({
         {!isLockedByActiveGame && !isLockedByCooldown && isFirstSetup && (
           <div className="rounded-2xl bg-slate-950/75 border border-emerald-700/45 px-3 py-2 flex items-center gap-2 text-[11px] text-emerald-200">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>최초 1회 즉시 설정 가능 · 저장 후 7일간 변경이 제한됩니다.</span>
+            <span>
+              {isGuest && !myProfile
+                ? '중복 걱정 없이 #태그와 함께 1초 만에 입장할 수 있어요.'
+                : '최초 1회 즉시 설정 가능 · 저장 후 7일간 변경이 제한됩니다.'}
+            </span>
           </div>
         )}
 
@@ -209,7 +221,8 @@ export function NicknameEditModal({
                 htmlFor="nickname-edit-input"
                 className="text-xs font-semibold text-slate-300"
               >
-                새 닉네임 ({NICKNAME_MIN_LENGTH}~{NICKNAME_MAX_LENGTH}자)
+                {myProfile ? '새 닉네임' : '사용할 닉네임'} ({NICKNAME_MIN_LENGTH}~
+                {NICKNAME_MAX_LENGTH}자)
               </label>
               <span
                 className={`text-[11px] font-mono ${
@@ -226,18 +239,25 @@ export function NicknameEditModal({
               type="text"
               value={inputValue}
               onChange={(e) => {
-                setInputValue(e.target.value);
+                setInputValue(e.target.value.replace(/#/g, ''));
                 if (errorMsg) setErrorMsg(null);
               }}
               maxLength={NICKNAME_MAX_LENGTH}
               disabled={isFormDisabled}
               autoComplete="off"
-              placeholder="테이블에서 사용할 이름 (2~12자)"
+              placeholder={isGuest ? '예: 타짜 (뒤에 #태그 자동 부여)' : '테이블에서 사용할 이름 (2~12자)'}
               className="w-full rounded-2xl bg-slate-950/90 border border-slate-700/80 px-3.5 py-3 text-base text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 disabled:opacity-45 disabled:cursor-not-allowed"
             />
-            <p className="mt-1.5 text-[11px] text-slate-400 leading-snug">
-              중복 닉네임 불가(대소문자·공백 무시) · 변경 후 7일 쿨타임 적용
-            </p>
+            {isGuest ? (
+              <p className="mt-1.5 text-[11px] text-slate-400 leading-snug">
+                게스트는 닉네임 뒤에 #태그가 붙으며, 카카오/구글 연동 시 태그가 사라지고 고유
+                닉네임을 평생 소유합니다.
+              </p>
+            ) : (
+              <p className="mt-1.5 text-[11px] text-slate-400 leading-snug">
+                중복 닉네임 불가(대소문자·공백 무시) · # 문자 불가 · 변경 후 7일 쿨타임 적용
+              </p>
+            )}
           </div>
 
           {errorMsg && (
@@ -261,10 +281,50 @@ export function NicknameEditModal({
               disabled={isFormDisabled || trimmedLength < NICKNAME_MIN_LENGTH}
               className="min-h-[46px] rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-extrabold text-sm shadow-lg shadow-amber-950/50 active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none touch-manipulation transition"
             >
-              {isSubmitting ? '저장 중...' : myProfile ? '닉네임 저장' : '설정 완료'}
+              {isSubmitting
+                ? '저장 중...'
+                : myProfile
+                  ? '닉네임 저장'
+                  : isGuest
+                    ? '게스트로 시작'
+                    : '설정 완료'}
             </button>
           </div>
         </form>
+
+        {/* Bottom Shortcut: Existing Account Recovery (initial guest) OR Social Link (existing guest) */}
+        {isGuest && !myProfile && onOpenExistingAccountLogin && (
+          <div className="pt-1 border-t border-slate-800/80 text-center">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => {
+                onClose();
+                onOpenExistingAccountLogin();
+              }}
+              className="text-[11px] font-semibold text-amber-300/90 hover:text-amber-200 underline underline-offset-4 touch-manipulation transition"
+            >
+              이미 연동한 계정이 있나요? 기존 기록 불러오기
+            </button>
+          </div>
+        )}
+
+        {isGuest && myProfile && onOpenAccountLink && (
+          <div className="pt-1 border-t border-slate-800/80 text-center">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => {
+                onClose();
+                onOpenAccountLink();
+              }}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300 hover:text-emerald-200 touch-manipulation transition"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>카카오·구글 연동하고 #태그 없애기</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -12,10 +12,12 @@ import type {
   Player,
   PlayerHoleCards,
   PlayerProfile,
+  PromoteLinkedNicknameResult,
   RankedQueueResponse,
   Room,
   RoomPlayerPublicMeta,
   SessionAward,
+  SocialProvider,
   Street,
   UpdateNicknameResult,
   UserBadge,
@@ -26,6 +28,11 @@ import {
   type JoinRoomExpectedMode,
   validateRoomModeForJoin,
 } from './roomAccess';
+import {
+  clearPendingLinkProvider,
+  isIdentityAlreadyExistsError,
+  savePendingLinkProvider,
+} from '../utils/authHelper';
 import { supabase } from './supabase';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -194,6 +201,138 @@ export async function ensurePlayerProfile(nickname: string): Promise<PlayerProfi
   }
 
   return normalizeProfile(data as PlayerProfile);
+}
+
+export async function createGuestNickname(baseName: string): Promise<UpdateNicknameResult> {
+  const client = requireClient();
+  await ensureAnonymousAuth();
+
+  const { data, error } = await client.rpc('create_guest_nickname', {
+    p_base_name: baseName,
+  });
+
+  if (error || !data || typeof data !== 'object') {
+    return {
+      ok: false,
+      error: error?.message ?? 'UNKNOWN_ERROR',
+    };
+  }
+
+  const parsed = data as Partial<UpdateNicknameResult>;
+  return {
+    ok: Boolean(parsed.ok),
+    nickname: typeof parsed.nickname === 'string' ? parsed.nickname : undefined,
+    nickname_updated_at:
+      typeof parsed.nickname_updated_at === 'string' ? parsed.nickname_updated_at : null,
+    profile: parsed.profile ? normalizeProfile(parsed.profile) : null,
+    error: typeof parsed.error === 'string' ? parsed.error : undefined,
+    next_available_at:
+      typeof parsed.next_available_at === 'string' ? parsed.next_available_at : null,
+    server_now: typeof parsed.server_now === 'string' ? parsed.server_now : null,
+  };
+}
+
+export async function promoteLinkedNickname(
+  customNickname?: string | null,
+): Promise<PromoteLinkedNicknameResult> {
+  const client = requireClient();
+
+  const { data, error } = await client.rpc('promote_linked_nickname', {
+    p_custom_nickname: customNickname ?? null,
+  });
+
+  if (error || !data || typeof data !== 'object') {
+    return {
+      ok: false,
+      status: 'error',
+      error: error?.message ?? 'UNKNOWN_ERROR',
+    };
+  }
+
+  const parsed = data as Partial<PromoteLinkedNicknameResult>;
+  const status =
+    parsed.status === 'promoted' ||
+    parsed.status === 'conflict' ||
+    parsed.status === 'already_promoted' ||
+    parsed.status === 'invalid'
+      ? parsed.status
+      : 'error';
+
+  return {
+    ok: Boolean(parsed.ok),
+    status,
+    nickname: typeof parsed.nickname === 'string' ? parsed.nickname : undefined,
+    attempted_nickname:
+      typeof parsed.attempted_nickname === 'string' ? parsed.attempted_nickname : undefined,
+    profile: parsed.profile ? normalizeProfile(parsed.profile) : null,
+    error: typeof parsed.error === 'string' ? parsed.error : undefined,
+  };
+}
+
+/**
+ * Promotes the current anonymous guest session into a permanent Kakao/Google member
+ * via Supabase `linkIdentity`, preserving the exact same `user_id`, LP, and 18 badges.
+ */
+export async function linkSocialIdentity(
+  provider: SocialProvider,
+): Promise<{ ok: boolean; identityAlreadyExists?: boolean; error?: string }> {
+  const client = requireClient();
+  await ensureAnonymousAuth();
+  savePendingLinkProvider(provider);
+
+  const { error } = await client.auth.linkIdentity({
+    provider,
+    options: {
+      redirectTo: window.location.origin,
+    },
+  });
+
+  if (error) {
+    clearPendingLinkProvider();
+    const errCode = (error as { code?: string }).code;
+    if (isIdentityAlreadyExistsError(error.message, errCode)) {
+      return { ok: false, identityAlreadyExists: true };
+    }
+    return {
+      ok: false,
+      error: error.message || '소셜 계정 연동에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Signs directly into an existing linked Kakao/Google account via OAuth.
+ */
+export async function signInWithSocialOAuth(
+  provider: SocialProvider,
+): Promise<{ ok: boolean; error?: string }> {
+  const client = requireClient();
+  clearPendingLinkProvider();
+
+  const { error } = await client.auth.signInWithOAuth({
+    provider,
+    options: {
+      redirectTo: window.location.origin,
+    },
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || '소셜 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+    };
+  }
+
+  return { ok: true };
+}
+
+export async function signOutSocialAccount(): Promise<void> {
+  const client = requireClient();
+  clearPendingLinkProvider();
+  const { error } = await client.auth.signOut();
+  if (error) throw error;
 }
 
 export async function updateNickname(nickname: string): Promise<UpdateNicknameResult> {
@@ -1160,6 +1299,11 @@ function mapRpcError(message?: string): string {
     return '게임 진행 중이거나 매칭 대기 중에는 닉네임을 변경할 수 없습니다.';
   if (message.includes('COOLDOWN_ACTIVE'))
     return '닉네임은 7일에 한 번만 변경할 수 있습니다.';
+  if (message.includes('HASH_NOT_ALLOWED')) return '닉네임에는 # 문자를 사용할 수 없습니다.';
+  if (message.includes('FORBIDDEN_NICKNAME'))
+    return '사용할 수 없는 단어가 포함되어 있습니다. 다른 닉네임을 입력해 주세요.';
+  if (message.includes('SOCIAL_LINK_REQUIRED'))
+    return '카카오 또는 구글 연동 완료 후 고유 닉네임을 소유할 수 있습니다.';
   if (message.includes('INVALID_NICKNAME')) return '닉네임은 2~12자로 입력해 주세요.';
   if (message.includes('VERSION_CONFLICT'))
     return '다른 플레이어의 액션과 겹쳤습니다. 최신 상태로 동기화합니다.';

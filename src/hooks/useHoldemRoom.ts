@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import type {
   ActionType,
   ActiveRankedRoomInfo,
@@ -8,8 +9,10 @@ import type {
   Player,
   PlayerHoleCards,
   PlayerProfile,
+  PromoteLinkedNicknameResult,
   Room,
   RoomPlayerPublicMeta,
+  SocialProvider,
   UpdateNicknameResult,
   UserBadge,
   UserBadgeProgress,
@@ -31,6 +34,7 @@ import {
   addBotToRoom,
   autoStartNextHand,
   commitGameState,
+  createGuestNickname,
   createRoom,
   dealCommunityCards,
   dealOnlineHand,
@@ -55,21 +59,31 @@ import {
   leaveOnlineRoom,
   leaveRankedQueue,
   leaveWaitingRoom,
+  linkSocialIdentity,
+  promoteLinkedNickname,
   rejoinRankedRoom,
   removeBotFromRoom,
   returnFriendlyRoomToWaiting,
   setPlayerSitOut,
+  signInWithSocialOAuth,
+  signOutSocialAccount,
   triggerTurnTimeout,
   updateNickname,
 } from '../lib/roomService';
 import {
   clearStoredSession,
-  loadLastNickname,
   loadStoredSession,
   saveLastNickname,
   saveStoredSession,
 } from '../lib/storage';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  clearPendingLinkProvider,
+  deriveAuthAccountState,
+  extractOAuthCallbackError,
+  popPendingLinkProvider,
+  stripGuestTag,
+} from '../utils/authHelper';
 
 const RUNOUT_STEP_DELAY_MS = 1200;
 const FALLBACK_OFFSET_MS = 1400;
@@ -142,11 +156,23 @@ export function useHoldemRoom() {
   const [syncTick, setSyncTick] = useState(0);
   const [realtimeReconnectNonce, setRealtimeReconnectNonce] = useState(0);
   const [queueReconnectNonce, setQueueReconnectNonce] = useState(0);
+  const [authUser, setAuthUser] = useState<User | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
+  const [authToast, setAuthToast] = useState<string | null>(null);
+  const [linkConflict, setLinkConflict] = useState<{ attemptedNickname: string } | null>(null);
+  const [existingAccountPrompt, setExistingAccountPrompt] = useState<{
+    provider: SocialProvider | null;
+  } | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isRealtimeConnected, setIsRealtimeConnected] = useState(false);
+
+  const authState = useMemo(
+    () => deriveAuthAccountState(authUser, myProfile),
+    [authUser, myProfile],
+  );
+  const promotedAttemptKeyRef = useRef<string | null>(null);
 
   const roomRef = useRef<Room | null>(null);
   const playersRef = useRef<Player[]>([]);
@@ -282,9 +308,46 @@ export function useHoldemRoom() {
     [refreshActiveRankedRoom],
   );
 
-  // 1-second auto-reconnect on mount (localStorage + persisted Supabase Anonymous Auth session)
+  // Auto-dismiss celebratory auth toast after 6 seconds
+  useEffect(() => {
+    if (!authToast) return;
+    const timer = window.setTimeout(() => setAuthToast(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [authToast]);
+
+  // 1-second auto-reconnect + OAuth linkIdentity / signInWithOAuth callback bootstrap
   useEffect(() => {
     let active = true;
+
+    async function loadUserData(targetUser: User | null) {
+      if (!active) return;
+      setAuthUser(targetUser);
+      const currentUid = targetUser?.id ?? null;
+      setUserId(currentUid);
+      userIdRef.current = currentUid;
+
+      if (!currentUid) {
+        setMyProfile(null);
+        setMyBadges([]);
+        setMyBadgeProgress([]);
+        setMyRankedStanding(null);
+        setActiveRankedRoom(null);
+        return;
+      }
+
+      const [existingProfile, badges, progress, standing] = await Promise.all([
+        fetchMyProfile(currentUid),
+        fetchMyBadges(currentUid),
+        fetchMyBadgeProgress(currentUid),
+        fetchMyRankedStanding(),
+      ]);
+
+      if (!active) return;
+      setMyProfile(existingProfile);
+      setMyBadges(badges);
+      setMyBadgeProgress(progress);
+      setMyRankedStanding(standing);
+    }
 
     async function bootstrap() {
       if (!isSupabaseConfigured || !supabase) {
@@ -293,9 +356,45 @@ export function useHoldemRoom() {
       }
 
       try {
-        const { data } = await supabase.auth.getSession();
-        const currentUid = data.session?.user?.id ?? null;
-        if (active && currentUid) setUserId(currentUid);
+        // 1. Inspect OAuth callback URL errors FIRST (e.g. `identity_already_exists` after linkIdentity)
+        const oauthErr = extractOAuthCallbackError(window.location.search, window.location.hash);
+        if (oauthErr) {
+          const pendingProvider = popPendingLinkProvider();
+          window.history.replaceState({}, '', window.location.pathname);
+          if (active) {
+            if (oauthErr.isIdentityAlreadyExists) {
+              setExistingAccountPrompt({ provider: pendingProvider });
+            } else if (!oauthErr.error.toLowerCase().includes('access_denied')) {
+              setError('소셜 계정 연동에 실패했습니다. 다시 시도해 주세요.');
+            }
+          }
+        }
+
+        // 2. Restore session & fetch authoritative Auth user (fresh `is_anonymous` & `identities`)
+        const { data: sessionData } = await supabase.auth.getSession();
+        let resolvedUser: User | null = sessionData.session?.user ?? null;
+
+        if (resolvedUser) {
+          const { data: freshUserData } = await supabase.auth.getUser();
+          if (freshUserData.user) {
+            resolvedUser = freshUserData.user;
+          }
+        }
+
+        // Strip transient PKCE ?code= / ?state= query params cleanly after session exchange
+        if (window.location.search) {
+          const params = new URLSearchParams(window.location.search);
+          if (params.has('code') || params.has('state')) {
+            params.delete('code');
+            params.delete('state');
+            const nextQs = params.toString();
+            window.history.replaceState(
+              {},
+              '',
+              nextQs ? `${window.location.pathname}?${nextQs}` : window.location.pathname,
+            );
+          }
+        }
 
         // Sync server clock offset in background for accurate turn countdown
         void fetchServerClockOffsetMs()
@@ -304,34 +403,9 @@ export function useHoldemRoom() {
           })
           .catch(() => {});
 
-        // Load or initialize 1,000 LP rank profile, badges & standing if user already signed in
-        if (currentUid) {
-          const [existingProfile, badges, progress, standing] = await Promise.all([
-            fetchMyProfile(currentUid),
-            fetchMyBadges(currentUid),
-            fetchMyBadgeProgress(currentUid),
-            fetchMyRankedStanding(),
-          ]);
-          if (active) {
-            setMyBadges(badges);
-            setMyBadgeProgress(progress);
-            setMyRankedStanding(standing);
-          }
-          if (active && existingProfile) {
-            setMyProfile(existingProfile);
-          } else {
-            const lastNick = loadLastNickname().trim();
-            if (lastNick) {
-              try {
-                const ensured = await ensurePlayerProfile(lastNick);
-                if (active) setMyProfile(ensured);
-              } catch {
-                // ignore if migration not applied yet
-              }
-            }
-          }
-        }
+        await loadUserData(resolvedUser);
 
+        const currentUid = resolvedUser?.id ?? null;
         const stored = loadStoredSession();
         let reconnected = false;
         if (stored && currentUid && stored.userId === currentUid) {
@@ -362,10 +436,80 @@ export function useHoldemRoom() {
     }
 
     bootstrap();
+
+    const authSub = supabase?.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (event === 'SIGNED_OUT') {
+        void loadUserData(null);
+      } else if (
+        (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'TOKEN_REFRESHED') &&
+        session?.user
+      ) {
+        setAuthUser(session.user);
+        setUserId(session.user.id);
+        userIdRef.current = session.user.id;
+        if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
+          void loadUserData(session.user);
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      authSub?.data.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Automatic `#tag` removal & permanent pure nickname promotion right after Kakao/Google linkIdentity
+  useEffect(() => {
+    if (isBootstrapping || !authUser || authState.isGuest || !myProfile || !authState.hasGuestTag) {
+      return;
+    }
+
+    const attemptKey = `${authUser.id}:${myProfile.nickname}`;
+    if (promotedAttemptKeyRef.current === attemptKey) return;
+    promotedAttemptKeyRef.current = attemptKey;
+
+    let active = true;
+    void promoteLinkedNickname(null)
+      .then((res) => {
+        if (!active) return;
+        clearPendingLinkProvider();
+
+        if (res.status === 'promoted' && res.nickname) {
+          if (res.profile) setMyProfile(res.profile);
+          saveLastNickname(res.nickname);
+          setLinkConflict(null);
+          setAuthToast(
+            `연동 완료! 이제 '${res.nickname}' 닉네임과 훈장을 평생 소유합니다.`,
+          );
+          void refreshMyProfile();
+        } else if (res.status === 'conflict') {
+          setLinkConflict({
+            attemptedNickname: res.attempted_nickname || stripGuestTag(myProfile.nickname),
+          });
+        } else if (res.status === 'already_promoted' && res.profile) {
+          setMyProfile(res.profile);
+        }
+      })
+      .catch((err) => {
+        console.error('Auto nickname promotion error:', err);
+        if (promotedAttemptKeyRef.current === attemptKey) {
+          promotedAttemptKeyRef.current = null;
+        }
+      });
+
     return () => {
       active = false;
     };
-  }, []);
+  }, [
+    isBootstrapping,
+    authUser,
+    authState.isGuest,
+    authState.hasGuestTag,
+    myProfile,
+    refreshMyProfile,
+  ]);
 
   // Re-check active ranked room & refresh LP/stats profile whenever user returns to Lobby
   useEffect(() => {
@@ -958,7 +1102,34 @@ export function useHoldemRoom() {
       if (!isSupabaseConfigured) {
         return { ok: false, error: 'AUTH_REQUIRED' };
       }
-      const res = await updateNickname(newNickname);
+
+      // 1. Initial anonymous guest setup -> 0% duplicate friction via `create_guest_nickname` (`name#1234`)
+      let res: UpdateNicknameResult;
+      if (authState.isGuest && !myProfile) {
+        res = await createGuestNickname(newNickname);
+      } else if (!authState.isGuest && (!myProfile || authState.hasGuestTag)) {
+        // 2. Permanent linked member setting pure unique name for first time or stripping #tag
+        const promoted = await promoteLinkedNickname(newNickname);
+        if (promoted.ok) {
+          res = {
+            ok: true,
+            nickname: promoted.nickname,
+            profile: promoted.profile ?? null,
+          };
+        } else {
+          res = {
+            ok: false,
+            error:
+              promoted.status === 'conflict'
+                ? 'DUPLICATE_NICKNAME'
+                : promoted.error ?? 'INVALID_NICKNAME',
+          };
+        }
+      } else {
+        // 3. Existing profile rename -> preserves 7-day cooldown & active-game guards
+        res = await updateNickname(newNickname);
+      }
+
       if (res.ok) {
         const cleanNick = res.nickname ?? newNickname.trim();
         saveLastNickname(cleanNick);
@@ -966,14 +1137,17 @@ export function useHoldemRoom() {
           setMyProfile(res.profile);
           setUserId(res.profile.user_id);
           userIdRef.current = res.profile.user_id;
-        } else if (supabase) {
+        }
+        if (supabase) {
           const { data } = await supabase.auth.getSession();
-          const uid = data.session?.user?.id ?? null;
-          if (uid) {
-            setUserId(uid);
-            userIdRef.current = uid;
-            const latest = await fetchMyProfile(uid);
-            if (latest) setMyProfile(latest);
+          if (data.session?.user) {
+            setAuthUser(data.session.user);
+            setUserId(data.session.user.id);
+            userIdRef.current = data.session.user.id;
+            if (!res.profile) {
+              const latest = await fetchMyProfile(data.session.user.id);
+              if (latest) setMyProfile(latest);
+            }
           }
         }
       } else if (res.error === 'COOLDOWN_ACTIVE' && userIdRef.current) {
@@ -981,8 +1155,92 @@ export function useHoldemRoom() {
       }
       return res;
     },
+    [authState.isGuest, authState.hasGuestTag, myProfile, refreshMyProfile],
+  );
+
+  const handleResolveLinkConflict = useCallback(
+    async (customNickname: string): Promise<PromoteLinkedNicknameResult> => {
+      const res = await promoteLinkedNickname(customNickname);
+      if (res.ok && res.nickname) {
+        if (res.profile) setMyProfile(res.profile);
+        saveLastNickname(res.nickname);
+        setLinkConflict(null);
+        setAuthToast(
+          `연동 완료! 이제 '${res.nickname}' 닉네임과 훈장을 평생 소유합니다.`,
+        );
+        void refreshMyProfile();
+      }
+      return res;
+    },
     [refreshMyProfile],
   );
+
+  const handleLinkSocialAccount = useCallback(
+    async (provider: SocialProvider): Promise<{ ok: boolean; error?: string }> => {
+      if (!isSupabaseConfigured) {
+        return { ok: false, error: 'Supabase가 설정되지 않았습니다.' };
+      }
+      setError(null);
+      const res = await linkSocialIdentity(provider);
+      if (res.identityAlreadyExists) {
+        setExistingAccountPrompt({ provider });
+        return { ok: false };
+      }
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+      return { ok: true };
+    },
+    [],
+  );
+
+  const handleSignInWithSocial = useCallback(
+    async (provider: SocialProvider): Promise<{ ok: boolean; error?: string }> => {
+      if (!isSupabaseConfigured) {
+        return { ok: false, error: 'Supabase가 설정되지 않았습니다.' };
+      }
+      setError(null);
+      setExistingAccountPrompt(null);
+      clearStoredSession();
+      const res = await signInWithSocialOAuth(provider);
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+      return { ok: true };
+    },
+    [],
+  );
+
+  const handleSignOut = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    setError(null);
+    setIsBusy(true);
+    try {
+      clearStoredSession();
+      await signOutSocialAccount();
+      promotedAttemptKeyRef.current = null;
+      setRoom(null);
+      setPlayers([]);
+      setHoleCardsByPlayerId({});
+      setCurrentSettlement(null);
+      setSettlementLoadedKey(null);
+      setAuthUser(null);
+      setUserId(null);
+      userIdRef.current = null;
+      setMyProfile(null);
+      setMyBadges([]);
+      setMyBadgeProgress([]);
+      setMyRankedStanding(null);
+      setActiveRankedRoom(null);
+      setLinkConflict(null);
+      setExistingAccountPrompt(null);
+      setAuthToast('안전하게 로그아웃되었습니다.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '로그아웃에 실패했습니다.');
+    } finally {
+      setIsBusy(false);
+    }
+  }, []);
 
   const handleEquipBadge = useCallback(
     async (badgeId: string | null): Promise<{ ok: boolean; error?: string }> => {
@@ -1535,6 +1793,17 @@ export function useHoldemRoom() {
     rankedQueue,
     serverClockOffsetMs,
     isSettlingOnline,
+    authState,
+    authToast,
+    clearAuthToast: () => setAuthToast(null),
+    linkConflict,
+    resolveLinkConflict: handleResolveLinkConflict,
+    dismissLinkConflict: () => setLinkConflict(null),
+    existingAccountPrompt,
+    dismissExistingAccountPrompt: () => setExistingAccountPrompt(null),
+    linkSocialAccount: handleLinkSocialAccount,
+    signInWithSocial: handleSignInWithSocial,
+    signOut: handleSignOut,
     userId,
     me,
     isHost,

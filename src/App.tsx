@@ -1,6 +1,12 @@
-import { useMemo } from 'react';
-import { Spade } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { PartyPopper, Spade, X } from 'lucide-react';
 import { APP_NAME } from './constants/branding';
+import {
+  AccountLinkModal,
+  type AccountLinkModalMode,
+  ExistingAccountConfirmModal,
+  LinkedNicknameConflictModal,
+} from './components/AccountLinkModal';
 import { EntryScreen } from './components/EntryScreen';
 import { FinalStandings } from './components/FinalStandings';
 import { PokerTable } from './components/PokerTable';
@@ -22,6 +28,16 @@ export function App() {
     rankedQueue,
     serverClockOffsetMs,
     isSettlingOnline,
+    authState,
+    authToast,
+    clearAuthToast,
+    linkConflict,
+    resolveLinkConflict,
+    existingAccountPrompt,
+    dismissExistingAccountPrompt,
+    linkSocialAccount,
+    signInWithSocial,
+    signOut,
     me,
     isHost,
     isBootstrapping,
@@ -50,6 +66,15 @@ export function App() {
     refreshRoom,
   } = useHoldemRoom();
 
+  const [accountLinkModal, setAccountLinkModal] = useState<{
+    isOpen: boolean;
+    mode: AccountLinkModalMode;
+  }>({ isOpen: false, mode: 'link' });
+
+  const openAccountLinkModal = (mode: AccountLinkModalMode = 'link') => {
+    setAccountLinkModal({ isOpen: true, mode });
+  };
+
   const initialInvite = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     const code = (params.get('room') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
@@ -72,91 +97,158 @@ export function App() {
     );
   }
 
+  const globalAuthOverlays = (
+    <>
+      {/* Celebratory Auth / Promotion Toast */}
+      {authToast && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-1.5rem)] max-w-md pointer-events-auto">
+          <div className="rounded-2xl bg-gradient-to-r from-emerald-950/95 via-slate-900/95 to-amber-950/95 border border-amber-400/65 px-3.5 py-2.5 shadow-2xl shadow-black/80 flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <PartyPopper className="w-4 h-4 text-amber-300 shrink-0" />
+              <span className="text-xs font-extrabold text-amber-100 leading-snug">
+                {authToast}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={clearAuthToast}
+              aria-label="알림 닫기"
+              className="p-1 rounded-lg text-slate-400 hover:text-slate-100 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Common Kakao / Google Social Link & Existing Recovery Modal */}
+      <AccountLinkModal
+        isOpen={accountLinkModal.isOpen}
+        mode={accountLinkModal.mode}
+        onLinkSocial={linkSocialAccount}
+        onSignInSocial={signInWithSocial}
+        onClose={() => setAccountLinkModal((prev) => ({ ...prev, isOpen: false }))}
+      />
+
+      {/* Existing Account Collision (`identity_already_exists`) Confirmation Modal */}
+      <ExistingAccountConfirmModal
+        isOpen={Boolean(existingAccountPrompt)}
+        provider={existingAccountPrompt?.provider ?? null}
+        onConfirmSwitch={signInWithSocial}
+        onClose={dismissExistingAccountPrompt}
+      />
+
+      {/* Post-Link Celebratory Pure Nickname Conflict Modal */}
+      <LinkedNicknameConflictModal
+        isOpen={Boolean(linkConflict)}
+        attemptedNickname={linkConflict?.attemptedNickname ?? ''}
+        onResolve={resolveLinkConflict}
+      />
+    </>
+  );
+
   if (!room) {
     return (
-      <EntryScreen
-        initialRoomCode={initialInvite.code}
-        initialJoinMode={initialInvite.mode}
-        myProfile={myProfile}
-        myBadges={myBadges}
-        myBadgeProgress={myBadgeProgress}
-        myRankedStanding={myRankedStanding}
-        activeRankedRoom={activeRankedRoom}
-        rankedQueue={rankedQueue}
-        serverClockOffsetMs={serverClockOffsetMs}
-        isBusy={isBusy}
-        error={error}
-        onUpdateNickname={updateNickname}
-        onEquipBadge={equipBadge}
-        onCreateRoom={createRoom}
-        onJoinRoom={joinRoom}
-        onJoinRankedQueue={joinRankedQueue}
-        onCancelRankedQueue={cancelRankedQueue}
-        onRejoinActiveRankedRoom={rejoinActiveRankedRoom}
-        onClearError={clearError}
-      />
+      <>
+        <EntryScreen
+          initialRoomCode={initialInvite.code}
+          initialJoinMode={initialInvite.mode}
+          authState={authState}
+          myProfile={myProfile}
+          myBadges={myBadges}
+          myBadgeProgress={myBadgeProgress}
+          myRankedStanding={myRankedStanding}
+          activeRankedRoom={activeRankedRoom}
+          rankedQueue={rankedQueue}
+          serverClockOffsetMs={serverClockOffsetMs}
+          isBusy={isBusy}
+          error={error}
+          onUpdateNickname={updateNickname}
+          onEquipBadge={equipBadge}
+          onCreateRoom={createRoom}
+          onJoinRoom={joinRoom}
+          onJoinRankedQueue={joinRankedQueue}
+          onCancelRankedQueue={cancelRankedQueue}
+          onRejoinActiveRankedRoom={rejoinActiveRankedRoom}
+          onOpenAccountLink={openAccountLinkModal}
+          onSignOut={signOut}
+          onClearError={clearError}
+        />
+        {globalAuthOverlays}
+      </>
     );
   }
 
   if (room.status === 'waiting') {
     return (
-      <WaitingLobby
-        room={room}
-        players={players}
-        me={me}
-        isHost={isHost}
-        isBusy={isBusy}
-        error={error}
-        onAddBot={addBot}
-        onRemoveBot={removeBot}
-        onStartGame={startGame}
-        onLeaveRoom={leaveRoom}
-      />
+      <>
+        <WaitingLobby
+          room={room}
+          players={players}
+          me={me}
+          isHost={isHost}
+          isBusy={isBusy}
+          error={error}
+          onAddBot={addBot}
+          onRemoveBot={removeBot}
+          onStartGame={startGame}
+          onLeaveRoom={leaveRoom}
+        />
+        {globalAuthOverlays}
+      </>
     );
   }
 
   if (room.status === 'finished') {
     return (
-      <FinalStandings
-        room={room}
-        players={players}
-        lastSettlement={currentSettlement}
-        myProfile={myProfile}
-        me={me}
-        isHost={isHost}
-        isBusy={isBusy}
-        error={error}
-        onEquipBadge={equipBadge}
-        onReturnToWaitingRoom={returnToWaitingRoom}
-        onRestartGame={startGame}
-        onLeaveRoom={leaveRoom}
-      />
+      <>
+        <FinalStandings
+          room={room}
+          players={players}
+          lastSettlement={currentSettlement}
+          myProfile={myProfile}
+          isGuest={authState.isGuest}
+          me={me}
+          isHost={isHost}
+          isBusy={isBusy}
+          error={error}
+          onEquipBadge={equipBadge}
+          onOpenAccountLink={() => openAccountLinkModal('link')}
+          onReturnToWaitingRoom={returnToWaitingRoom}
+          onRestartGame={startGame}
+          onLeaveRoom={leaveRoom}
+        />
+        {globalAuthOverlays}
+      </>
     );
   }
 
   return (
-    <PokerTable
-      room={room}
-      players={players}
-      holeCardsByPlayerId={holeCardsByPlayerId}
-      currentSettlement={currentSettlement}
-      roomPlayerMetaByUserId={roomPlayerMetaByUserId}
-      serverClockOffsetMs={serverClockOffsetMs}
-      isSettlingOnline={isSettlingOnline}
-      me={me}
-      isHost={isHost}
-      isBusy={isBusy}
-      isRealtimeConnected={isRealtimeConnected}
-      error={error}
-      onAction={performAction}
-      onResolveShowdown={resolveShowdown}
-      onStartNextHand={startNextHand}
-      onAutoStartNextHand={autoStartNextHand}
-      onTriggerTurnTimeout={triggerTurnTimeout}
-      onToggleSitOut={toggleSitOut}
-      onRefresh={refreshRoom}
-      onLeaveRoom={leaveRoom}
-    />
+    <>
+      <PokerTable
+        room={room}
+        players={players}
+        holeCardsByPlayerId={holeCardsByPlayerId}
+        currentSettlement={currentSettlement}
+        roomPlayerMetaByUserId={roomPlayerMetaByUserId}
+        serverClockOffsetMs={serverClockOffsetMs}
+        isSettlingOnline={isSettlingOnline}
+        me={me}
+        isHost={isHost}
+        isBusy={isBusy}
+        isRealtimeConnected={isRealtimeConnected}
+        error={error}
+        onAction={performAction}
+        onResolveShowdown={resolveShowdown}
+        onStartNextHand={startNextHand}
+        onAutoStartNextHand={autoStartNextHand}
+        onTriggerTurnTimeout={triggerTurnTimeout}
+        onToggleSitOut={toggleSitOut}
+        onRefresh={refreshRoom}
+        onLeaveRoom={leaveRoom}
+      />
+      {globalAuthOverlays}
+    </>
   );
 }
 

@@ -6,6 +6,7 @@ import {
   Flame,
   Ghost,
   HeartCrack,
+  Link2,
   LogOut,
   RotateCcw,
   Share2,
@@ -44,11 +45,13 @@ interface FinalStandingsProps {
   players: Player[];
   lastSettlement: HandSettlementRecord | null;
   myProfile: PlayerProfile | null;
+  isGuest?: boolean;
   me: Player | null;
   isHost: boolean;
   isBusy: boolean;
   error?: string | null;
   onEquipBadge: (badgeId: string | null) => Promise<{ ok: boolean; error?: string }>;
+  onOpenAccountLink?: () => void;
   onReturnToWaitingRoom: () => Promise<void>;
   onRestartGame: () => Promise<void>;
   onLeaveRoom: () => Promise<void>;
@@ -139,11 +142,13 @@ export function FinalStandings({
   players,
   lastSettlement,
   myProfile,
+  isGuest = false,
   me,
   isHost,
   isBusy,
   error,
   onEquipBadge,
+  onOpenAccountLink,
   onReturnToWaitingRoom,
   onRestartGame,
   onLeaveRoom,
@@ -805,6 +810,25 @@ export function FinalStandings({
 
       {/* Pinned Bottom Action Buttons (Always above Safe-Zone pb-16) */}
       <div className="shrink-0 pt-2.5 space-y-2">
+        {/* Official Ranked Guest ONLY: Non-intrusive 1-line Social Save Prompt */}
+        {isOfficialRanked && isGuest && onOpenAccountLink && (
+          <div className="rounded-2xl bg-gradient-to-r from-amber-950/75 via-slate-900 to-emerald-950/70 border border-amber-400/50 px-3 py-2 flex items-center justify-between gap-2 shadow-md shadow-black/40">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Link2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span className="text-[11px] font-bold text-amber-100 leading-snug">
+                방금 쌓은 LP와 훈장, 3초 만에 저장하고 #태그도 없애보세요.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenAccountLink}
+              className="min-h-[32px] px-2.5 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10.5px] font-black whitespace-nowrap active:scale-95 touch-manipulation transition shrink-0"
+            >
+              기록 저장하기
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="rounded-xl bg-rose-950/75 border border-rose-500/45 px-3 py-2 text-xs text-rose-200">
             {error}

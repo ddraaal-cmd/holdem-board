@@ -6,10 +6,14 @@ export const NICKNAME_COOLDOWN_MS = NICKNAME_COOLDOWN_DAYS * 24 * 60 * 60 * 1000
 export type NicknameErrorCode =
   | 'AUTH_REQUIRED'
   | 'INVALID_NICKNAME'
+  | 'HASH_NOT_ALLOWED'
+  | 'FORBIDDEN_NICKNAME'
   | 'IN_ACTIVE_GAME'
   | 'COOLDOWN_ACTIVE'
   | 'DUPLICATE_NICKNAME'
   | 'SAME_NICKNAME'
+  | 'SOCIAL_LINK_REQUIRED'
+  | 'NOT_GUEST_USER'
   | 'UNKNOWN_ERROR';
 
 export interface NicknameValidationResult {
@@ -28,6 +32,32 @@ export interface NicknameCooldownInfo {
 
 const CONTROL_CHAR_REGEX = /[\u0000-\u001f\u007f]/;
 
+const BLOCKED_NICKNAME_WORDS = [
+  'admin',
+  'administrator',
+  'moderator',
+  'system',
+  'support',
+  '운영자',
+  '관리자',
+  '어드민',
+  '포켓아레나',
+  'pocketarena',
+  '시발',
+  '씨발',
+  '개새끼',
+  '병신',
+  '지랄',
+  '존나',
+  '좆',
+  '창녀',
+  '느금마',
+  'fuck',
+  'shit',
+  'bitch',
+  'asshole',
+] as const;
+
 export function validateNicknameClient(raw: string): NicknameValidationResult {
   const cleaned = raw.trim();
   if (!cleaned || cleaned.replace(/\s+/g, '').length === 0) {
@@ -35,6 +65,13 @@ export function validateNicknameClient(raw: string): NicknameValidationResult {
       valid: false,
       cleaned,
       errorMessage: '닉네임을 입력해 주세요. (공백만 입력 불가)',
+    };
+  }
+  if (cleaned.includes('#')) {
+    return {
+      valid: false,
+      cleaned,
+      errorMessage: '닉네임에는 # 문자를 사용할 수 없습니다.',
     };
   }
   if (CONTROL_CHAR_REGEX.test(cleaned)) {
@@ -49,6 +86,16 @@ export function validateNicknameClient(raw: string): NicknameValidationResult {
       valid: false,
       cleaned,
       errorMessage: `닉네임은 앞뒤 공백 제외 ${NICKNAME_MIN_LENGTH}~${NICKNAME_MAX_LENGTH}자로 입력해 주세요.`,
+    };
+  }
+
+  const lower = cleaned.toLowerCase();
+  const compact = lower.replace(/[\s_.-]+/g, '');
+  if (BLOCKED_NICKNAME_WORDS.some((w) => lower.includes(w) || compact.includes(w))) {
+    return {
+      valid: false,
+      cleaned,
+      errorMessage: '사용할 수 없는 단어가 포함되어 있습니다. 다른 닉네임을 입력해 주세요.',
     };
   }
 
@@ -153,8 +200,14 @@ export function mapNicknameErrorMessage(
       }
       return '닉네임은 7일에 한 번만 변경할 수 있습니다.';
     }
+    case 'HASH_NOT_ALLOWED':
+      return '닉네임에는 # 문자를 사용할 수 없습니다.';
+    case 'FORBIDDEN_NICKNAME':
+      return '사용할 수 없는 단어가 포함되어 있습니다. 다른 닉네임을 입력해 주세요.';
     case 'INVALID_NICKNAME':
       return `닉네임은 앞뒤 공백 제외 ${NICKNAME_MIN_LENGTH}~${NICKNAME_MAX_LENGTH}자로 입력해 주세요.`;
+    case 'SOCIAL_LINK_REQUIRED':
+      return '카카오 또는 구글 연동 완료 후 고유 닉네임을 소유할 수 있습니다.';
     case 'SAME_NICKNAME':
       return '현재 사용 중인 닉네임과 동일합니다.';
     case 'AUTH_REQUIRED':

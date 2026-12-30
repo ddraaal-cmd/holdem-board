@@ -247,6 +247,27 @@ export interface RoomPlayerPublicMeta {
   equipped_badge_unlocked_at: string | null;
 }
 
+export type SocialProvider = 'kakao' | 'google';
+
+export interface AuthAccountState {
+  userId: string | null;
+  /** True when user is signed in anonymously without any linked social provider */
+  isGuest: boolean;
+  /** Linked OAuth provider ('kakao' | 'google') or null if anonymous/signed-out */
+  linkedProvider: SocialProvider | null;
+  /** True when current profile nickname carries a guest `#1234` suffix */
+  hasGuestTag: boolean;
+}
+
+export interface PromoteLinkedNicknameResult {
+  ok: boolean;
+  status: 'promoted' | 'conflict' | 'already_promoted' | 'invalid' | 'error';
+  nickname?: string;
+  attempted_nickname?: string;
+  profile?: PlayerProfile | null;
+  error?: string;
+}
+
 export interface UpdateNicknameResult {
   ok: boolean;
   nickname?: string;
