@@ -397,3 +397,181 @@ export function buildRankedBotPublicMeta(player: Player): RoomPlayerPublicMeta {
     equipped_badge_unlocked_at: null,
   };
 }
+
+// ============================================================================
+// Pure Mirror of Step 3-10.3 Effective-BB Preflop All-In Defense Line
+// (Matches server SQL `private.should_call_preflop_allin` 1:1 for unit testing)
+// ============================================================================
+
+const RANK_TO_NUM: Record<string, number> = {
+  '2': 2,
+  '3': 3,
+  '4': 4,
+  '5': 5,
+  '6': 6,
+  '7': 7,
+  '8': 8,
+  '9': 9,
+  T: 10,
+  J: 11,
+  Q: 12,
+  K: 13,
+  A: 14,
+};
+
+export interface NormalizedPreflopHand {
+  highRank: number;
+  lowRank: number;
+  isPair: boolean;
+  isSuited: boolean;
+}
+
+/**
+ * Normalizes a 2-card holding into `(highRank >= lowRank, isPair, isSuited)`
+ * so card order (`['As','Kc']` vs `['Kc','As']`) is 100% invariant.
+ */
+export function parseNormalizedPreflopHand(
+  holeCards: readonly string[],
+): NormalizedPreflopHand | null {
+  if (!Array.isArray(holeCards) || holeCards.length !== 2) return null;
+  const c1 = holeCards[0];
+  const c2 = holeCards[1];
+  if (typeof c1 !== 'string' || typeof c2 !== 'string' || c1.length !== 2 || c2.length !== 2) {
+    return null;
+  }
+  const r1 = RANK_TO_NUM[c1[0]];
+  const r2 = RANK_TO_NUM[c2[0]];
+  const s1 = c1[1];
+  const s2 = c2[1];
+  if (!r1 || !r2) return null;
+
+  const highRank = Math.max(r1, r2);
+  const lowRank = Math.min(r1, r2);
+  return {
+    highRank,
+    lowRank,
+    isPair: highRank === lowRank,
+    isSuited: s1 === s2,
+  };
+}
+
+export interface PreflopAllInDefenseInput {
+  holeCards: readonly string[];
+  aiRemainingChips: number;
+  aiCurrentBet: number;
+  raiserTotalBet: number;
+  bigBlind: number;
+  pot: number;
+  persona: BotPersona;
+  botLp?: number;
+  isMultiway?: boolean;
+  recent15BbShovesIn8Hands?: number;
+  consecutive20BbShoves?: number;
+  roll?: number;
+}
+
+export function isPreflopShoveSpammer(
+  recent15BbShovesIn8Hands: number,
+  consecutive20BbShoves: number,
+): boolean {
+  return recent15BbShovesIn8Hands >= 3 || consecutive20BbShoves >= 2;
+}
+
+/**
+ * Pure mirror of `private.should_call_preflop_allin(...)` (Step 3-10.3).
+ */
+export function evaluatePreflopAllInDefense(input: PreflopAllInDefenseInput): boolean {
+  const hand = parseNormalizedPreflopHand(input.holeCards);
+  if (!hand) return false;
+
+  const bb = Math.max(1, input.bigBlind);
+  const aiTotalStack = Math.max(0, input.aiRemainingChips) + Math.max(0, input.aiCurrentBet);
+  const effectiveBb = Math.min(aiTotalStack, Math.max(0, input.raiserTotalBet)) / bb;
+  const callAmt = Math.min(
+    Math.max(0, input.aiRemainingChips),
+    Math.max(0, input.raiserTotalBet - input.aiCurrentBet),
+  );
+  const potOdds = callAmt / Math.max(1, input.pot + callAmt);
+  const isPotCommitted = aiTotalStack > 0 && input.aiCurrentBet / aiTotalStack >= 0.5;
+  const roll = input.roll ?? 0.5;
+
+  const { highRank: hi, lowRank: lo, isPair, isSuited } = hand;
+  const isQqPlusAk = (isPair && hi >= 12) || (hi === 14 && lo === 13);
+  const isJjPlusAk = (isPair && hi >= 11) || (hi === 14 && lo === 13);
+  const isTtPlusAqsAk =
+    (isPair && hi >= 10) || (hi === 14 && lo === 13) || (hi === 14 && lo === 12 && isSuited);
+  const isTtPlusAq = (isPair && hi >= 10) || (hi === 14 && lo >= 12);
+  const is99PlusAjsAqo =
+    (isPair && hi >= 9) || (hi === 14 && lo >= 12) || (hi === 14 && lo === 11 && isSuited);
+
+  if (isPotCommitted) {
+    return isPair || hi === 14 || (hi >= 12 && lo >= 10);
+  }
+
+  if (input.isMultiway) {
+    return effectiveBb > 15 ? isQqPlusAk : isTtPlusAq;
+  }
+
+  const spammer = isPreflopShoveSpammer(
+    input.recent15BbShovesIn8Hands ?? 0,
+    input.consecutive20BbShoves ?? 0,
+  );
+  if (spammer && effectiveBb > 15) {
+    return input.persona === 'tag' ? isJjPlusAk : is99PlusAjsAqo;
+  }
+
+  // [A] Deep Stack (`effective_bb >= 25`)
+  if (effectiveBb >= 25) {
+    if (isQqPlusAk) return true;
+    const isLowTier = input.persona === 'rookie' || (input.botLp ?? 1000) < 1100;
+    if (isLowTier && ((isPair && hi === 11) || (hi === 14 && lo === 12 && isSuited)) && roll < 0.15) {
+      return true;
+    }
+    return false;
+  }
+
+  // [B] Middle Stack (`15 < effective_bb < 25`)
+  if (effectiveBb > 15) {
+    if (isTtPlusAqsAk) return true;
+    if (
+      input.persona === 'shark' &&
+      ((isPair && hi === 9) || (hi === 14 && lo === 12 && !isSuited)) &&
+      roll < 0.5
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  // [C1] Short Stack (`10 < effective_bb <= 15`): 77+, ATs+, AJo+, KQs
+  if (effectiveBb > 10) {
+    return (
+      (isPair && hi >= 7) ||
+      (hi === 14 && (lo >= 11 || (isSuited && lo >= 10))) ||
+      (hi === 13 && lo === 12 && isSuited)
+    );
+  }
+
+  // [C2] Short Stack (`effective_bb <= 10`): 66+, A9s+, ATo+, KJs+, QJs
+  if (
+    (isPair && hi >= 6) ||
+    (hi === 14 && (lo >= 10 || (isSuited && lo >= 9))) ||
+    (hi === 13 && lo >= 11 && isSuited) ||
+    (hi === 12 && lo === 11 && isSuited)
+  ) {
+    return true;
+  }
+
+  // Ultra-short (`<= 5BB`) slight pot-odds relaxation
+  if (effectiveBb <= 5 && potOdds <= 0.38) {
+    return (
+      (isPair && hi >= 5) ||
+      (hi === 14 && (lo >= 9 || (isSuited && lo >= 7))) ||
+      (hi === 13 && (lo >= 12 || (isSuited && lo >= 10))) ||
+      (hi === 12 && lo >= 10 && isSuited) ||
+      (hi === 11 && lo === 10 && isSuited)
+    );
+  }
+
+  return false;
+}

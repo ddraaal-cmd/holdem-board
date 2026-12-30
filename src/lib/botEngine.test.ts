@@ -5,9 +5,11 @@ import {
   RANKED_BOT_LP_MIN,
   buildRankedBotPublicMeta,
   clampRankedBotLp,
+  evaluatePreflopAllInDefense,
   getBotExecutorRank,
   getHumanizedBotDelayMs,
   getRankedQueueStageMessage,
+  parseNormalizedPreflopHand,
   resolveRankedBotPersona,
   selectBotExecutorUserId,
 } from './botEngine';
@@ -313,5 +315,186 @@ describe('Step 3-6: Ranked AI Bot Engine, Failover & Zero-AI Exposure Helpers', 
       const msg = getRankedQueueStageMessage(s);
       expect(msg).not.toMatch(/AI|봇|Bot|CPU|빈 좌석/i);
     }
+  });
+
+  it('enforces Step 3-10.3 Effective-BB preflop all-in defense, shove-farming caps & multiway override', () => {
+    // 1. Order-invariant normalized hand parsing ('As','Kc' === 'Kc','As')
+    expect(parseNormalizedPreflopHand(['As', 'Kc'])).toEqual(
+      parseNormalizedPreflopHand(['Kc', 'As']),
+    );
+    expect(parseNormalizedPreflopHand(['Qd', 'Ad'])).toEqual({
+      highRank: 14,
+      lowRank: 12,
+      isPair: false,
+      isSuited: true,
+    });
+
+    // 2. [A] Deep stack (>= 25BB): ONLY AA, KK, QQ, AKs, AKo call; TT/AJo/ATo/KQo ALWAYS fold
+    const deepBase = {
+      aiRemainingChips: 1000,
+      aiCurrentBet: 0,
+      raiserTotalBet: 1000,
+      bigBlind: 10, // 100 BB effective
+      pot: 1015,
+      botLp: 1200,
+      roll: 0.05,
+    };
+    expect(evaluatePreflopAllInDefense({ ...deepBase, holeCards: ['As', 'Ah'], persona: 'regular' })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...deepBase, holeCards: ['Qc', 'Qd'], persona: 'tag' })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...deepBase, holeCards: ['Kc', 'As'], persona: 'shark' })).toBe(true); // reversed AKo
+    expect(evaluatePreflopAllInDefense({ ...deepBase, holeCards: ['Jh', 'Jd'], persona: 'regular' })).toBe(false);
+    expect(evaluatePreflopAllInDefense({ ...deepBase, holeCards: ['Ad', 'Qd'], persona: 'tag' })).toBe(false);
+
+    // Low-tier (rookie / <1100 LP) allows JJ/AQs ONLY at <=15% roll, NEVER TT/AJo/KQo
+    expect(evaluatePreflopAllInDefense({ ...deepBase, holeCards: ['Jh', 'Jd'], persona: 'rookie', botLp: 1000, roll: 0.14 })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...deepBase, holeCards: ['Jh', 'Jd'], persona: 'rookie', botLp: 1000, roll: 0.16 })).toBe(false);
+    expect(evaluatePreflopAllInDefense({ ...deepBase, holeCards: ['Qd', 'Ad'], persona: 'rookie', botLp: 1000, roll: 0.10 })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...deepBase, holeCards: ['Th', 'Td'], persona: 'rookie', botLp: 980, roll: 0.01 })).toBe(false);
+    expect(evaluatePreflopAllInDefense({ ...deepBase, holeCards: ['As', 'Jc'], persona: 'rookie', botLp: 980, roll: 0.01 })).toBe(false);
+    expect(evaluatePreflopAllInDefense({ ...deepBase, holeCards: ['Ks', 'Qc'], persona: 'rookie', botLp: 980, roll: 0.01 })).toBe(false);
+
+    // 3. [B] Middle stack (15 < bb < 25): TT+, AQs+, AK (+ shark 99/AQo slight exception)
+    const midBase = {
+      aiRemainingChips: 800,
+      aiCurrentBet: 0,
+      raiserTotalBet: 800,
+      bigBlind: 40, // 20 BB effective
+      pot: 860,
+      botLp: 1300,
+      roll: 0.25,
+    };
+    expect(evaluatePreflopAllInDefense({ ...midBase, holeCards: ['Th', 'Ts'], persona: 'regular' })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...midBase, holeCards: ['Qs', 'As'], persona: 'tag' })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...midBase, holeCards: ['9h', '9s'], persona: 'regular' })).toBe(false);
+    expect(evaluatePreflopAllInDefense({ ...midBase, holeCards: ['9h', '9s'], persona: 'shark', roll: 0.25 })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...midBase, holeCards: ['Ad', 'Qc'], persona: 'shark', roll: 0.25 })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...midBase, holeCards: ['8h', '8s'], persona: 'shark', roll: 0.01 })).toBe(false);
+
+    // 4. [C] Short stack (10 < bb <= 15: 77+, ATs+, AJo+, KQs; <= 10BB: 66+, A9s+, ATo+, KJs+, QJs)
+    const short12 = {
+      aiRemainingChips: 960,
+      aiCurrentBet: 0,
+      raiserTotalBet: 960,
+      bigBlind: 80, // 12 BB effective
+      pot: 1080,
+      persona: 'regular' as const,
+    };
+    expect(evaluatePreflopAllInDefense({ ...short12, holeCards: ['7s', '7d'] })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...short12, holeCards: ['Ts', 'As'] })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...short12, holeCards: ['Qs', 'Ks'] })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...short12, holeCards: ['6s', '6d'] })).toBe(false);
+    expect(evaluatePreflopAllInDefense({ ...short12, holeCards: ['As', 'Tc'] })).toBe(false);
+
+    const short8 = {
+      aiRemainingChips: 800,
+      aiCurrentBet: 0,
+      raiserTotalBet: 800,
+      bigBlind: 100, // 8 BB effective
+      pot: 950,
+      persona: 'regular' as const,
+    };
+    expect(evaluatePreflopAllInDefense({ ...short8, holeCards: ['6s', '6d'] })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...short8, holeCards: ['9h', 'Ah'] })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...short8, holeCards: ['Jd', 'Qd'] })).toBe(true);
+    expect(evaluatePreflopAllInDefense({ ...short8, holeCards: ['5s', '5d'] })).toBe(false);
+
+    // 5. Pot-committed exception (>= 50% of total stack already in pot)
+    expect(
+      evaluatePreflopAllInDefense({
+        holeCards: ['8d', '8c'],
+        aiRemainingChips: 450,
+        aiCurrentBet: 550, // 55% already committed
+        raiserTotalBet: 1000,
+        bigBlind: 10,
+        pot: 1550,
+        persona: 'tag',
+      }),
+    ).toBe(true);
+
+    // 6. Precision-tuned shove-farming counter:
+    //    - 2 consecutive 20BB+ shoves OR 3+ 15BB+ shoves in 8 hands
+    //    - Aggressive/Balanced capped strictly at 99+, AJs+, AQo+; Tight (`tag`) keeps JJ+, AK
+    expect(
+      evaluatePreflopAllInDefense({
+        ...deepBase,
+        holeCards: ['9s', '9d'],
+        persona: 'regular',
+        consecutive20BbShoves: 1, // NOT enough yet!
+      }),
+    ).toBe(false);
+    expect(
+      evaluatePreflopAllInDefense({
+        ...deepBase,
+        holeCards: ['9s', '9d'],
+        persona: 'regular',
+        consecutive20BbShoves: 2, // Triggered -> 99+ calls!
+      }),
+    ).toBe(true);
+    expect(
+      evaluatePreflopAllInDefense({
+        ...deepBase,
+        holeCards: ['Js', 'As'],
+        persona: 'shark',
+        recent15BbShovesIn8Hands: 3, // Triggered -> AJs+ calls!
+      }),
+    ).toBe(true);
+    expect(
+      evaluatePreflopAllInDefense({
+        ...deepBase,
+        holeCards: ['8s', '8d'], // Strictly below 99+ cap -> STILL folds!
+        persona: 'shark',
+        consecutive20BbShoves: 4,
+      }),
+    ).toBe(false);
+    expect(
+      evaluatePreflopAllInDefense({
+        ...deepBase,
+        holeCards: ['Ts', 'Td'], // Tight AI strictly stays JJ+, AK!
+        persona: 'tag',
+        consecutive20BbShoves: 4,
+      }),
+    ).toBe(false);
+    expect(
+      evaluatePreflopAllInDefense({
+        ...deepBase,
+        holeCards: ['Js', 'Jd'],
+        persona: 'tag',
+        consecutive20BbShoves: 2,
+      }),
+    ).toBe(true);
+
+    // 7. Multiway hard override: ignores shove-farming completely -> QQ+, AK (>15BB) / TT+, AQ+ (<=15BB)
+    expect(
+      evaluatePreflopAllInDefense({
+        ...deepBase,
+        holeCards: ['Js', 'Jd'],
+        persona: 'shark',
+        consecutive20BbShoves: 5,
+        isMultiway: true,
+      }),
+    ).toBe(false);
+    expect(
+      evaluatePreflopAllInDefense({
+        ...deepBase,
+        holeCards: ['Qs', 'Qd'],
+        persona: 'shark',
+        consecutive20BbShoves: 5,
+        isMultiway: true,
+      }),
+    ).toBe(true);
+    expect(
+      evaluatePreflopAllInDefense({
+        ...short12,
+        holeCards: ['9s', '9d'],
+        isMultiway: true,
+      }),
+    ).toBe(false);
+    expect(
+      evaluatePreflopAllInDefense({
+        ...short12,
+        holeCards: ['Ts', 'Td'],
+        isMultiway: true,
+      }),
+    ).toBe(true);
   });
 });
