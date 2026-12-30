@@ -200,6 +200,7 @@ export function useHoldemRoom() {
   const timeoutGuardKeyRef = useRef<string | null>(null);
   const autoNextHandGuardRef = useRef<string | null>(null);
   const iceHeartRoomIdRef = useRef<string | null>(null);
+  const iceHeartLastTriggerKeyRef = useRef<string | null>(null);
   const iceHeartReqSeqRef = useRef<number>(0);
   const holeLoadedHandRef = useRef<{ handKey: string; hasMyCards: boolean }>({
     handKey: '',
@@ -856,16 +857,25 @@ export function useHoldemRoom() {
     syncTick,
   ]);
 
-  const settlementSyncKey = currentSettlement
-    ? `${currentSettlement.room_id}:${currentSettlement.hand_number}`
-    : null;
+  // Fires cleanly once per settled hand (as soon as pot zeroes at showdown OR settlement row loads),
+  // WITHOUT depending on noisy Realtime `syncTick` updates that previously cancelled in-flight RPCs.
+  const iceHeartSettledHandKey =
+    room &&
+    room.game_mode === 'online' &&
+    room.is_ranked === true &&
+    room.status === 'playing' &&
+    room.hand_number >= 1 &&
+    ((currentSettlement &&
+      currentSettlement.room_id === room.id &&
+      currentSettlement.hand_number === room.hand_number) ||
+      (room.street === 'showdown' && room.pot === 0))
+      ? `${room.id}:${room.hand_number}:settled`
+      : null;
 
   // Official Ranked ONLY: sync personal Ice Heart sniper status via Zero-Trust RPC
-  // on table mount / reconnect and immediately after each hand settlement completes.
+  // on table mount / reconnect, immediately after each hand settlement completes, and on hand advance.
   // Never clears mid-hand so BB Walk preserves `❄️ 저격 장전` without flickering.
   useEffect(() => {
-    let active = true;
-
     const isOfficialRankedPlaying = Boolean(
       room &&
         userId &&
@@ -876,6 +886,7 @@ export function useHoldemRoom() {
 
     if (!isOfficialRankedPlaying || !room) {
       iceHeartRoomIdRef.current = null;
+      iceHeartLastTriggerKeyRef.current = null;
       setMyIceHeartStatus(null);
       return;
     }
@@ -883,15 +894,23 @@ export function useHoldemRoom() {
     const targetRoomId = room.id;
     if (iceHeartRoomIdRef.current !== targetRoomId) {
       iceHeartRoomIdRef.current = targetRoomId;
+      iceHeartLastTriggerKeyRef.current = null;
       setMyIceHeartStatus(null);
     }
+
+    const triggerKey = iceHeartSettledHandKey ?? `${targetRoomId}:${room.hand_number}:active`;
+    if (iceHeartLastTriggerKeyRef.current === triggerKey) {
+      return;
+    }
+    iceHeartLastTriggerKeyRef.current = triggerKey;
 
     const reqSeq = ++iceHeartReqSeqRef.current;
 
     async function syncIceHeartStatus() {
       try {
         const status = await fetchMyIceHeartStatus(targetRoomId);
-        if (!active || iceHeartReqSeqRef.current !== reqSeq) return;
+        // Only drop response if a newer request has already superseded this one or room changed
+        if (iceHeartReqSeqRef.current !== reqSeq) return;
 
         const latestRoom = roomRef.current;
         if (
@@ -921,18 +940,14 @@ export function useHoldemRoom() {
     }
 
     void syncIceHeartStatus();
-    return () => {
-      active = false;
-    };
   }, [
     room?.id,
     room?.game_mode,
     room?.is_ranked,
     room?.status,
     room?.hand_number,
-    settlementSyncKey,
+    iceHeartSettledHandKey,
     userId,
-    syncTick,
   ]);
 
   const isHost = Boolean(room && userId && room.host_user_id === userId);
@@ -1970,6 +1985,7 @@ export function useHoldemRoom() {
     // Clear ONLY the 1-second reconnect key; preserve holdem_ui_prefs (4-color deck, timer sound)
     clearStoredSession();
     iceHeartRoomIdRef.current = null;
+    iceHeartLastTriggerKeyRef.current = null;
     setRoom(null);
     setPlayers([]);
     setHoleCardsByPlayerId({});

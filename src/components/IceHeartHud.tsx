@@ -115,15 +115,41 @@ interface IceHeartSuccessToastProps {
 }
 
 export function IceHeartSuccessToast({ visible }: IceHeartSuccessToastProps) {
-  if (!visible) return null;
+  const [isRendered, setIsRendered] = useState(visible);
+  const [isFadingOut, setIsFadingOut] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setIsRendered(true);
+      setIsFadingOut(false);
+      return;
+    }
+
+    if (!isRendered) return;
+
+    setIsFadingOut(true);
+    const fadeTimer = window.setTimeout(() => {
+      setIsRendered(false);
+      setIsFadingOut(false);
+    }, 300);
+    return () => window.clearTimeout(fadeTimer);
+  }, [visible, isRendered]);
+
+  if (!isRendered) return null;
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className="fixed top-12 left-1/2 -translate-x-1/2 z-50 pointer-events-none w-[calc(100%-1.5rem)] max-w-sm flex justify-center"
+      className="fixed top-12 left-1/2 -translate-x-1/2 z-[75] pointer-events-none w-[calc(100%-1.5rem)] max-w-sm flex justify-center"
     >
-      <div className="animate-ice-toast-in inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-cyan-950/95 via-sky-950/95 to-teal-950/95 backdrop-blur-md border border-cyan-300/65 text-[11px] sm:text-xs font-extrabold text-cyan-100 shadow-xl shadow-cyan-950/75 text-center">
+      <div
+        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-cyan-950/95 via-sky-950/95 to-teal-950/95 backdrop-blur-md border border-cyan-300/70 text-[11px] sm:text-xs font-extrabold text-cyan-100 shadow-2xl shadow-cyan-950/80 text-center transition-all duration-300 ${
+          isFadingOut
+            ? 'opacity-0 -translate-y-2 scale-95'
+            : 'animate-ice-toast-in opacity-100 translate-y-0 scale-100'
+        }`}
+      >
         <span aria-hidden="true">❄️</span>
         <span>얼음심장 저격 성공! 순방 시 훈장 인정</span>
       </div>

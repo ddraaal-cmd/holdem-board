@@ -115,11 +115,15 @@ export function PokerTable({
   const [iceHeartPulseNonce, setIceHeartPulseNonce] = useState(0);
   const [showIceHeartSuccessToast, setShowIceHeartSuccessToast] = useState(false);
   const lastBeepKeyRef = useRef<string | null>(null);
-  const prevIceHeartRef = useRef<{ roomId: string; status: MyIceHeartStatus | null }>({
+  const prevSnipeCountRef = useRef<{ roomId: string; count: number | null }>({
     roomId: '',
-    status: null,
+    count: null,
   });
-  const iceHeartToastTimerRef = useRef<number | null>(null);
+  const prevArmedRef = useRef<{ roomId: string; isArmed: boolean | null }>({
+    roomId: '',
+    isArmed: null,
+  });
+  const toastTimerRef = useRef<number | null>(null);
 
   // Reset per-hand UI state when moving to a new hand
   useEffect(() => {
@@ -131,55 +135,71 @@ export function PokerTable({
     room.game_mode === 'online' && room.is_ranked === true && room.status === 'playing';
   const isMyIceHeartArmed = isOfficialRankedPlaying && Boolean(myIceHeartStatus?.is_armed);
 
-  // Detect personal Ice Heart sniper transitions (arming 1-shot pulse / 2.5s snipe-win toast)
+  // Clear refs & active toast ONLY when switching to a different room or leaving ranked play
   useEffect(() => {
-    if (!isOfficialRankedPlaying) {
-      prevIceHeartRef.current = { roomId: '', status: null };
-      setShowIceHeartSuccessToast(false);
-      if (iceHeartToastTimerRef.current !== null) {
-        window.clearTimeout(iceHeartToastTimerRef.current);
-        iceHeartToastTimerRef.current = null;
-      }
-      return;
+    prevSnipeCountRef.current = { roomId: room.id, count: null };
+    prevArmedRef.current = { roomId: room.id, isArmed: null };
+    setShowIceHeartSuccessToast(false);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
     }
+  }, [room.id, isOfficialRankedPlaying]);
 
-    const prevForRoom =
-      prevIceHeartRef.current.roomId === room.id ? prevIceHeartRef.current.status : null;
+  // Ref-based Ice Heart snipe & arming detection (zero stale closure risk, F5 hydration-safe):
+  // Fires 3s celebration toast whenever `ice_heart_snipe_count` strictly increases (`nextCount > prevCount`).
+  // Toast timer is owned strictly by `toastTimerRef` so subsequent hand changes NEVER interrupt it.
+  useEffect(() => {
+    if (!isOfficialRankedPlaying || !myIceHeartStatus) return;
 
-    if (prevIceHeartRef.current.roomId !== room.id) {
-      setShowIceHeartSuccessToast(false);
-      if (iceHeartToastTimerRef.current !== null) {
-        window.clearTimeout(iceHeartToastTimerRef.current);
-        iceHeartToastTimerRef.current = null;
-      }
-    }
+    const isSameRoom = prevSnipeCountRef.current.roomId === room.id;
+    const prevCount = isSameRoom ? prevSnipeCountRef.current.count : null;
+    const prevArmed =
+      prevArmedRef.current.roomId === room.id ? prevArmedRef.current.isArmed : null;
+
+    const prevSnapshot =
+      prevCount !== null && prevArmed !== null
+        ? {
+            consecutive_preflop_folds: prevArmed ? 3 : 0,
+            ice_heart_snipe_count: prevCount,
+            is_armed: prevArmed,
+          }
+        : null;
 
     const event = resolveIceHeartHudTransition(
-      prevForRoom,
+      prevSnapshot,
       myIceHeartStatus,
       isOfficialRankedPlaying,
     );
 
-    if (event === 'armed') {
-      setIceHeartPulseNonce((n) => n + 1);
-    } else if (event === 'snipe_success') {
+    if (event === 'snipe_success') {
       setShowIceHeartSuccessToast(true);
-      if (iceHeartToastTimerRef.current !== null) {
-        window.clearTimeout(iceHeartToastTimerRef.current);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
       }
-      iceHeartToastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = window.setTimeout(() => {
         setShowIceHeartSuccessToast(false);
-        iceHeartToastTimerRef.current = null;
-      }, 2500);
+        toastTimerRef.current = null;
+      }, 3000);
+    } else if (event === 'armed') {
+      setIceHeartPulseNonce((n) => n + 1);
     }
 
-    prevIceHeartRef.current = { roomId: room.id, status: myIceHeartStatus };
+    prevSnipeCountRef.current = {
+      roomId: room.id,
+      count: myIceHeartStatus.ice_heart_snipe_count,
+    };
+    prevArmedRef.current = {
+      roomId: room.id,
+      isArmed: myIceHeartStatus.is_armed,
+    };
   }, [room.id, isOfficialRankedPlaying, myIceHeartStatus]);
 
   useEffect(() => {
     return () => {
-      if (iceHeartToastTimerRef.current !== null) {
-        window.clearTimeout(iceHeartToastTimerRef.current);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
       }
     };
   }, []);
@@ -1564,8 +1584,8 @@ export function PokerTable({
         </div>
       )}
 
-      {/* Personal Ice Heart Snipe Success Mini Toast (Official Ranked ONLY, 2.5s auto-dismiss) */}
-      <IceHeartSuccessToast visible={isOfficialRankedPlaying && showIceHeartSuccessToast} />
+      {/* Personal Ice Heart Snipe Success Mini Toast (top-level container, z-[75], decoupled from is_armed, 3s + fade-out) */}
+      <IceHeartSuccessToast visible={showIceHeartSuccessToast} />
 
       {/* Interactive Hand Rankings Modal Overlay (does not unmount table or disrupt Realtime) */}
       <HandRankingsModal

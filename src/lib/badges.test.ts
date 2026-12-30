@@ -181,8 +181,13 @@ describe('Step 3-5 Final: 18 Official Badges, Trump Card Tiers & Formatting', ()
     expect(resolveIceHeartHudTransition(armed3, armed3, true)).toBe('none');
     expect(resolveIceHeartHudTransition(armed3, armed4, true)).toBe('none');
 
-    // Armed -> participated and WON pot -> fires 2.5s snipe success toast!
+    // Armed -> participated and WON pot -> fires 3s snipe success toast!
     expect(resolveIceHeartHudTransition(armed3, sniped1, true)).toBe('snipe_success');
+
+    // Direct snipe_count increase (0 -> 1 or 1 -> 2) ALWAYS fires toast even if prev.is_armed was false
+    const sniped2 = { consecutive_preflop_folds: 0, ice_heart_snipe_count: 2, is_armed: false };
+    expect(resolveIceHeartHudTransition(fold2, sniped1, true)).toBe('snipe_success');
+    expect(resolveIceHeartHudTransition(sniped1, sniped2, true)).toBe('snipe_success');
 
     // Armed -> participated and LOST pot -> silent fade-out (NO toast)
     expect(resolveIceHeartHudTransition(armed3, fold0, true)).toBe('disarmed_fade');

@@ -442,9 +442,11 @@ begin
       and v_board_len = 0
       and v_p.is_folded = false
       and v_p.has_acted = false
+      and not v_vpip_preflop
     );
     v_won_pot := (
       coalesce((p_result_json->'payouts'->>(v_p.player_id::text))::integer, 0) > 0
+      or (p_settlement_type = 'fold_win' and v_p.is_folded = false and not v_is_bb_walk)
     );
 
     if v_folded_preflop then
