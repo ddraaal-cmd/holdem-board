@@ -489,7 +489,7 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
         witty_title: '🔥 7-2 배짱 뻥카',
         commentary: '주성이가 판돈 2,040칩을 끝까지 밀어붙여 가져갔습니다.',
       }),
-    ).toBe('칠, 이 배짱 뻥카. 주성이가 판돈 이천사십 칩을 끝까지 밀어붙여 가져갔습니다.');
+    ).toBe('칠 이 배짱 뻥카. 주성이가 판돈 이천사십 칩을 끝까지 밀어붙여 가져갔습니다.');
 
     // 2. Request body strictly omits `pitch` and uses plain `input.text` + Leda voice
     const reqBody = buildGoogleTtsRequestBody('테스트 대본입니다.');
@@ -631,7 +631,7 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     expect(capturedBodies.every((b) => !('pitch' in ((b.audioConfig as Record<string, unknown>) ?? {})))).toBe(true);
   });
 
-  it('Step 4-4.1: normalizes Korean TTS scripts deterministically without hyphens, commas, or misread numbers', () => {
+  it('Step 4-4.2: runs Step 0 -> Step 7 deterministic Korean TTS pipeline across all 10 mandatory sentences & edge cases', () => {
     // 1. Sino-Korean numeral converter
     expect(numberToKoreanSino(0)).toBe('영');
     expect(numberToKoreanSino(1040)).toBe('천사십');
@@ -640,47 +640,65 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     expect(numberToKoreanSino(10500)).toBe('만 오백');
     expect(numberToKoreanSino(120000)).toBe('십이만');
 
-    // 2. Card hyphen/slash pairs & particle reinforcement (NO "마이너스", NO duplicate `패`)
-    expect(normalizeTextForKoreanTTS('패 8-4로')).toBe('패 팔, 사 패로');
-    expect(normalizeTextForKoreanTTS('10-9로')).toBe('십, 구 패로');
-    expect(normalizeTextForKoreanTTS('8-4 패로')).toBe('팔, 사 패로');
-    expect(normalizeTextForKoreanTTS('10-9 조합으로')).toBe('십, 구 조합으로');
-    expect(normalizeTextForKoreanTTS('잭-8')).toBe('잭 팔');
-    expect(normalizeTextForKoreanTTS('에이스-10')).toBe('에이스 텐');
-    expect(normalizeTextForKoreanTTS('킹-퀸')).toBe('킹 퀸');
-    expect(normalizeTextForKoreanTTS('A-K')).toBe('에이스 킹');
-    expect(normalizeTextForKoreanTTS('K-Q')).toBe('킹 퀸');
-    expect(normalizeTextForKoreanTTS('J-8')).toBe('잭 팔');
-    expect(normalizeTextForKoreanTTS('9-7을')).toBe('구, 칠 패를');
-
-    // 3. Comma-formatted integers & units
-    expect(normalizeTextForKoreanTTS('판돈 2,040칩을')).toBe('판돈 이천사십 칩을');
-    expect(normalizeTextForKoreanTTS('2,735칩을')).toBe('이천칠백삼십오 칩을');
-    expect(normalizeTextForKoreanTTS('10,500칩과 120,000칩')).toBe('만 오백 칩과 십이만 칩');
-
-    // 4. Decimals & native Korean quantity counters vs order numbers
-    expect(normalizeTextForKoreanTTS('2.5배')).toBe('이 점 오 배');
-    expect(normalizeTextForKoreanTTS('1.8')).toBe('일 점 팔');
-    expect(normalizeTextForKoreanTTS('2장')).toBe('두 장');
-    expect(normalizeTextForKoreanTTS('3명')).toBe('세 명');
-    expect(normalizeTextForKoreanTTS('3명이 2장을 오픈하고 4배로 베팅')).toBe(
-      '세 명이 두 장을 오픈하고 네 배로 베팅',
-    );
-    expect(normalizeTextForKoreanTTS('1번째 2번째 3번째')).toBe('첫 번째 두 번째 세 번째');
-    expect(normalizeTextForKoreanTTS('3번 핸드 1번 자리에서 1번 더 2번 연속')).toBe(
-      '삼 번 핸드 일 번 자리에서 한 번 더 두 번 연속',
-    );
-
-    // 5. Abbreviations, markdown, emojis, parentheses, and stray hyphens/tildes
+    // 2. All 10 mandatory end-to-end verification sentences
     expect(
-      normalizeTextForKoreanTTS('🔥 **3x** 레이즈로 50% 확률 (20BB vs 100LP) MVP - AI~'),
-    ).toBe('세 배 레이즈로 오십 퍼센트 확률, 이십 비비 대 백 엘피, 엠브이피, 에이아이');
+      normalizeTextForKoreanTTS('주성이2 님이 10-9로 10과 9 투페어를 맞추며 사고를 쳤습니다!'),
+    ).toBe('주성이2 님이 텐 구 패로, 텐과 구 투페어를 맞추며 사고를 쳤습니다!');
 
-    // 6. Real full-sentence narration test + idempotency
-    const sample =
-      '🔥 **에이스-10**(♠♦)과 8-4로 맞붙은 판돈 2,735칩을 3명이서 2.5배 승부!';
-    const once = normalizeTextForKoreanTTS(sample);
-    expect(once).not.toMatch(/[-~♠♥♦♣*#`()0-9]/);
-    expect(normalizeTextForKoreanTTS(once)).toBe(once);
+    expect(normalizeTextForKoreanTTS('패 8-4로 판돈 2,040칩을 가져갑니다!')).toBe(
+      '패 팔 사로, 판돈 이천사십 칩을 가져갑니다!',
+    );
+
+    expect(normalizeTextForKoreanTTS('8-3으로 체크-레이즈 올-인을 밀어붙였습니다!')).toBe(
+      '팔 삼 패로, 체크 레이즈 올인을 밀어붙였습니다!',
+    );
+
+    expect(normalizeTextForKoreanTTS('플랍 10-9-4 보드에서 2/3 팟을 베팅합니다.')).toBe(
+      '플랍 텐 구 사 보드에서 삼 분의 이 팟을 베팅합니다.',
+    );
+
+    expect(
+      normalizeTextForKoreanTTS('블라인드 50/100, 1:1 헤즈-업 상황에서 2,735칩을 걸었습니다.'),
+    ).toBe('블라인드 오십 대 백, 일 대 일 헤즈업 상황에서 이천칠백삼십오 칩을 걸었습니다.');
+
+    expect(normalizeTextForKoreanTTS('포커왕99 님이 99 포켓으로 3-벳 12배를 때렸습니다.')).toBe(
+      '포커왕99 님이 구 구 포켓으로 쓰리벳 열두 배를 때렸습니다.',
+    );
+
+    expect(normalizeTextForKoreanTTS('72o로 500칩 → 2,000칩 역전극을 만들었네요!')).toBe(
+      '칠 이 오프수딧으로 오백 칩에서 이천 칩으로 역전극을 만들었네요!',
+    );
+
+    expect(normalizeTextForKoreanTTS('에이스-10과 잭-8의 맞대결, 남은 카드는 2장!')).toBe(
+      '에이스 텐과 잭 팔의 맞대결, 남은 카드는 두 장!',
+    );
+
+    expect(normalizeTextForKoreanTTS('3번 핸드에서 2.5배 레이즈, 3명이 콜했습니다.')).toBe(
+      '삼 번 핸드에서 이 점 오 배 레이즈, 세 명이 콜했습니다.',
+    );
+
+    expect(normalizeTextForKoreanTTS('K-7 님이 K-7-2 보드에서 C-벳을 던집니다.')).toBe(
+      'K-7 님이 킹 칠 이 보드에서 씨벳을 던집니다.',
+    );
+
+    // 3. Additional edge cases: pockets, shorthands, arrow dedup, batchim harmony, stray hyphens -> space
+    expect(normalizeTextForKoreanTTS('AA로 진입하고 KK 포켓과 88로 올인, 99을 들고')).toBe(
+      '에이스 포켓으로 진입하고 킹 킹 포켓과 팔 팔로 올인, 구 구를 들고',
+    );
+    expect(normalizeTextForKoreanTTS('AKs T9s J8o A-K-Q-J 10-9을 끝.')).toBe(
+      '에이스 킹 수딧 텐 구 수딧 잭 팔 오프수딧 에이스 킹 퀸 잭 텐 구 패를, 끝.',
+    );
+    expect(normalizeTextForKoreanTTS('500칩 → 2,000칩으로 1/2 팟 3/4 지분 200/400 2:1')).toBe(
+      '오백 칩에서 이천 칩으로 이 분의 일 팟 사 분의 삼 지분 이백 대 사백 이 대 일',
+    );
+    expect(
+      normalizeTextForKoreanTTS('🔥 **3x** 레이즈 50% (20BB vs 100LP) MVP - AI~'),
+    ).toBe('세 배 레이즈 오십 퍼센트, 이십 비비 대 백 엘피, 엠브이피 에이아이');
+
+    // 4. Gemini prompt explicitly forbids hyphens/slashes/colons in card/board/blind/matchup text
+    expect(SYSTEM_INSTRUCTION).toContain('텐 구 패');
+    expect(SYSTEM_INSTRUCTION).toContain('킹 칠 이 보드');
+    expect(SYSTEM_INSTRUCTION).toContain('오십 대 백 블라인드');
+    expect(SYSTEM_INSTRUCTION).toContain('일 대 일 대결');
   });
 });
