@@ -6,6 +6,10 @@ import {
 } from '../_shared/badges.ts';
 import { corsHeaders } from '../_shared/cors.ts';
 import {
+  type TelemetryEventRow,
+  buildMatchHandLogPayload,
+} from '../_shared/matchHandLog.ts';
+import {
   type EvaluatedHand,
   type PlayerContribution,
   type PotDistributionResult,
@@ -540,38 +544,50 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // - Official Ranked (`is_ranked = true`): humans only, flushed with Top-Half cut on match end.
     // - Friendly Online (`is_ranked = false`): all seated players (incl. bots/guests), flushed ONLY into
     //   ephemeral `rooms.session_awards` on match end (NEVER writes permanent badges/LP/profiles!).
+    let telemetryEventsForHandLog: TelemetryEventRow[] = [];
     {
       let handActionEvents: HandActionEvent[] = [];
 
-      // Fetch sealed Turn/River action events & full server-side hole cards (WITHOUT revealing any folded cards!)
-      // needed for bluff_master (Turn/River), hero_call (River), hero_fold (River), and seven_two_curse (River)
-      if (communityCards.length >= 4) {
-        const [actionsRes, allHoleRes] = await Promise.all([
-          adminClient
-            .from('hand_action_events')
-            .select(
-              'id, street, actor_player_id, action_type, amount, pot_before, facing_aggressor_player_id, is_forced',
-            )
-            .eq('room_id', roomId)
-            .eq('hand_number', room.hand_number)
-            .order('id', { ascending: true }),
-          adminClient
-            .from('player_hole_cards')
-            .select('player_id, cards')
-            .eq('room_id', roomId)
-            .eq('hand_number', room.hand_number),
-        ]);
+      // Fetch ALL server-side hole cards (strictly service_role; NEVER mutates `is_revealed`!)
+      // + 4-street telemetry buffer (isolated error-safe) + Turn/River badge action events
+      const [allHoleRes, telemetryRes, actionsRes] = await Promise.all([
+        adminClient
+          .from('player_hole_cards')
+          .select('player_id, cards')
+          .eq('room_id', roomId)
+          .eq('hand_number', room.hand_number),
+        adminClient
+          .from('hand_telemetry_events')
+          .select(
+            'id, street, actor_player_id, seat, action, amount, pot_before, pot_ratio_pct, is_all_in, is_forced',
+          )
+          .eq('room_id', roomId)
+          .eq('hand_number', room.hand_number)
+          .order('id', { ascending: true }),
+        communityCards.length >= 4
+          ? adminClient
+              .from('hand_action_events')
+              .select(
+                'id, street, actor_player_id, action_type, amount, pot_before, facing_aggressor_player_id, is_forced',
+              )
+              .eq('room_id', roomId)
+              .eq('hand_number', room.hand_number)
+              .order('id', { ascending: true })
+          : Promise.resolve({ data: null, error: null }),
+      ]);
 
-        if (!actionsRes.error && Array.isArray(actionsRes.data)) {
-          handActionEvents = actionsRes.data as HandActionEvent[];
-        }
-        if (!allHoleRes.error && Array.isArray(allHoleRes.data)) {
-          for (const row of allHoleRes.data as Array<{ player_id: string; cards: string[] }>) {
-            if (Array.isArray(row.cards) && row.cards.length === 2) {
-              badgeHoleCardsByPlayerId.set(row.player_id, row.cards);
-            }
+      if (!allHoleRes.error && Array.isArray(allHoleRes.data)) {
+        for (const row of allHoleRes.data as Array<{ player_id: string; cards: string[] }>) {
+          if (Array.isArray(row.cards) && row.cards.length === 2) {
+            badgeHoleCardsByPlayerId.set(row.player_id, row.cards);
           }
         }
+      }
+      if (!telemetryRes.error && Array.isArray(telemetryRes.data)) {
+        telemetryEventsForHandLog = telemetryRes.data as TelemetryEventRow[];
+      }
+      if (!actionsRes.error && Array.isArray(actionsRes.data)) {
+        handActionEvents = actionsRes.data as HandActionEvent[];
       }
 
       const handBadgeEvents = evaluateRankedHandBadgeEvents({
@@ -604,6 +620,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     //   - Per-hand idempotency via `last_ice_heart_hand` prevents double increments.
     // ------------------------------------------------------------------------
     let myIceHeartStatusForCaller: IceHeartStatusPayload | null = null;
+    const iceHeartSnipeSeats: number[] = [];
+    const preflopVpipPlayerIds = new Set<string>();
 
     if (room.is_ranked) {
       const rankedHumans = players.filter(
@@ -667,6 +685,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
             }
 
             const vpipPreflop = Number(existingStats.last_preflop_vpip_hand ?? -1) === room.hand_number;
+            if (vpipPreflop) {
+              preflopVpipPlayerIds.add(p.id);
+            }
             const foldedPreflop =
               p.is_folded &&
               !vpipPreflop &&
@@ -704,6 +725,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
               // Participated hand: evaluate `prevConsec >= 3` STRICTLY BEFORE resetting to 0!
               if (prevConsec >= 3 && wonPot) {
                 nextSnipe = prevSnipe + 1;
+                iceHeartSnipeSeats.push(p.seat_index);
               }
               nextConsec = 0;
             }
@@ -814,6 +836,62 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
 
       return jsonResponse({ error: settleErr.message || 'SETTLE_RPC_FAILED' }, 409);
+    }
+
+    // ------------------------------------------------------------------------
+    // Step 4-1: Precision Match Hand Telemetry Persistence (`match_hand_logs`)
+    //   STRICTLY ISOLATED in independent `try / catch` AFTER `settle_online_hand`
+    //   succeeds: any logging failure MUST NEVER break or roll back chip payouts,
+    //   LP settlement, badges, or Ice Heart tracking!
+    //   Idempotency enforced via `ON CONFLICT (room_id, hand_no) DO NOTHING`.
+    // ------------------------------------------------------------------------
+    try {
+      const handLogRow = buildMatchHandLogPayload({
+        roomId,
+        handNo: room.hand_number,
+        dealerSeat: room.dealer_seat,
+        settlementType,
+        communityCards,
+        players,
+        holeCardsByPlayerId: badgeHoleCardsByPlayerId,
+        evaluatedHandsByPlayerId: badgeEvaluatedHands,
+        telemetryEvents: telemetryEventsForHandLog,
+        potResults: dist.potResults,
+        payouts: dist.payouts,
+        uncalledRefunds: dist.uncalledRefunds,
+        totalReturns: dist.totalReturns,
+        iceHeartSnipeSeats,
+        preflopVpipPlayerIds,
+      });
+
+      const { error: handLogErr } = await adminClient
+        .from('match_hand_logs')
+        .upsert(handLogRow, {
+          onConflict: 'room_id,hand_no',
+          ignoreDuplicates: true,
+        });
+
+      if (handLogErr) {
+        console.error('[settle-hand] MATCH_HAND_LOG_INSERT_ERROR:', {
+          code: handLogErr.code,
+          message: handLogErr.message,
+          roomId,
+          handNo: room.hand_number,
+        });
+      } else if (telemetryEventsForHandLog.length > 0) {
+        // Prune ephemeral buffer rows for this settled hand once persisted
+        await adminClient
+          .from('hand_telemetry_events')
+          .delete()
+          .eq('room_id', roomId)
+          .eq('hand_number', room.hand_number);
+      }
+    } catch (telemetryErr) {
+      console.error('[settle-hand] MATCH_HAND_LOG_UNEXPECTED_ERROR:', {
+        err: telemetryErr,
+        roomId,
+        handNo: room.hand_number,
+      });
     }
 
     let newlyUnlockedBadges: string[] = [];
