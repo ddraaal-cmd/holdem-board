@@ -80,6 +80,7 @@ export interface RankedQueueViewState {
   activeCount: number;
   waitSeconds: number;
   isSubmitting: boolean;
+  isEntering: boolean;
 }
 
 async function runOnlineDealingForTransition(
@@ -134,6 +135,7 @@ export function useHoldemRoom() {
     activeCount: 0,
     waitSeconds: 0,
     isSubmitting: false,
+    isEntering: false,
   });
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
   const [isSettlingOnline, setIsSettlingOnline] = useState(false);
@@ -220,11 +222,17 @@ export function useHoldemRoom() {
     async (matchedRoomId: string) => {
       if (enteringMatchedRoomRef.current) return;
       enteringMatchedRoomRef.current = true;
+      setRankedQueue((prev) => (prev.isOpen ? { ...prev, isEntering: true } : prev));
 
       try {
         const snap = await fetchRoomSnapshotById(matchedRoomId);
         if (!snap) {
-          setRankedQueue((prev) => ({ ...prev, isOpen: false, isSubmitting: false }));
+          setRankedQueue((prev) => ({
+            ...prev,
+            isOpen: false,
+            isSubmitting: false,
+            isEntering: false,
+          }));
           await refreshActiveRankedRoom();
           return;
         }
@@ -246,6 +254,7 @@ export function useHoldemRoom() {
           activeCount: 0,
           waitSeconds: 0,
           isSubmitting: false,
+          isEntering: false,
         });
         setActiveRankedRoom(null);
         setCurrentSettlement(null);
@@ -264,6 +273,7 @@ export function useHoldemRoom() {
         }
       } catch (err) {
         console.error('Failed to enter matched ranked room:', err);
+        setRankedQueue((prev) => ({ ...prev, isEntering: false }));
         setError('매칭된 랭크 방에 입장하지 못했습니다. 다시 시도해 주세요.');
       } finally {
         enteringMatchedRoomRef.current = false;
@@ -496,6 +506,7 @@ export function useHoldemRoom() {
             activeCount: 0,
             waitSeconds: 0,
             isSubmitting: false,
+            isEntering: false,
           });
           await refreshActiveRankedRoom();
           return;
@@ -863,12 +874,21 @@ export function useHoldemRoom() {
     if (botTurnGuardRef.current === guardKey) return;
 
     const facingBet = Math.max(0, room.current_bet - activeBot.current_bet);
+    const hasAllInOpponent = players.some(
+      (p) => p.id !== activeBot.id && !p.is_eliminated && !p.is_folded && p.is_all_in,
+    );
+    const remainingTurnMs = room.turn_deadline_at
+      ? new Date(room.turn_deadline_at).getTime() - (Date.now() + serverClockOffsetMs)
+      : undefined;
+
     const delayMs = getHumanizedBotDelayMs({
       street: room.street,
       facingBet,
       actorChips: activeBot.chips,
       pot: room.pot,
       executorRank: botExecutorRank,
+      hasAllInOpponent,
+      remainingTurnMs,
     });
 
     const timer = window.setTimeout(() => {
@@ -912,9 +932,11 @@ export function useHoldemRoom() {
     room?.current_turn_seat,
     room?.current_bet,
     room?.pot,
+    room?.turn_deadline_at,
     room?.version,
     players,
     botExecutorRank,
+    serverClockOffsetMs,
     syncByRoomId,
   ]);
 
@@ -1061,9 +1083,15 @@ export function useHoldemRoom() {
           activeCount: res.active_count,
           waitSeconds: res.wait_seconds,
           isSubmitting: false,
+          isEntering: false,
         });
       } catch (err) {
-        setRankedQueue((prev) => ({ ...prev, isOpen: false, isSubmitting: false }));
+        setRankedQueue((prev) => ({
+          ...prev,
+          isOpen: false,
+          isSubmitting: false,
+          isEntering: false,
+        }));
         setError(err instanceof Error ? err.message : '랭크 매칭 대기열 진입에 실패했습니다.');
       } finally {
         setIsBusy(false);
@@ -1085,10 +1113,16 @@ export function useHoldemRoom() {
         activeCount: 0,
         waitSeconds: 0,
         isSubmitting: false,
+        isEntering: false,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : '매칭 취소에 실패했습니다.');
-      setRankedQueue((prev) => ({ ...prev, isOpen: false, isSubmitting: false }));
+      setRankedQueue((prev) => ({
+        ...prev,
+        isOpen: false,
+        isSubmitting: false,
+        isEntering: false,
+      }));
     }
   }, [enterMatchedRankedRoom]);
 

@@ -64,13 +64,37 @@ describe('Step 3-6: Ranked AI Bot Engine, Failover & Zero-AI Exposure Helpers', 
     expect(resolveRankedBotPersona(1350, 1650)).toBe('shark');
   });
 
-  it('produces natural humanized thinking delays per street & staggered failover offset', () => {
+  it('produces humanized rhythm delays (30% preflop snap, normal per-street, 15% turn/river tank) & safety cap', () => {
+    // 1. Preflop snap action (~30% when rhythmRng < 0.30): 0.5 ~ 0.9s
+    const snapMin = getHumanizedBotDelayMs({
+      street: 'preflop',
+      facingBet: 10,
+      actorChips: 1000,
+      pot: 25,
+      executorRank: 0,
+      rhythmRng: () => 0.1,
+      rng: () => 0,
+    });
+    const snapMax = getHumanizedBotDelayMs({
+      street: 'preflop',
+      facingBet: 10,
+      actorChips: 1000,
+      pot: 25,
+      executorRank: 0,
+      rhythmRng: () => 0.29,
+      rng: () => 0.999,
+    });
+    expect(snapMin).toBe(500);
+    expect(snapMax).toBeLessThanOrEqual(900);
+
+    // 2. Normal preflop (rhythmRng >= 0.30): 0.9 ~ 1.8s
     const preMin = getHumanizedBotDelayMs({
       street: 'preflop',
       facingBet: 10,
       actorChips: 1000,
       pot: 25,
       executorRank: 0,
+      rhythmRng: () => 0.5,
       rng: () => 0,
     });
     const preMax = getHumanizedBotDelayMs({
@@ -79,58 +103,102 @@ describe('Step 3-6: Ranked AI Bot Engine, Failover & Zero-AI Exposure Helpers', 
       actorChips: 1000,
       pot: 25,
       executorRank: 0,
+      rhythmRng: () => 0.8,
       rng: () => 0.999,
     });
-    expect(preMin).toBeGreaterThanOrEqual(800);
-    expect(preMax).toBeLessThanOrEqual(1600);
+    expect(preMin).toBe(900);
+    expect(preMax).toBeLessThanOrEqual(1800);
 
+    // 3. Normal flop / turn: 1.4 ~ 3.0s
     const flopMin = getHumanizedBotDelayMs({
       street: 'flop',
       facingBet: 40,
       actorChips: 900,
       pot: 100,
       executorRank: 0,
+      rhythmRng: () => 0.5,
       rng: () => 0,
     });
-    const flopMax = getHumanizedBotDelayMs({
+    const turnMax = getHumanizedBotDelayMs({
       street: 'turn',
       facingBet: 40,
       actorChips: 900,
       pot: 100,
       executorRank: 0,
+      rhythmRng: () => 0.5,
       rng: () => 0.999,
     });
-    expect(flopMin).toBeGreaterThanOrEqual(1400);
-    expect(flopMax).toBeLessThanOrEqual(3000);
+    expect(flopMin).toBe(1400);
+    expect(turnMax).toBeLessThanOrEqual(3000);
 
+    // 4. Normal river: 1.8 ~ 3.4s
     const riverMin = getHumanizedBotDelayMs({
       street: 'river',
       facingBet: 0,
       actorChips: 800,
       pot: 200,
       executorRank: 0,
+      rhythmRng: () => 0.5,
       rng: () => 0,
     });
-    const allInMax = getHumanizedBotDelayMs({
-      street: 'preflop',
-      facingBet: 900,
-      actorChips: 1000,
-      pot: 950,
+    const riverMax = getHumanizedBotDelayMs({
+      street: 'river',
+      facingBet: 0,
+      actorChips: 800,
+      pot: 200,
       executorRank: 0,
+      rhythmRng: () => 0.5,
       rng: () => 0.999,
     });
-    expect(riverMin).toBeGreaterThanOrEqual(2200);
-    expect(allInMax).toBeLessThanOrEqual(4200);
+    expect(riverMin).toBe(1800);
+    expect(riverMax).toBeLessThanOrEqual(3400);
 
+    // 5. Serious tank (~15% on turn/river facing big bet or all-in): 3.8 ~ 5.5s
+    const tankMin = getHumanizedBotDelayMs({
+      street: 'river',
+      facingBet: 250,
+      actorChips: 600,
+      pot: 300,
+      executorRank: 0,
+      rhythmRng: () => 0.05,
+      rng: () => 0,
+    });
+    const tankMax = getHumanizedBotDelayMs({
+      street: 'turn',
+      facingBet: 500,
+      actorChips: 500,
+      pot: 400,
+      executorRank: 0,
+      hasAllInOpponent: true,
+      rhythmRng: () => 0.14,
+      rng: () => 0.999,
+    });
+    expect(tankMin).toBe(3800);
+    expect(tankMax).toBeLessThanOrEqual(5500);
+
+    // 6. Failover offset + strict turn timeout safety cap
     const backupDelay = getHumanizedBotDelayMs({
       street: 'preflop',
       facingBet: 10,
       actorChips: 1000,
       pot: 25,
       executorRank: 1,
+      rhythmRng: () => 0.5,
       rng: () => 0,
     });
     expect(backupDelay).toBe(preMin + 1800);
+
+    const cappedTank = getHumanizedBotDelayMs({
+      street: 'river',
+      facingBet: 400,
+      actorChips: 500,
+      pot: 400,
+      executorRank: 1,
+      remainingTurnMs: 5500,
+      rhythmRng: () => 0.05,
+      rng: () => 0.999,
+    });
+    expect(cappedTank).toBeLessThanOrEqual(2000);
   });
 
   it('deterministically elects lowest-seat active human for bot execution failover', () => {
@@ -180,15 +248,15 @@ describe('Step 3-6: Ranked AI Bot Engine, Failover & Zero-AI Exposure Helpers', 
     expect(buildRankedBotPublicMeta(forbiddenWeeklyBot).equipped_badge_id).toBeNull();
   });
 
-  it('returns Zero-AI natural queue stage labels across 0..20s', () => {
+  it('returns simplified 2-stage Zero-AI queue labels (+ entering transition)', () => {
     expect(getRankedQueueStageMessage(0)).toBe('비슷한 티어의 테이블을 찾는 중...');
-    expect(getRankedQueueStageMessage(7)).toBe('비슷한 티어의 테이블을 찾는 중...');
-    expect(getRankedQueueStageMessage(8)).toBe('매칭 범위를 넓혀 테이블을 찾는 중...');
-    expect(getRankedQueueStageMessage(14)).toBe('매칭 범위를 넓혀 테이블을 찾는 중...');
-    expect(getRankedQueueStageMessage(15)).toBe('빈 좌석을 배정하는 중...');
-    expect(getRankedQueueStageMessage(20)).toBe('빈 좌석을 배정하는 중...');
-    for (let s = 0; s <= 25; s++) {
-      expect(getRankedQueueStageMessage(s)).not.toMatch(/AI|봇|Bot|CPU/i);
+    expect(getRankedQueueStageMessage(8)).toBe('비슷한 티어의 테이블을 찾는 중...');
+    expect(getRankedQueueStageMessage(9)).toBe('매칭 범위를 넓혀 테이블을 찾는 중...');
+    expect(getRankedQueueStageMessage(22)).toBe('매칭 범위를 넓혀 테이블을 찾는 중...');
+    expect(getRankedQueueStageMessage(17, true)).toBe('테이블에 입장하는 중...');
+    for (let s = 0; s <= 30; s++) {
+      const msg = getRankedQueueStageMessage(s);
+      expect(msg).not.toMatch(/AI|봇|Bot|CPU|빈 좌석/i);
     }
   });
 });

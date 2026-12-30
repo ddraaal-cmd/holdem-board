@@ -4,7 +4,6 @@ import type { RankedQueueViewState } from '../hooks/useHoldemRoom';
 import {
   getRankedQueueStageMessage,
   RANKED_BEGINNER_SHIELD_GAMES,
-  RANKED_MATCHMAKING_MAX_WAIT_SECONDS,
 } from '../lib/botEngine';
 
 interface RankedQueueModalProps {
@@ -13,7 +12,7 @@ interface RankedQueueModalProps {
   onCancel: () => Promise<void>;
 }
 
-function formatQueueClock(seconds: number): string {
+function formatElapsedClock(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
@@ -28,12 +27,7 @@ export function RankedQueueModal({
   if (!queue.isOpen) return null;
 
   const elapsedSec = Math.max(0, Math.floor(queue.waitSeconds));
-  const displayClockSec = Math.min(elapsedSec, RANKED_MATCHMAKING_MAX_WAIT_SECONDS);
-  const progressPct = Math.min(
-    100,
-    Math.round((elapsedSec / RANKED_MATCHMAKING_MAX_WAIT_SECONDS) * 100),
-  );
-  const stageText = getRankedQueueStageMessage(elapsedSec);
+  const stageText = getRankedQueueStageMessage(elapsedSec, queue.isEntering);
   const shieldRemaining = Math.max(0, RANKED_BEGINNER_SHIELD_GAMES - rankedGamesPlayed);
 
   return (
@@ -58,14 +52,14 @@ export function RankedQueueModal({
                 id="ranked-queue-modal-title"
                 className="text-base font-extrabold text-slate-50 mt-0.5"
               >
-                공식 랭크 매칭 중
+                {queue.isEntering ? '매칭 완료' : '공식 랭크 매칭 중'}
               </h2>
             </div>
           </div>
 
           <button
             type="button"
-            disabled={queue.isSubmitting}
+            disabled={queue.isSubmitting || queue.isEntering}
             onClick={() => void onCancel()}
             aria-label="매칭 취소"
             className="p-1.5 rounded-xl bg-slate-800/80 text-slate-400 hover:text-slate-200 disabled:opacity-40 touch-manipulation"
@@ -74,21 +68,24 @@ export function RankedQueueModal({
           </button>
         </div>
 
-        {/* Elapsed Timer (0:00 ~ 0:20) & Expanding Matchmaking Stage Label */}
+        {/* Calm Elapsed Clock (0:00 counting up — NO countdown) & 2-Stage Search Status */}
         <div className="rounded-2xl bg-slate-950/80 border border-emerald-700/45 p-4 text-center space-y-3">
           <div className="flex items-center justify-center gap-2 text-amber-300">
             <Timer className="w-5 h-5 shrink-0" />
             <span className="text-3xl font-mono font-black tracking-tight tabular-nums">
-              {formatQueueClock(displayClockSec)}
+              {formatElapsedClock(elapsedSec)}
             </span>
           </div>
 
-          {/* Smooth 20-second expanding search progress bar */}
-          <div className="max-w-[240px] mx-auto space-y-1">
-            <div className="h-2 w-full rounded-full bg-slate-800 border border-slate-700/80 overflow-hidden">
+          {/* Indeterminate ambient pulse bar (never reveals a fixed backfill target) */}
+          <div className="max-w-[220px] mx-auto">
+            <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-amber-300 transition-[width] duration-500 ease-out"
-                style={{ width: `${Math.max(5, progressPct)}%` }}
+                className={`h-full rounded-full transition-all duration-500 ${
+                  queue.isEntering
+                    ? 'w-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.7)]'
+                    : 'w-2/3 mx-auto bg-gradient-to-r from-transparent via-emerald-400/90 to-transparent animate-pulse'
+                }`}
               />
             </div>
           </div>
@@ -116,11 +113,15 @@ export function RankedQueueModal({
         {/* Cancel Button */}
         <button
           type="button"
-          disabled={queue.isSubmitting}
+          disabled={queue.isSubmitting || queue.isEntering}
           onClick={() => void onCancel()}
           className="w-full min-h-[48px] py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-100 font-bold text-sm active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
         >
-          {queue.isSubmitting ? '취소 처리 중...' : '매칭 취소'}
+          {queue.isEntering
+            ? '테이블로 이동 중...'
+            : queue.isSubmitting
+              ? '취소 처리 중...'
+              : '매칭 취소'}
         </button>
       </div>
     </div>
