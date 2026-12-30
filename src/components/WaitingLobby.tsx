@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
+import { canDisplayRoomCode } from '../lib/roomAccess';
 import type { Player, Room } from '../types/game';
 
 interface WaitingLobbyProps {
@@ -53,8 +54,10 @@ export function WaitingLobby({
     }
   };
 
-  const inviteUrl = `${window.location.origin}/?room=${room.code}`;
   const isFriendlyOnline = room.game_mode === 'online' && !room.is_ranked;
+  const inviteMode = isFriendlyOnline ? 'friendly' : 'offline';
+  const inviteUrl = `${window.location.origin}/?room=${room.code}&mode=${inviteMode}`;
+  const showRoomCodeCard = canDisplayRoomCode(room);
   const maxPlayers = room.game_mode === 'online' ? 6 : 8;
   const canStart = players.length >= 2 && players.length <= maxPlayers;
   const isRoomFull = players.length >= maxPlayers;
@@ -98,51 +101,53 @@ export function WaitingLobby({
         </button>
       </div>
 
-      {/* Room Code Card */}
-      <div className="rounded-3xl bg-gradient-to-b from-emerald-950/75 to-slate-900/90 border border-emerald-700/50 p-5 text-center shadow-xl mb-5">
-        <div className="text-xs font-medium text-emerald-300/90 uppercase tracking-wider">
-          방 코드 공유
+      {/* Room Code Card (Private Waiting Room ONLY — strictly hidden in ranked & playing screens) */}
+      {showRoomCodeCard && (
+        <div className="rounded-3xl bg-gradient-to-b from-emerald-950/75 to-slate-900/90 border border-emerald-700/50 p-5 text-center shadow-xl mb-5">
+          <div className="text-xs font-medium text-emerald-300/90 uppercase tracking-wider">
+            방 코드 공유
+          </div>
+          <div className="mt-2 text-4xl font-mono font-extrabold tracking-[0.25em] text-amber-300">
+            {room.code}
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => copyText(room.code, 'code')}
+              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-900/90 border border-slate-700/80 text-xs font-semibold text-slate-100 active:scale-[0.98] transition"
+            >
+              {copiedType === 'code' ? (
+                <>
+                  <Check className="w-4 h-4 text-emerald-400" />
+                  코드 복사됨
+                </>
+              ) : (
+                <>
+                  <Copy className="w-4 h-4 text-amber-400" />
+                  방 코드 복사
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => copyText(inviteUrl, 'link')}
+              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-800/50 border border-emerald-600/50 text-xs font-semibold text-emerald-100 active:scale-[0.98] transition"
+            >
+              {copiedType === 'link' ? (
+                <>
+                  <Check className="w-4 h-4 text-emerald-300" />
+                  링크 복사됨
+                </>
+              ) : (
+                <>
+                  <Link2 className="w-4 h-4 text-emerald-300" />
+                  초대 링크 복사
+                </>
+              )}
+            </button>
+          </div>
         </div>
-        <div className="mt-2 text-4xl font-mono font-extrabold tracking-[0.25em] text-amber-300">
-          {room.code}
-        </div>
-        <div className="mt-4 grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => copyText(room.code, 'code')}
-            className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-900/90 border border-slate-700/80 text-xs font-semibold text-slate-100 active:scale-[0.98] transition"
-          >
-            {copiedType === 'code' ? (
-              <>
-                <Check className="w-4 h-4 text-emerald-400" />
-                코드 복사됨
-              </>
-            ) : (
-              <>
-                <Copy className="w-4 h-4 text-amber-400" />
-                방 코드 복사
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => copyText(inviteUrl, 'link')}
-            className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-800/50 border border-emerald-600/50 text-xs font-semibold text-emerald-100 active:scale-[0.98] transition"
-          >
-            {copiedType === 'link' ? (
-              <>
-                <Check className="w-4 h-4 text-emerald-300" />
-                링크 복사됨
-              </>
-            ) : (
-              <>
-                <Link2 className="w-4 h-4 text-emerald-300" />
-                초대 링크 복사
-              </>
-            )}
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Players List */}
       <div className="flex-1 rounded-3xl bg-slate-900/75 border border-slate-800 p-4 mb-5 flex flex-col">

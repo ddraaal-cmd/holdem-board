@@ -49,9 +49,12 @@ export function App() {
     refreshRoom,
   } = useHoldemRoom();
 
-  const initialRoomCode = useMemo(() => {
+  const initialInvite = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
-    return (params.get('room') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    const code = (params.get('room') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    const rawMode = (params.get('mode') ?? '').toLowerCase();
+    const mode: 'friendly' | 'offline' = rawMode === 'offline' ? 'offline' : 'friendly';
+    return { code, mode };
   }, []);
 
   if (isBootstrapping) {
@@ -71,7 +74,8 @@ export function App() {
   if (!room) {
     return (
       <EntryScreen
-        initialRoomCode={initialRoomCode}
+        initialRoomCode={initialInvite.code}
+        initialJoinMode={initialInvite.mode}
         myProfile={myProfile}
         myBadges={myBadges}
         myBadgeProgress={myBadgeProgress}

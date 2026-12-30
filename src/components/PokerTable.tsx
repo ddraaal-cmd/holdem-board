@@ -2,8 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
-  Check,
-  Copy,
   Crown,
   Eye,
   EyeOff,
@@ -92,7 +90,6 @@ export function PokerTable({
   onRefresh,
   onLeaveRoom,
 }: PokerTableProps) {
-  const [copied, setCopied] = useState(false);
   const [deckColorMode, setDeckColorMode] = useState<DeckColorMode>(() => loadDeckColorMode());
   const [timerSoundEnabled, setTimerSoundEnabled] = useState<boolean>(() => loadTimerSoundEnabled());
   const [isMyCardsHidden, setIsMyCardsHidden] = useState(false);
@@ -341,16 +338,6 @@ export function PokerTable({
       void onTriggerTurnTimeout();
     }
   }, [turnTimerMeta.state.active, turnTimerMeta.remainingMs, onTriggerTurnTimeout]);
-
-  const copyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(room.code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // ignore
-    }
-  };
 
   // Close online leave confirmation modal on ESC
   useEffect(() => {
@@ -1001,25 +988,12 @@ export function PokerTable({
     <div className="h-screen-dynamic overflow-hidden flex flex-col w-full max-w-md md:max-w-xl mx-auto">
       {/* =================================================================== */}
       {/* ZONE 1: Ultra-Compact Single-Row Top Header (shrink-0)              */}
+      {/*         Room code & copy UI are strictly hidden during active play  */}
       {/* =================================================================== */}
       <header className="shrink-0 z-20 bg-[#07111a]/95 backdrop-blur-md border-b border-emerald-900/50 px-2.5 py-1.5">
         <div className="flex items-center justify-between gap-1.5">
-          {/* Room Code Copy Pill */}
-          <button
-            type="button"
-            onClick={copyCode}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700/80 text-[11px] font-mono font-bold text-amber-300 active:scale-95 transition shrink-0"
-          >
-            {copied ? (
-              <Check className="w-3 h-3 text-emerald-400" />
-            ) : (
-              <Copy className="w-3 h-3 text-slate-400" />
-            )}
-            <span>{room.code}</span>
-          </button>
-
           {/* Compact Blind & Hand Counter + Unified Mode Pill */}
-          <div className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-700/50 text-[10px] sm:text-[11px] font-semibold text-emerald-200 min-w-0">
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-950/80 border border-emerald-700/50 text-[10px] sm:text-[11px] font-semibold text-emerald-200 min-w-0">
             <span className="truncate">
               <span className="hidden sm:inline">블라인드 </span>
               {compactBlindText}

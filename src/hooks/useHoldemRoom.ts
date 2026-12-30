@@ -25,6 +25,7 @@ import {
   executeOnlineServerSettlement,
   prepareAllInRunoutReveal,
 } from '../lib/onlineShowdownService';
+import { type JoinRoomExpectedMode } from '../lib/roomAccess';
 import {
   addBotToRoom,
   autoStartNextHand,
@@ -322,7 +323,7 @@ export function useHoldemRoom() {
         let reconnected = false;
         if (stored && currentUid && stored.userId === currentUid) {
           const snap = await fetchRoomSnapshotByCode(stored.roomCode);
-          if (snap && snap.players.some((p) => p.user_id === currentUid)) {
+          if (snap && snap.players.some((p) => !p.is_bot && p.user_id === currentUid)) {
             if (active) {
               setRoom(snap.room);
               setPlayers(snap.players);
@@ -1097,34 +1098,41 @@ export function useHoldemRoom() {
     }
   }, [activeRankedRoom, enterMatchedRankedRoom, refreshActiveRankedRoom]);
 
-  const handleJoinRoom = useCallback(async (code: string, nickname: string) => {
-    setError(null);
-    setIsBusy(true);
-    try {
-      const { room: joinedRoom, player, profile } = await joinRoomByCode(code, nickname);
-      if (player.user_id) {
-        setUserId(player.user_id);
-        saveStoredSession({
-          roomCode: joinedRoom.code,
-          nickname: player.nickname,
-          userId: player.user_id,
-        });
+  const handleJoinRoom = useCallback(
+    async (code: string, nickname: string, expectedMode: JoinRoomExpectedMode) => {
+      setError(null);
+      setIsBusy(true);
+      try {
+        const { room: joinedRoom, player, profile } = await joinRoomByCode(
+          code,
+          nickname,
+          expectedMode,
+        );
+        if (player.user_id) {
+          setUserId(player.user_id);
+          saveStoredSession({
+            roomCode: joinedRoom.code,
+            nickname: player.nickname,
+            userId: player.user_id,
+          });
+        }
+        if (profile) setMyProfile(profile);
+        const snap = await fetchRoomSnapshotById(joinedRoom.id);
+        if (snap) {
+          setRoom(snap.room);
+          setPlayers(snap.players);
+        }
+        if (window.location.search) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '방 입장에 실패했습니다.');
+      } finally {
+        setIsBusy(false);
       }
-      if (profile) setMyProfile(profile);
-      const snap = await fetchRoomSnapshotById(joinedRoom.id);
-      if (snap) {
-        setRoom(snap.room);
-        setPlayers(snap.players);
-      }
-      if (window.location.search) {
-        window.history.replaceState({}, '', window.location.pathname);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '방 입장에 실패했습니다.');
-    } finally {
-      setIsBusy(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   const handleAddBot = useCallback(async () => {
     const currentRoom = roomRef.current;

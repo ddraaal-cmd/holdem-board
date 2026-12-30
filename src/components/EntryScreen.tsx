@@ -32,6 +32,7 @@ import type {
   UserBadgeProgress,
 } from '../types/game';
 import type { RankedQueueViewState } from '../hooks/useHoldemRoom';
+import type { JoinRoomExpectedMode } from '../lib/roomAccess';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { BadgeCollectionModal } from './BadgeCollectionModal';
 import { BadgeMiniPill } from './BadgeMiniPill';
@@ -43,6 +44,7 @@ import { TierGuideModal, TierProgressBar } from './TierGuideModal';
 
 interface EntryScreenProps {
   initialRoomCode: string;
+  initialJoinMode?: JoinRoomExpectedMode;
   myProfile: PlayerProfile | null;
   myBadges: UserBadge[];
   myBadgeProgress: UserBadgeProgress[];
@@ -55,7 +57,11 @@ interface EntryScreenProps {
   onUpdateNickname: (nickname: string) => Promise<UpdateNicknameResult>;
   onEquipBadge: (badgeId: string | null) => Promise<{ ok: boolean; error?: string }>;
   onCreateRoom: (nickname: string, gameMode: GameMode) => Promise<void>;
-  onJoinRoom: (code: string, nickname: string) => Promise<void>;
+  onJoinRoom: (
+    code: string,
+    nickname: string,
+    expectedMode: JoinRoomExpectedMode,
+  ) => Promise<void>;
   onJoinRankedQueue: (nickname: string) => Promise<void>;
   onCancelRankedQueue: () => Promise<void>;
   onRejoinActiveRankedRoom: () => Promise<void>;
@@ -74,6 +80,7 @@ const sanitizeRoomCode = (raw: string) =>
 
 export function EntryScreen({
   initialRoomCode,
+  initialJoinMode = 'friendly',
   myProfile,
   myBadges,
   myBadgeProgress,
@@ -93,14 +100,22 @@ export function EntryScreen({
   onClearError,
 }: EntryScreenProps) {
   const [friendlyTab, setFriendlyTab] = useState<'create' | 'join'>(
-    initialRoomCode ? 'join' : 'create',
+    initialRoomCode && initialJoinMode === 'friendly' ? 'join' : 'create',
   );
-  const [friendlyCode, setFriendlyCode] = useState(() => sanitizeRoomCode(initialRoomCode));
+  const [friendlyCode, setFriendlyCode] = useState(() =>
+    initialJoinMode === 'friendly' ? sanitizeRoomCode(initialRoomCode) : '',
+  );
 
-  // Tier 3: Offline Chip Board accordion — collapsed by default
-  const [isOfflineOpen, setIsOfflineOpen] = useState(false);
-  const [offlineTab, setOfflineTab] = useState<'create' | 'join'>('create');
-  const [offlineCode, setOfflineCode] = useState('');
+  // Tier 3: Offline Chip Board accordion — collapsed by default (opens only for explicit offline invite)
+  const [isOfflineOpen, setIsOfflineOpen] = useState(
+    Boolean(initialRoomCode && initialJoinMode === 'offline'),
+  );
+  const [offlineTab, setOfflineTab] = useState<'create' | 'join'>(
+    initialRoomCode && initialJoinMode === 'offline' ? 'join' : 'create',
+  );
+  const [offlineCode, setOfflineCode] = useState(() =>
+    initialJoinMode === 'offline' ? sanitizeRoomCode(initialRoomCode) : '',
+  );
 
   const [isNicknameModalOpen, setIsNicknameModalOpen] = useState(false);
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
@@ -139,14 +154,14 @@ export function EntryScreen({
         break;
       case 'join_friendly':
         setFriendlyCode(action.code);
-        void onJoinRoom(action.code, nick);
+        void onJoinRoom(action.code, nick, 'friendly');
         break;
       case 'create_offline':
         void onCreateRoom(nick, 'offline');
         break;
       case 'join_offline':
         setOfflineCode(action.code);
-        void onJoinRoom(action.code, nick);
+        void onJoinRoom(action.code, nick, 'offline');
         break;
     }
   };
@@ -398,11 +413,9 @@ export function EntryScreen({
                 <Shield className="w-4 h-4 shrink-0" />
                 <span>진행 중인 랭크 게임이 있습니다</span>
               </div>
-              {activeRankedRoom?.room_code && (
-                <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-lg bg-slate-900 border border-amber-400/40 text-amber-200">
-                  {activeRankedRoom.room_code}
-                </span>
-              )}
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-900 border border-amber-400/40 text-amber-200">
+                매칭 진행 중
+              </span>
             </div>
             <p className="text-[11px] text-slate-300 leading-snug">
               현재 참가 중인 경기가 종료되거나 탈락하기 전까지 새 매칭에 입장할 수 없습니다.

@@ -21,6 +21,11 @@ import type {
   UserBadge,
   UserBadgeProgress,
 } from '../types/game';
+import {
+  INVALID_ROOM_CODE_MODE_ERROR,
+  type JoinRoomExpectedMode,
+  validateRoomModeForJoin,
+} from './roomAccess';
 import { supabase } from './supabase';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -297,9 +302,11 @@ export async function createRoom(
     throw new Error('방 생성에 실패했습니다. 다시 시도해 주세요.');
   }
 
+  const expectedMode: JoinRoomExpectedMode = gameMode === 'online' ? 'friendly' : 'offline';
   const { data: playerData, error: joinError } = await client.rpc('join_room_by_code', {
     p_code: createdRoom.code,
     p_nickname: cleanNick,
+    p_expected_mode: expectedMode,
   });
 
   if (joinError || !playerData) {
@@ -312,6 +319,7 @@ export async function createRoom(
 export async function joinRoomByCode(
   code: string,
   nickname: string,
+  expectedMode: JoinRoomExpectedMode,
 ): Promise<{ room: Room; player: Player; profile: PlayerProfile | null }> {
   const client = requireClient();
   await ensureAnonymousAuth();
@@ -326,6 +334,26 @@ export async function joinRoomByCode(
     throw new Error('닉네임은 1~20자로 입력해 주세요.');
   }
 
+  // Frontend defense-in-depth mode verification BEFORE invoking join RPC
+  const { data: preRoomData } = await client
+    .from('rooms')
+    .select('id, game_mode, is_ranked, status')
+    .eq('code', cleanCode)
+    .maybeSingle();
+
+  if (preRoomData) {
+    const preCheck = validateRoomModeForJoin(
+      {
+        game_mode: preRoomData.game_mode === 'online' ? 'online' : 'offline',
+        is_ranked: Boolean(preRoomData.is_ranked),
+      },
+      expectedMode,
+    );
+    if (!preCheck.ok) {
+      throw new Error(preCheck.error);
+    }
+  }
+
   let profile: PlayerProfile | null = null;
   try {
     profile = await ensurePlayerProfile(cleanNick);
@@ -336,6 +364,7 @@ export async function joinRoomByCode(
   const { data: playerData, error: joinError } = await client.rpc('join_room_by_code', {
     p_code: cleanCode,
     p_nickname: cleanNick,
+    p_expected_mode: expectedMode,
   });
 
   if (joinError || !playerData) {
@@ -353,7 +382,13 @@ export async function joinRoomByCode(
     throw new Error('방 정보를 불러오지 못했습니다.');
   }
 
-  return { room: normalizeRoom(roomData as Room), player, profile };
+  const normalizedRoom = normalizeRoom(roomData as Room);
+  const postCheck = validateRoomModeForJoin(normalizedRoom, expectedMode);
+  if (!postCheck.ok) {
+    throw new Error(postCheck.error);
+  }
+
+  return { room: normalizedRoom, player, profile };
 }
 
 export async function fetchRoomSnapshotByCode(code: string): Promise<GameStateSnapshot | null> {
@@ -1053,6 +1088,8 @@ export async function fetchRoomPlayerPublicMeta(
 function mapRpcError(message?: string): string {
   if (!message) return '요청 처리 중 오류가 발생했습니다.';
   if (message.includes('ROOM_NOT_FOUND')) return '존재하지 않는 방 코드입니다.';
+  if (message.includes('INVALID_ROOM_MODE') || message.includes('RANKED_ROOM_JOIN_FORBIDDEN'))
+    return INVALID_ROOM_CODE_MODE_ERROR;
   if (message.includes('ROOM_ALREADY_STARTED')) return '이미 게임이 시작된 방입니다.';
   if (message.includes('ROOM_FULL'))
     return '방이 가득 찼습니다. (6-Max 최대 6명 · 오프라인 보드 최대 8명)';
