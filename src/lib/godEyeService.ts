@@ -239,6 +239,24 @@ export async function fetchMyRecentMatches(limit = 10): Promise<RecentMatchSumma
   }));
 }
 
+function normalizeClientAudioUrls(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof k === 'string' && k.length > 0 && typeof v === 'string' && v.length > 0) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function normalizeClientAudioStatus(raw: unknown): GodEyeAudioStatus {
+  if (raw === 'pending' || raw === 'generating' || raw === 'ready' || raw === 'unavailable') {
+    return raw;
+  }
+  return 'unavailable';
+}
+
 export async function invokeAnalyzeGodEye(
   roomId: string,
   mode: GodEyeAnalyzeMode = 'open',
@@ -249,20 +267,51 @@ export async function invokeAnalyzeGodEye(
   });
 
   if (error) {
-    // Parse structured server JSON body on 402/403/404/409 responses cleanly
+    let httpStatus: number | undefined;
+    let rawBody = '';
+    let parsed: GodEyeAnalyzeResponse | null = null;
+
     try {
       const ctx = (error as { context?: Response }).context;
-      if (ctx && typeof ctx.json === 'function') {
-        const parsed = (await ctx.json()) as GodEyeAnalyzeResponse;
-        if (parsed && typeof parsed === 'object') {
-          return {
-            ...parsed,
-            ok: false,
-          };
+      if (ctx) {
+        httpStatus = typeof ctx.status === 'number' ? ctx.status : undefined;
+        if (typeof ctx.text === 'function') {
+          rawBody = await ctx.text();
+          if (rawBody) {
+            try {
+              const maybeObj = JSON.parse(rawBody) as GodEyeAnalyzeResponse;
+              if (maybeObj && typeof maybeObj === 'object') {
+                parsed = maybeObj;
+              }
+            } catch {
+              // Non-JSON response body (e.g. gateway error text)
+            }
+          }
+        } else if (typeof ctx.json === 'function') {
+          const maybeObj = (await ctx.json()) as GodEyeAnalyzeResponse;
+          if (maybeObj && typeof maybeObj === 'object') {
+            parsed = maybeObj;
+            rawBody = JSON.stringify(maybeObj);
+          }
         }
       }
     } catch {
-      // Fall through to generic error payload
+      // Ignore secondary body-read errors
+    }
+
+    console.error('[godEyeService] analyze-god-eye request failed:', {
+      roomId,
+      mode,
+      httpStatus,
+      errorMessage: error.message,
+      responseBody: rawBody || parsed,
+    });
+
+    if (parsed) {
+      return {
+        ...parsed,
+        ok: false,
+      };
     }
 
     return {
@@ -272,10 +321,20 @@ export async function invokeAnalyzeGodEye(
   }
 
   if (!data || typeof data !== 'object') {
+    console.error('[godEyeService] analyze-god-eye returned empty payload:', {
+      roomId,
+      mode,
+      data,
+    });
     return { ok: false, error: 'EMPTY_RESPONSE' };
   }
 
-  return data as GodEyeAnalyzeResponse;
+  const response = data as GodEyeAnalyzeResponse;
+  return {
+    ...response,
+    audio_status: normalizeClientAudioStatus(response.audio_status),
+    audio_urls: normalizeClientAudioUrls(response.audio_urls),
+  };
 }
 
 // ============================================================================

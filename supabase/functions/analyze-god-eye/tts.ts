@@ -292,56 +292,68 @@ export async function synthesizeAndCacheReportAudio(
     return { audio_status: 'unavailable', audio_paths: null };
   }
 
-  const settled = await Promise.allSettled(
-    highlights.map(async (highlight) => {
-      const highlightId = highlight.highlight_id;
-      const script = buildHighlightNarrationText(highlight);
-      const mp3Bytes = await synthesizeSingleHighlightMp3(script, {
-        apiKey,
-        voiceName,
-        timeoutMs: options.timeoutMs ?? TTS_REQUEST_TIMEOUT_MS,
-        fetchImpl: options.fetchImpl,
-      });
-
-      const objectPath = `${roomId}/${highlightId}.mp3`;
-      const { error: uploadErr } = await supabaseAdmin.storage
-        .from(TTS_BUCKET_NAME)
-        .upload(objectPath, mp3Bytes, {
-          upsert: true,
-          contentType: 'audio/mpeg',
+  try {
+    const settled = await Promise.allSettled(
+      highlights.map(async (highlight) => {
+        const highlightId = highlight.highlight_id;
+        const script = buildHighlightNarrationText(highlight);
+        const mp3Bytes = await synthesizeSingleHighlightMp3(script, {
+          apiKey,
+          voiceName,
+          timeoutMs: options.timeoutMs ?? TTS_REQUEST_TIMEOUT_MS,
+          fetchImpl: options.fetchImpl,
         });
 
-      if (uploadErr) {
-        throw new Error(`STORAGE_UPLOAD_FAILED(${objectPath}): ${uploadErr.message}`);
+        const objectPath = `${roomId}/${highlightId}.mp3`;
+        const { error: uploadErr } = await supabaseAdmin.storage
+          .from(TTS_BUCKET_NAME)
+          .upload(objectPath, mp3Bytes, {
+            upsert: true,
+            contentType: 'audio/mpeg',
+          });
+
+        if (uploadErr) {
+          throw new Error(`STORAGE_UPLOAD_FAILED(${objectPath}): ${uploadErr.message}`);
+        }
+
+        return { highlightId, objectPath };
+      }),
+    );
+
+    const audioPaths: Record<string, string> = {};
+    for (let i = 0; i < settled.length; i += 1) {
+      const res = settled[i];
+      if (res.status === 'fulfilled') {
+        audioPaths[res.value.highlightId] = res.value.objectPath;
+      } else {
+        console.error('[analyze-god-eye:tts] HIGHLIGHT_TTS_FAILED:', {
+          roomId,
+          highlightId: highlights[i]?.highlight_id,
+          voiceName,
+          reason: res.reason instanceof Error ? res.reason.message : String(res.reason),
+        });
       }
-
-      return { highlightId, objectPath };
-    }),
-  );
-
-  const audioPaths: Record<string, string> = {};
-  for (let i = 0; i < settled.length; i += 1) {
-    const res = settled[i];
-    if (res.status === 'fulfilled') {
-      audioPaths[res.value.highlightId] = res.value.objectPath;
-    } else {
-      console.error('[analyze-god-eye:tts] HIGHLIGHT_TTS_FAILED:', {
-        roomId,
-        highlightId: highlights[i]?.highlight_id,
-        voiceName,
-        reason: res.reason instanceof Error ? res.reason.message : String(res.reason),
-      });
     }
+
+    const hasAnyAudio = Object.keys(audioPaths).length > 0;
+    const finalStatus: GodEyeAudioStatus = hasAnyAudio ? 'ready' : 'unavailable';
+    const finalPaths = hasAnyAudio ? audioPaths : null;
+
+    await persistAudioState(finalStatus, finalPaths);
+
+    return {
+      audio_status: finalStatus,
+      audio_paths: finalPaths,
+    };
+  } catch (unexpectedErr) {
+    console.error('[analyze-god-eye:tts] SYNTHESIZE_AND_CACHE_UNEXPECTED:', {
+      roomId,
+      message: unexpectedErr instanceof Error ? unexpectedErr.message : String(unexpectedErr),
+    });
+    await persistAudioState('unavailable', null);
+    return {
+      audio_status: 'unavailable',
+      audio_paths: null,
+    };
   }
-
-  const hasAnyAudio = Object.keys(audioPaths).length > 0;
-  const finalStatus: GodEyeAudioStatus = hasAnyAudio ? 'ready' : 'unavailable';
-  const finalPaths = hasAnyAudio ? audioPaths : null;
-
-  await persistAudioState(finalStatus, finalPaths);
-
-  return {
-    audio_status: finalStatus,
-    audio_paths: finalPaths,
-  };
 }

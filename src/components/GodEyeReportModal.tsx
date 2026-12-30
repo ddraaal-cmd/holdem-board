@@ -252,12 +252,15 @@ export function GodEyeReportModal({
   }, [isOpen, roomId, needsBackgroundPolling, pollLimitReached, runPollOnce]);
 
   // Preload signed MP3 URLs into in-memory Blob URLs as soon as `audio_urls` arrives
+  const safeAudioUrls = useMemo<Record<string, string>>(() => {
+    const raw = report?.audio_urls;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    return raw;
+  }, [report?.audio_urls]);
+
   useEffect(() => {
     if (!isOpen) return;
-    const audioUrls = report?.audio_urls;
-    if (!audioUrls || typeof audioUrls !== 'object') return;
-
-    const entries = Object.entries(audioUrls).filter(
+    const entries = Object.entries(safeAudioUrls).filter(
       ([hId, signedUrl]) =>
         Boolean(hId) &&
         typeof signedUrl === 'string' &&
@@ -306,7 +309,7 @@ export function GodEyeReportModal({
           }
         });
     }
-  }, [isOpen, report?.audio_urls]);
+  }, [isOpen, safeAudioUrls]);
 
   const playHighlightAudio = useCallback(
     async (
@@ -316,7 +319,7 @@ export function GodEyeReportModal({
       const src =
         opts.overrideSrc ??
         blobUrlsRef.current[highlightId] ??
-        report?.audio_urls?.[highlightId];
+        safeAudioUrls[highlightId];
 
       if (!src) return false;
       if (opts.isAutoPlay && playedHighlightIdsRef.current.has(highlightId)) {
@@ -376,7 +379,7 @@ export function GodEyeReportModal({
         return false;
       }
     },
-    [report?.audio_urls, resolveAudio],
+    [safeAudioUrls, resolveAudio],
   );
 
   const handlePauseAudio = useCallback(() => {
@@ -410,11 +413,11 @@ export function GodEyeReportModal({
   const handleReplayActiveHighlight = useCallback(
     (highlightId: string) => {
       setVoiceEnabled(true);
-      const src = blobUrlsRef.current[highlightId] ?? report?.audio_urls?.[highlightId];
+      const src = blobUrlsRef.current[highlightId] ?? safeAudioUrls[highlightId];
       if (!src) return;
       void playHighlightAudio(highlightId, { isAutoPlay: false, overrideSrc: src });
     },
-    [playHighlightAudio, report?.audio_urls],
+    [playHighlightAudio, safeAudioUrls],
   );
 
   const handleToggleVoiceEnabled = useCallback(() => {
@@ -486,36 +489,54 @@ export function GodEyeReportModal({
   const facts = report?.facts_json ?? null;
   const ai = report?.ai_json ?? null;
   const status = report?.status ?? 'generating';
-  const audioStatus = report?.audio_status ?? 'pending';
+  const audioStatus = report?.audio_status ?? 'unavailable';
   const isGenerating = status === 'generating';
   const isFallback = status === 'fallback';
   const canRetry = Boolean(report?.can_retry && (report?.retry_count ?? 0) < 3);
 
-  const highlights = facts?.highlights ?? [];
+  const highlights = Array.isArray(facts?.highlights) ? facts.highlights : [];
+  const summaryPlayers = Array.isArray(facts?.match_summary?.players)
+    ? facts.match_summary.players
+    : [];
+  const aiHighlights = Array.isArray(ai?.highlights) ? ai.highlights : [];
+
   const safeActiveIdx = Math.min(Math.max(0, activeIdx), Math.max(0, highlights.length - 1));
   const activeHighlight = highlights[safeActiveIdx] ?? null;
-  const activeAiHighlight =
-    activeHighlight && ai
-      ? ai.highlights.find((item) => item.highlight_id === activeHighlight.highlight_id) ?? null
-      : null;
+  const activeAiHighlight = activeHighlight
+    ? aiHighlights.find((item) => item.highlight_id === activeHighlight.highlight_id) ?? null
+    : null;
+
+  const activePeelTargets = Array.isArray(activeHighlight?.peel_targets)
+    ? activeHighlight.peel_targets
+    : [];
+  const activeBoardCards = Array.isArray(activeHighlight?.board_cards)
+    ? activeHighlight.board_cards
+    : [];
+  const activeKeyActions = Array.isArray(activeHighlight?.key_actions)
+    ? activeHighlight.key_actions
+    : [];
+  const activeSnipeSeats = Array.isArray(activeHighlight?.ice_heart_snipe_seats)
+    ? activeHighlight.ice_heart_snipe_seats
+    : [];
 
   const makePeelKey = (highlightId: string, seat: number) => `${highlightId}:${seat}`;
 
   const getUnpeeledCount = (
     hId: string,
-    targets: NonNullable<typeof activeHighlight>['peel_targets'],
+    targets: NonNullable<typeof activeHighlight>['peel_targets'] | null | undefined,
   ) =>
-    targets.filter((t) => t.was_hidden_in_game && !revealedKeys.has(makePeelKey(hId, t.seat)))
-      .length;
+    (Array.isArray(targets) ? targets : []).filter(
+      (t) => t.was_hidden_in_game && !revealedKeys.has(makePeelKey(hId, t.seat)),
+    ).length;
 
   const activeUnpeeledCount = activeHighlight
-    ? getUnpeeledCount(activeHighlight.highlight_id, activeHighlight.peel_targets)
+    ? getUnpeeledCount(activeHighlight.highlight_id, activePeelTargets)
     : 0;
   const isCommentaryLocked = activeUnpeeledCount > 0;
 
   // Prefer in-memory Blob URL for zero-latency playback; fall back to signed URL once preload settles
   const activeHighlightId = activeHighlight?.highlight_id ?? null;
-  const activeSignedUrl = activeHighlightId ? report?.audio_urls?.[activeHighlightId] ?? null : null;
+  const activeSignedUrl = activeHighlightId ? safeAudioUrls[activeHighlightId] ?? null : null;
   const activeBlobUrl = activeHighlightId ? blobUrls[activeHighlightId] ?? null : null;
   const isPreloadingActive = activeHighlightId ? preloadingIds.has(activeHighlightId) : false;
   const activeReadyAudioSrc =
@@ -568,7 +589,7 @@ export function GodEyeReportModal({
     if (!activeHighlight || activeHighlight.highlight_id !== highlightId) return;
 
     // STRICT TIMING GUARD: Only trigger when remaining unpeeled hidden cards hits ZERO!
-    const remainingAfter = activeHighlight.peel_targets.filter(
+    const remainingAfter = activePeelTargets.filter(
       (t) => t.was_hidden_in_game && !nextKeys.has(makePeelKey(highlightId, t.seat)),
     ).length;
 
@@ -602,7 +623,7 @@ export function GodEyeReportModal({
     if (!activeHighlight) return;
     const hId = activeHighlight.highlight_id;
     const nextKeys = new Set(revealedKeysRef.current);
-    for (const t of activeHighlight.peel_targets) {
+    for (const t of activePeelTargets) {
       if (t.was_hidden_in_game) {
         nextKeys.add(makePeelKey(hId, t.seat));
       }
@@ -752,9 +773,9 @@ export function GodEyeReportModal({
             ) : null}
 
             {/* Compact Standings Strip (ZERO AI/bot labels — pure nicknames!) */}
-            {facts.match_summary.players.length > 0 && (
+            {summaryPlayers.length > 0 && (
               <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/10">
-                {facts.match_summary.players.map((p) => (
+                {summaryPlayers.map((p) => (
                   <span
                     key={`summary-seat-${p.seat}`}
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10.5px] font-bold border ${
@@ -901,7 +922,7 @@ export function GodEyeReportModal({
                   </span>
                 </div>
 
-                {activeHighlight.ice_heart_snipe_seats.length > 0 && (
+                {activeSnipeSeats.length > 0 && (
                   <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-cyan-950/80 border border-cyan-300/60 text-[11px] font-black text-cyan-200">
                     <Snowflake className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
                     <span>❄️ 얼음심장 저격 성공!</span>
@@ -930,9 +951,9 @@ export function GodEyeReportModal({
                     <div className="text-[10px] font-bold text-slate-400 mb-1.5">
                       공용 보드 카드
                     </div>
-                    {activeHighlight.board_cards.length > 0 ? (
+                    {activeBoardCards.length > 0 ? (
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        {activeHighlight.board_cards.map((code, idx) => (
+                        {activeBoardCards.map((code, idx) => (
                           <PlayingCard
                             key={`board-${activeHighlight.highlight_id}-${idx}-${code}`}
                             code={code}
@@ -948,13 +969,13 @@ export function GodEyeReportModal({
                     )}
                   </div>
 
-                  {activeHighlight.key_actions.length > 0 && (
+                  {activeKeyActions.length > 0 && (
                     <div>
                       <div className="text-[10px] font-bold text-slate-400 mb-1.5">
                         핵심 베팅 흐름
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {activeHighlight.key_actions.map((ka, idx) => (
+                        {activeKeyActions.map((ka, idx) => (
                           <span
                             key={`ka-${activeHighlight.highlight_id}-${idx}`}
                             className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[10.5px] font-bold ${
@@ -981,7 +1002,7 @@ export function GodEyeReportModal({
               </div>
 
               {/* Interactive Card Peeling Section */}
-              {activeHighlight.peel_targets.length > 0 && (
+              {activePeelTargets.length > 0 && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 px-0.5">
                     <span className="text-xs font-extrabold text-cyan-200 flex items-center gap-1.5">
@@ -1006,7 +1027,7 @@ export function GodEyeReportModal({
                   </div>
 
                   <div className="grid grid-cols-1 gap-2">
-                    {activeHighlight.peel_targets.map((target) => (
+                    {activePeelTargets.map((target) => (
                       <CardPeelReveal
                         key={makePeelKey(activeHighlight.highlight_id, target.seat)}
                         target={target}

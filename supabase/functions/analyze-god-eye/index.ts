@@ -27,13 +27,72 @@ const ZOMBIE_LOCK_MS = 45_000;
 const AUDIO_ZOMBIE_LOCK_MS = 45_000;
 const AUDIO_SIGNED_URL_EXPIRES_SEC = 3600;
 const MAX_FREE_RETRIES = 3;
-const REPORT_SELECT_COLUMNS =
-  'room_id, status, facts_json, ai_json, model_used, retry_count, started_at, completed_at, updated_at, audio_status, audio_paths';
+const REPORT_BASE_SELECT_COLUMNS =
+  'room_id, status, facts_json, ai_json, model_used, retry_count, started_at, completed_at, updated_at';
+const REPORT_SELECT_COLUMNS = `${REPORT_BASE_SELECT_COLUMNS}, audio_status, audio_paths`;
 
 type AnalyzeMode = 'open' | 'poll' | 'retry';
 
+interface HydratedReportRow extends MatchGodEyeReportRow {
+  /** Internal runtime flag set when Step 4-4 SQL columns (`audio_status`/`audio_paths`) are not yet migrated. */
+  _audioSchemaMissing?: boolean;
+}
+
 function hasGoogleTtsApiKey(): boolean {
   return Boolean((Deno.env.get('GOOGLE_TTS_API_KEY') ?? '').trim());
+}
+
+/**
+ * Detects Postgres `42703` (undefined_column) / PostgREST `PGRST204` schema-cache errors
+ * for Step 4-4 `audio_status` / `audio_paths` columns so text reports NEVER crash with 500
+ * even before `supabase/migrations/step4_4_god_eye_audio.sql` is applied.
+ */
+function isMissingAudioColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: unknown; message?: unknown; details?: unknown; hint?: unknown };
+  const code = typeof e.code === 'string' ? e.code : '';
+  const combined = `${String(e.message ?? '')} ${String(e.details ?? '')} ${String(e.hint ?? '')}`.toLowerCase();
+  if (code === '42703' || code === 'PGRST204') {
+    return combined.includes('audio_status') || combined.includes('audio_paths');
+  }
+  return (
+    (combined.includes('audio_status') || combined.includes('audio_paths')) &&
+    (combined.includes('does not exist') || combined.includes('schema cache'))
+  );
+}
+
+function normalizeAudioPaths(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const entries = Object.entries(raw as Record<string, unknown>).filter(
+    ([k, v]) => typeof k === 'string' && k.length > 0 && typeof v === 'string' && v.length > 0,
+  ) as Array<[string, string]>;
+  if (entries.length === 0) return null;
+  return Object.fromEntries(entries);
+}
+
+function normalizeReportRow(
+  raw: Record<string, unknown> | null | undefined,
+  audioSchemaMissing = false,
+): HydratedReportRow | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as unknown as MatchGodEyeReportRow;
+  const rawAudioStatus = r.audio_status;
+  const validAudioStatus: GodEyeAudioStatus =
+    audioSchemaMissing
+      ? 'unavailable'
+      : rawAudioStatus === 'pending' ||
+          rawAudioStatus === 'generating' ||
+          rawAudioStatus === 'ready' ||
+          rawAudioStatus === 'unavailable'
+        ? rawAudioStatus
+        : 'pending';
+
+  return {
+    ...r,
+    audio_status: validAudioStatus,
+    audio_paths: audioSchemaMissing ? null : normalizeAudioPaths(r.audio_paths),
+    _audioSchemaMissing: audioSchemaMissing,
+  };
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -115,25 +174,41 @@ async function runAiCommentary(
     });
 
     const nowIso = new Date().toISOString();
-    let readyQuery = adminClient
-      .from('match_god_eye_reports')
-      .update({
+    let audioSchemaMissing = false;
+
+    const persistReady = async (includeAudioCols: boolean) => {
+      const payload: Record<string, unknown> = {
         status: 'ready',
         ai_json: aiJson,
         model_used: modelUsed,
         completed_at: nowIso,
-        audio_status: initialAudioStatus,
-        audio_paths: null,
         updated_at: nowIso,
-      })
-      .eq('room_id', roomId)
-      .eq('status', 'generating');
-    if (expectedStartedAt) {
-      readyQuery = readyQuery.eq('started_at', expectedStartedAt);
+      };
+      if (includeAudioCols) {
+        payload.audio_status = initialAudioStatus;
+        payload.audio_paths = null;
+      }
+      let q = adminClient
+        .from('match_god_eye_reports')
+        .update(payload)
+        .eq('room_id', roomId)
+        .eq('status', 'generating');
+      if (expectedStartedAt) {
+        q = q.eq('started_at', expectedStartedAt);
+      }
+      return await q.select('room_id').maybeSingle();
+    };
+
+    let { data: savedRow, error: readyErr } = await persistReady(true);
+    if (readyErr && isMissingAudioColumnError(readyErr)) {
+      audioSchemaMissing = true;
+      console.warn(
+        '[analyze-god-eye] AUDIO_COLUMNS_MISSING_MIGRATION_NEEDED (save ready): Run supabase/migrations/step4_4_god_eye_audio.sql',
+      );
+      const retryRes = await persistReady(false);
+      savedRow = retryRes.data;
+      readyErr = retryRes.error;
     }
-    const { data: savedRow, error: readyErr } = await readyQuery
-      .select('room_id')
-      .maybeSingle();
 
     if (readyErr) {
       console.error('[analyze-god-eye] SAVE_READY_ERROR:', {
@@ -144,10 +219,14 @@ async function runAiCommentary(
       return;
     }
 
-    if (savedRow && ttsEnabled) {
-      await synthesizeAndCacheReportAudio(adminClient, roomId, aiJson, {
-        requireGeneratingStatus: true,
-      });
+    if (savedRow && ttsEnabled && !audioSchemaMissing) {
+      try {
+        await synthesizeAndCacheReportAudio(adminClient, roomId, aiJson, {
+          requireGeneratingStatus: true,
+        });
+      } catch (ttsErr) {
+        console.error('[analyze-god-eye] READY_TTS_ISOLATED_ERROR:', { roomId, ttsErr });
+      }
     }
   } catch (err) {
     let fallbackReason: GodEyeFallbackReason = 'UNAVAILABLE';
@@ -167,24 +246,40 @@ async function runAiCommentary(
     try {
       const fallbackJson = buildRuleBasedFallbackAiJson(factsJson, fallbackReason);
       const nowIso = new Date().toISOString();
-      let fbQuery = adminClient
-        .from('match_god_eye_reports')
-        .update({
+      let audioSchemaMissing = false;
+
+      const persistFallback = async (includeAudioCols: boolean) => {
+        const payload: Record<string, unknown> = {
           status: 'fallback',
           ai_json: fallbackJson,
           model_used: 'rule-based-fallback',
-          audio_status: initialAudioStatus,
-          audio_paths: null,
           updated_at: nowIso,
-        })
-        .eq('room_id', roomId)
-        .eq('status', 'generating');
-      if (expectedStartedAt) {
-        fbQuery = fbQuery.eq('started_at', expectedStartedAt);
+        };
+        if (includeAudioCols) {
+          payload.audio_status = initialAudioStatus;
+          payload.audio_paths = null;
+        }
+        let q = adminClient
+          .from('match_god_eye_reports')
+          .update(payload)
+          .eq('room_id', roomId)
+          .eq('status', 'generating');
+        if (expectedStartedAt) {
+          q = q.eq('started_at', expectedStartedAt);
+        }
+        return await q.select('room_id').maybeSingle();
+      };
+
+      let { data: savedFallbackRow, error: fbErr } = await persistFallback(true);
+      if (fbErr && isMissingAudioColumnError(fbErr)) {
+        audioSchemaMissing = true;
+        console.warn(
+          '[analyze-god-eye] AUDIO_COLUMNS_MISSING_MIGRATION_NEEDED (save fallback): Run supabase/migrations/step4_4_god_eye_audio.sql',
+        );
+        const retryRes = await persistFallback(false);
+        savedFallbackRow = retryRes.data;
+        fbErr = retryRes.error;
       }
-      const { data: savedFallbackRow, error: fbErr } = await fbQuery
-        .select('room_id')
-        .maybeSingle();
 
       if (fbErr) {
         console.error('[analyze-god-eye] SAVE_FALLBACK_ERROR:', {
@@ -195,10 +290,14 @@ async function runAiCommentary(
         return;
       }
 
-      if (savedFallbackRow && ttsEnabled) {
-        await synthesizeAndCacheReportAudio(adminClient, roomId, fallbackJson, {
-          requireGeneratingStatus: true,
-        });
+      if (savedFallbackRow && ttsEnabled && !audioSchemaMissing) {
+        try {
+          await synthesizeAndCacheReportAudio(adminClient, roomId, fallbackJson, {
+            requireGeneratingStatus: true,
+          });
+        } catch (ttsErr) {
+          console.error('[analyze-god-eye] FALLBACK_TTS_ISOLATED_ERROR:', { roomId, ttsErr });
+        }
       }
     } catch (innerErr) {
       console.error('[analyze-god-eye] FALLBACK_UNEXPECTED_ERROR:', {
@@ -217,28 +316,45 @@ async function tryRecoverZombieLock(
   adminClient: SupabaseClient,
   roomId: string,
   currentStartedAt: string | null,
-): Promise<MatchGodEyeReportRow | null> {
+): Promise<HydratedReportRow | null> {
   if (!isZombieLockExpired(currentStartedAt)) return null;
 
   const nowIso = new Date().toISOString();
   const zombieCutoffIso = new Date(Date.now() - ZOMBIE_LOCK_MS).toISOString();
 
-  const query = adminClient
-    .from('match_god_eye_reports')
-    .update({
-      started_at: nowIso,
-      updated_at: nowIso,
-    })
-    .eq('room_id', roomId)
-    .eq('status', 'generating');
+  const runUpdate = async (selectCols: string) => {
+    const query = adminClient
+      .from('match_god_eye_reports')
+      .update({
+        started_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('room_id', roomId)
+      .eq('status', 'generating');
 
-  const guarded = currentStartedAt
-    ? query.lt('started_at', zombieCutoffIso)
-    : query.is('started_at', null);
+    const guarded = currentStartedAt
+      ? query.lt('started_at', zombieCutoffIso)
+      : query.is('started_at', null);
 
-  const { data, error } = await guarded
-    .select(REPORT_SELECT_COLUMNS)
-    .maybeSingle();
+    return await guarded.select(selectCols).maybeSingle();
+  };
+
+  let { data, error } = await runUpdate(REPORT_SELECT_COLUMNS);
+  if (error && isMissingAudioColumnError(error)) {
+    console.warn(
+      '[analyze-god-eye] AUDIO_COLUMNS_MISSING_MIGRATION_NEEDED (zombie recovery): Run supabase/migrations/step4_4_god_eye_audio.sql',
+    );
+    const fallbackRes = await runUpdate(REPORT_BASE_SELECT_COLUMNS);
+    if (fallbackRes.error) {
+      console.error('[analyze-god-eye] ZOMBIE_RECOVERY_ERROR:', {
+        roomId,
+        code: fallbackRes.error.code,
+        message: fallbackRes.error.message,
+      });
+      return null;
+    }
+    return normalizeReportRow(fallbackRes.data as Record<string, unknown> | null, true);
+  }
 
   if (error) {
     console.error('[analyze-god-eye] ZOMBIE_RECOVERY_ERROR:', {
@@ -249,13 +365,13 @@ async function tryRecoverZombieLock(
     return null;
   }
 
-  return (data as MatchGodEyeReportRow | null) ?? null;
+  return normalizeReportRow(data as Record<string, unknown> | null, false);
 }
 
 async function fetchReportRow(
   adminClient: SupabaseClient,
   roomId: string,
-): Promise<MatchGodEyeReportRow | null> {
+): Promise<HydratedReportRow | null> {
   const { data, error } = await adminClient
     .from('match_god_eye_reports')
     .select(REPORT_SELECT_COLUMNS)
@@ -263,138 +379,184 @@ async function fetchReportRow(
     .limit(1)
     .maybeSingle();
 
+  if (error && isMissingAudioColumnError(error)) {
+    console.warn(
+      '[analyze-god-eye] AUDIO_COLUMNS_MISSING_MIGRATION_NEEDED (fetchReportRow): Run supabase/migrations/step4_4_god_eye_audio.sql to enable Leda voice narration.',
+    );
+    const { data: baseData, error: baseError } = await adminClient
+      .from('match_god_eye_reports')
+      .select(REPORT_BASE_SELECT_COLUMNS)
+      .eq('room_id', roomId)
+      .limit(1)
+      .maybeSingle();
+
+    if (baseError) {
+      throw baseError;
+    }
+    return normalizeReportRow(baseData as Record<string, unknown> | null, true);
+  }
+
   if (error) {
     throw error;
   }
-  return (data as MatchGodEyeReportRow | null) ?? null;
+  return normalizeReportRow(data as Record<string, unknown> | null, false);
 }
 
 /**
  * Quietly backfills Leda TTS audio for legacy `ready`/`fallback` reports whose
  * `audio_status` is still `'pending'`, and also releases stale audio locks (> 45s).
+ * STRICT ISOLATION: Any audio/DB/storage error degrades gracefully to
+ * `audio_status = 'unavailable'` and NEVER fails the text report request.
  */
 async function maybeBackfillLegacyAudio(
   adminClient: SupabaseClient,
-  report: MatchGodEyeReportRow,
-): Promise<MatchGodEyeReportRow> {
+  report: HydratedReportRow,
+): Promise<HydratedReportRow> {
+  if (report._audioSchemaMissing) {
+    return { ...report, audio_status: 'unavailable', audio_paths: null };
+  }
+
   if (report.status === 'generating' || !report.ai_json) {
     return report;
   }
 
-  // Safety guard: release crashed audio_status='generating' older than 45s
-  if (report.audio_status === 'generating' && report.updated_at) {
-    const updatedMs = Date.parse(report.updated_at);
-    if (Number.isFinite(updatedMs) && Date.now() - updatedMs >= AUDIO_ZOMBIE_LOCK_MS) {
-      const nowIso = new Date().toISOString();
-      const { data: unstuck } = await adminClient
+  try {
+    const curAudioStatus: GodEyeAudioStatus = report.audio_status ?? 'pending';
+
+    // Safety guard: release crashed audio_status='generating' older than 45s
+    if (curAudioStatus === 'generating' && report.updated_at) {
+      const updatedMs = Date.parse(report.updated_at);
+      if (Number.isFinite(updatedMs) && Date.now() - updatedMs >= AUDIO_ZOMBIE_LOCK_MS) {
+        const nowIso = new Date().toISOString();
+        const { data: unstuck } = await adminClient
+          .from('match_god_eye_reports')
+          .update({ audio_status: 'unavailable', updated_at: nowIso })
+          .eq('room_id', report.room_id)
+          .eq('audio_status', 'generating')
+          .select(REPORT_SELECT_COLUMNS)
+          .maybeSingle();
+        return (
+          normalizeReportRow(unstuck as Record<string, unknown> | null, false) ?? {
+            ...report,
+            audio_status: 'unavailable',
+          }
+        );
+      }
+      return report;
+    }
+
+    if (curAudioStatus !== 'pending') {
+      return report;
+    }
+
+    const nowIso = new Date().toISOString();
+    if (!hasGoogleTtsApiKey()) {
+      const { data: markedUnavailable } = await adminClient
         .from('match_god_eye_reports')
         .update({ audio_status: 'unavailable', updated_at: nowIso })
         .eq('room_id', report.room_id)
-        .eq('audio_status', 'generating')
+        .eq('audio_status', 'pending')
         .select(REPORT_SELECT_COLUMNS)
         .maybeSingle();
-      return (unstuck as MatchGodEyeReportRow | null) ?? { ...report, audio_status: 'unavailable' };
+      return (
+        normalizeReportRow(markedUnavailable as Record<string, unknown> | null, false) ?? {
+          ...report,
+          audio_status: 'unavailable',
+        }
+      );
     }
-    return report;
-  }
 
-  if (report.audio_status !== 'pending') {
-    return report;
-  }
-
-  const nowIso = new Date().toISOString();
-  if (!hasGoogleTtsApiKey()) {
-    const { data: markedUnavailable } = await adminClient
+    // Atomic CAS claim (`pending` -> `generating`) so concurrent viewers never duplicate TTS calls
+    const { data: claimed, error: claimErr } = await adminClient
       .from('match_god_eye_reports')
-      .update({ audio_status: 'unavailable', updated_at: nowIso })
+      .update({ audio_status: 'generating', updated_at: nowIso })
       .eq('room_id', report.room_id)
       .eq('audio_status', 'pending')
       .select(REPORT_SELECT_COLUMNS)
       .maybeSingle();
-    return (
-      (markedUnavailable as MatchGodEyeReportRow | null) ?? {
+
+    if (claimErr) {
+      console.error('[analyze-god-eye] AUDIO_BACKFILL_CLAIM_ERROR:', {
+        roomId: report.room_id,
+        code: claimErr.code,
+        message: claimErr.message,
+      });
+      return { ...report, audio_status: 'unavailable' };
+    }
+
+    if (claimed) {
+      const updatedRow = normalizeReportRow(claimed as Record<string, unknown>, false) ?? {
         ...report,
-        audio_status: 'unavailable',
+        audio_status: 'generating' as GodEyeAudioStatus,
+      };
+      if (updatedRow.ai_json) {
+        scheduleBackground(
+          synthesizeAndCacheReportAudio(adminClient, updatedRow.room_id, updatedRow.ai_json, {
+            requireGeneratingStatus: true,
+          }),
+        );
       }
-    );
-  }
+      return updatedRow;
+    }
 
-  // Atomic CAS claim (`pending` -> `generating`) so concurrent viewers never duplicate TTS calls
-  const { data: claimed, error: claimErr } = await adminClient
-    .from('match_god_eye_reports')
-    .update({ audio_status: 'generating', updated_at: nowIso })
-    .eq('room_id', report.room_id)
-    .eq('audio_status', 'pending')
-    .select(REPORT_SELECT_COLUMNS)
-    .maybeSingle();
-
-  if (claimErr) {
-    console.error('[analyze-god-eye] AUDIO_BACKFILL_CLAIM_ERROR:', {
+    const latest = await fetchReportRow(adminClient, report.room_id);
+    return latest ?? { ...report, audio_status: 'unavailable' };
+  } catch (err) {
+    console.error('[analyze-god-eye] AUDIO_BACKFILL_ISOLATED_ERROR:', {
       roomId: report.room_id,
-      code: claimErr.code,
-      message: claimErr.message,
+      message: err instanceof Error ? err.message : String(err),
     });
-    return report;
+    return { ...report, audio_status: 'unavailable', audio_paths: null };
   }
-
-  if (claimed) {
-    const updatedRow = claimed as MatchGodEyeReportRow;
-    scheduleBackground(
-      synthesizeAndCacheReportAudio(adminClient, updatedRow.room_id, updatedRow.ai_json!, {
-        requireGeneratingStatus: true,
-      }),
-    );
-    return updatedRow;
-  }
-
-  const latest = await fetchReportRow(adminClient, report.room_id);
-  return latest ?? report;
 }
 
 /**
  * Generates 1-hour signed download URLs in parallel for every cached highlight MP3
  * inside the strictly private `god-eye-audio` bucket.
+ * STRICT ISOLATION: Never throws even if bucket is missing or Storage errors occur.
  */
 async function signAudioUrls(
   adminClient: SupabaseClient,
   audioPaths: Record<string, string> | null | undefined,
 ): Promise<Record<string, string>> {
-  if (!audioPaths || typeof audioPaths !== 'object') return {};
+  try {
+    const normalized = normalizeAudioPaths(audioPaths);
+    if (!normalized) return {};
 
-  const entries = Object.entries(audioPaths).filter(
-    ([highlightId, objectPath]) =>
-      typeof highlightId === 'string' &&
-      highlightId.length > 0 &&
-      typeof objectPath === 'string' &&
-      objectPath.length > 0,
-  );
-  if (entries.length === 0) return {};
+    const entries = Object.entries(normalized);
+    if (entries.length === 0) return {};
 
-  const settled = await Promise.allSettled(
-    entries.map(async ([highlightId, objectPath]) => {
-      const { data, error } = await adminClient.storage
-        .from(TTS_BUCKET_NAME)
-        .createSignedUrl(objectPath, AUDIO_SIGNED_URL_EXPIRES_SEC);
+    const settled = await Promise.allSettled(
+      entries.map(async ([highlightId, objectPath]) => {
+        const { data, error } = await adminClient.storage
+          .from(TTS_BUCKET_NAME)
+          .createSignedUrl(objectPath, AUDIO_SIGNED_URL_EXPIRES_SEC);
 
-      if (error || !data?.signedUrl) {
-        console.error('[analyze-god-eye] CREATE_SIGNED_URL_FAILED:', {
-          highlightId,
-          objectPath,
-          message: error?.message,
-        });
-        return null;
+        if (error || !data?.signedUrl) {
+          console.error('[analyze-god-eye] CREATE_SIGNED_URL_FAILED:', {
+            highlightId,
+            objectPath,
+            message: error?.message,
+          });
+          return null;
+        }
+        return [highlightId, data.signedUrl] as const;
+      }),
+    );
+
+    const signed: Record<string, string> = {};
+    for (const item of settled) {
+      if (item.status === 'fulfilled' && item.value) {
+        signed[item.value[0]] = item.value[1];
       }
-      return [highlightId, data.signedUrl] as const;
-    }),
-  );
-
-  const signed: Record<string, string> = {};
-  for (const item of settled) {
-    if (item.status === 'fulfilled' && item.value) {
-      signed[item.value[0]] = item.value[1];
     }
+    return signed;
+  } catch (err) {
+    console.error('[analyze-god-eye] SIGN_AUDIO_URLS_ISOLATED_ERROR:', {
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return {};
   }
-  return signed;
 }
 
 async function hasUserUnlockedReport(
@@ -441,15 +603,27 @@ async function refundIfCharged(
 
 async function formatReportPayload(
   adminClient: SupabaseClient,
-  report: MatchGodEyeReportRow,
+  report: HydratedReportRow,
   access?: ConsumeGodEyeAccessResult,
 ): Promise<Record<string, unknown>> {
   const retryCount = Math.max(0, Number(report.retry_count) || 0);
-  const audioStatus: GodEyeAudioStatus = report.audio_status ?? 'pending';
-  const audioUrls =
-    report.status !== 'generating' && report.audio_paths
-      ? await signAudioUrls(adminClient, report.audio_paths)
-      : {};
+  let audioStatus: GodEyeAudioStatus = report._audioSchemaMissing
+    ? 'unavailable'
+    : (report.audio_status ?? 'unavailable');
+  let audioUrls: Record<string, string> = {};
+
+  if (!report._audioSchemaMissing && report.status !== 'generating') {
+    const safePaths = normalizeAudioPaths(report.audio_paths);
+    if (safePaths) {
+      audioUrls = await signAudioUrls(adminClient, safePaths);
+      if (audioStatus === 'ready' && Object.keys(audioUrls).length === 0) {
+        // Bucket missing or files removed -> gracefully degrade without breaking text report
+        audioStatus = 'unavailable';
+      }
+    } else if (audioStatus === 'ready') {
+      audioStatus = 'unavailable';
+    }
+  }
 
   const base: Record<string, unknown> = {
     ok: true,
@@ -604,30 +778,47 @@ Deno.serve(async (req: Request): Promise<Response> => {
         const nowIso = new Date().toISOString();
         const zombieCutoffIso = new Date(Date.now() - ZOMBIE_LOCK_MS).toISOString();
 
-        let updateQuery = adminClient
-          .from('match_god_eye_reports')
-          .update({
+        const runRetryLock = async (includeAudioCols: boolean) => {
+          const payload: Record<string, unknown> = {
             status: 'generating',
             retry_count: curRetryCount + 1,
             started_at: nowIso,
-            audio_status: 'pending',
-            audio_paths: null,
             updated_at: nowIso,
-          })
-          .eq('room_id', roomId)
-          .eq('status', report.status)
-          .eq('retry_count', curRetryCount)
-          .lt('retry_count', MAX_FREE_RETRIES);
+          };
+          if (includeAudioCols) {
+            payload.audio_status = 'pending';
+            payload.audio_paths = null;
+          }
+          let q = adminClient
+            .from('match_god_eye_reports')
+            .update(payload)
+            .eq('room_id', roomId)
+            .eq('status', report.status)
+            .eq('retry_count', curRetryCount)
+            .lt('retry_count', MAX_FREE_RETRIES);
 
-        if (report.status === 'generating') {
-          updateQuery = report.started_at
-            ? updateQuery.lt('started_at', zombieCutoffIso)
-            : updateQuery.is('started_at', null);
+          if (report.status === 'generating') {
+            q = report.started_at
+              ? q.lt('started_at', zombieCutoffIso)
+              : q.is('started_at', null);
+          }
+
+          return await q
+            .select(includeAudioCols ? REPORT_SELECT_COLUMNS : REPORT_BASE_SELECT_COLUMNS)
+            .maybeSingle();
+        };
+
+        let retrySchemaMissing = Boolean(report._audioSchemaMissing);
+        let { data: lockedRow, error: lockErr } = await runRetryLock(!retrySchemaMissing);
+        if (lockErr && !retrySchemaMissing && isMissingAudioColumnError(lockErr)) {
+          retrySchemaMissing = true;
+          console.warn(
+            '[analyze-god-eye] AUDIO_COLUMNS_MISSING_MIGRATION_NEEDED (retry lock): Run supabase/migrations/step4_4_god_eye_audio.sql',
+          );
+          const fbRes = await runRetryLock(false);
+          lockedRow = fbRes.data;
+          lockErr = fbRes.error;
         }
-
-        const { data: lockedRow, error: lockErr } = await updateQuery
-          .select(REPORT_SELECT_COLUMNS)
-          .maybeSingle();
 
         if (lockErr) {
           console.error('[analyze-god-eye] RETRY_LOCK_ERROR:', {
@@ -639,7 +830,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
         }
 
         if (lockedRow) {
-          const updated = lockedRow as MatchGodEyeReportRow;
+          const updated = normalizeReportRow(
+            lockedRow as Record<string, unknown>,
+            retrySchemaMissing,
+          )!;
           scheduleBackground(
             runAiCommentary(adminClient, roomId, updated.facts_json, updated.started_at),
           );
@@ -773,28 +967,42 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     // Atomic room lock via `ON CONFLICT (room_id) DO NOTHING` (`ignoreDuplicates: true`)
     const nowIso = new Date().toISOString();
-    const { data: insertedRows, error: insertErr } = await adminClient
-      .from('match_god_eye_reports')
-      .upsert(
-        {
-          room_id: roomId,
-          status: 'generating',
-          facts_json: factsJson,
-          ai_json: null,
-          model_used: null,
-          retry_count: 0,
-          started_at: nowIso,
-          completed_at: null,
-          audio_status: 'pending',
-          audio_paths: null,
-          updated_at: nowIso,
-        },
-        {
+    const runInitialUpsert = async (includeAudioCols: boolean) => {
+      const payload: Record<string, unknown> = {
+        room_id: roomId,
+        status: 'generating',
+        facts_json: factsJson,
+        ai_json: null,
+        model_used: null,
+        retry_count: 0,
+        started_at: nowIso,
+        completed_at: null,
+        updated_at: nowIso,
+      };
+      if (includeAudioCols) {
+        payload.audio_status = 'pending';
+        payload.audio_paths = null;
+      }
+      return await adminClient
+        .from('match_god_eye_reports')
+        .upsert(payload, {
           onConflict: 'room_id',
           ignoreDuplicates: true,
-        },
-      )
-      .select(REPORT_SELECT_COLUMNS);
+        })
+        .select(includeAudioCols ? REPORT_SELECT_COLUMNS : REPORT_BASE_SELECT_COLUMNS);
+    };
+
+    let insertSchemaMissing = false;
+    let { data: insertedRows, error: insertErr } = await runInitialUpsert(true);
+    if (insertErr && isMissingAudioColumnError(insertErr)) {
+      insertSchemaMissing = true;
+      console.warn(
+        '[analyze-god-eye] AUDIO_COLUMNS_MISSING_MIGRATION_NEEDED (initial upsert): Run supabase/migrations/step4_4_god_eye_audio.sql',
+      );
+      const fbRes = await runInitialUpsert(false);
+      insertedRows = fbRes.data;
+      insertErr = fbRes.error;
+    }
 
     if (insertErr) {
       console.error('[analyze-god-eye] REPORT_INSERT_ERROR:', {
@@ -808,7 +1016,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     const wonLock = Array.isArray(insertedRows) && insertedRows.length > 0;
     if (wonLock) {
-      const created = insertedRows[0] as MatchGodEyeReportRow;
+      const created = normalizeReportRow(
+        insertedRows[0] as Record<string, unknown>,
+        insertSchemaMissing,
+      )!;
       scheduleBackground(
         runAiCommentary(adminClient, roomId, created.facts_json, created.started_at),
       );

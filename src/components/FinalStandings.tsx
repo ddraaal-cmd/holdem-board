@@ -739,11 +739,15 @@ export function FinalStandings({
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   <span>명장면 불러오는 중...</span>
                 </>
+              ) : godEyeEntryState.statusKind === 'unlocked' ? (
+                <>
+                  <Volume2 className="w-4 h-4 shrink-0" />
+                  <span>AI 신의 시선 다시 보기 (무료)</span>
+                </>
               ) : (
                 <>
                   <Volume2 className="w-4 h-4 shrink-0" />
-                  <span>AI 신의 시선 · 음성 복기</span>
-                  <Eye className="w-4 h-4 shrink-0 opacity-80" />
+                  <span>AI 신의 시선으로 명장면 복기하기</span>
                 </>
               )}
             </button>

@@ -415,7 +415,7 @@ export function RecentMatchesModal({
                       ) : entry.statusKind === 'unlocked' ? (
                         <span className="inline-flex items-center gap-1 text-[11px] font-black text-emerald-200">
                           <Volume2 className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                          <span>음성 다시 보기</span>
+                          <span>다시 보기 (무료)</span>
                         </span>
                       ) : entry.statusKind === 'insufficient_hands' ? (
                         <span className="text-[11px] font-bold">
@@ -425,7 +425,7 @@ export function RecentMatchesModal({
                         <>
                           <span className="inline-flex items-center gap-1 text-[11px] font-black">
                             <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                            <span>음성 복기 열기</span>
+                            <span>신의 시선 열기</span>
                           </span>
                           <span
                             className={`text-[9.5px] font-bold mt-0.5 ${

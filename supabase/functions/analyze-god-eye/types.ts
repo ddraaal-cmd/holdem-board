@@ -166,6 +166,6 @@ export interface MatchGodEyeReportRow {
   started_at: string | null;
   completed_at: string | null;
   updated_at?: string | null;
-  audio_status: GodEyeAudioStatus;
-  audio_paths: Record<string, string> | null;
+  audio_status?: GodEyeAudioStatus | null;
+  audio_paths?: Record<string, string> | null;
 }
