@@ -1230,6 +1230,33 @@ export async function heartbeatRankedQueue(): Promise<RankedQueueResponse> {
   const parsed = data as Partial<RankedQueueResponse>;
   return {
     status: parsed.status ?? 'not_in_queue',
+    error: typeof parsed.error === 'string' ? parsed.error : null,
+    active_count: typeof parsed.active_count === 'number' ? parsed.active_count : 0,
+    matched_room_id: typeof parsed.matched_room_id === 'string' ? parsed.matched_room_id : null,
+    matched_room_code:
+      typeof parsed.matched_room_code === 'string' ? parsed.matched_room_code : null,
+    wait_seconds: typeof parsed.wait_seconds === 'number' ? parsed.wait_seconds : 0,
+    room_id: typeof parsed.room_id === 'string' ? parsed.room_id : null,
+    room_code: typeof parsed.room_code === 'string' ? parsed.room_code : null,
+    cooldown_until: typeof parsed.cooldown_until === 'string' ? parsed.cooldown_until : null,
+  };
+}
+
+export async function fetchMyRankedQueueStatus(): Promise<RankedQueueResponse> {
+  const empty: RankedQueueResponse = {
+    status: 'not_in_queue',
+    active_count: 0,
+    matched_room_id: null,
+    matched_room_code: null,
+    wait_seconds: 0,
+  };
+  const client = requireClient();
+  const { data, error } = await client.rpc('get_my_ranked_queue_status');
+  if (error || !data) return empty;
+
+  const parsed = data as Partial<RankedQueueResponse>;
+  return {
+    status: parsed.status ?? 'not_in_queue',
     active_count: typeof parsed.active_count === 'number' ? parsed.active_count : 0,
     matched_room_id: typeof parsed.matched_room_id === 'string' ? parsed.matched_room_id : null,
     matched_room_code:

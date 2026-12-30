@@ -53,6 +53,7 @@ import {
   fetchMyBadges,
   fetchMyIceHeartStatus,
   fetchMyProfile,
+  fetchMyRankedQueueStatus,
   fetchMyRankedStanding,
   fetchRoomPlayerPublicMeta,
   fetchRoomSnapshotByCode,
@@ -188,6 +189,7 @@ export function useHoldemRoom() {
   const roomRef = useRef<Room | null>(null);
   const playersRef = useRef<Player[]>([]);
   const userIdRef = useRef<string | null>(null);
+  const myProfileRef = useRef<PlayerProfile | null>(null);
   const orchestratorStepRef = useRef<string | null>(null);
   const botTurnGuardRef = useRef<string | null>(null);
   const aiTurnTimerRef = useRef<number | null>(null);
@@ -222,11 +224,15 @@ export function useHoldemRoom() {
   });
   const actionSubmittingRef = useRef(false);
   const enteringMatchedRoomRef = useRef(false);
+  const queueCancelledByUserRef = useRef(false);
+  const queueNotInQueueStreakRef = useRef(0);
+  const queueNicknameRef = useRef<string | null>(null);
   const roomChannelStatusRef = useRef<string>('INIT');
   const queueChannelStatusRef = useRef<string>('INIT');
   roomRef.current = room;
   playersRef.current = players;
   userIdRef.current = userId;
+  myProfileRef.current = myProfile;
 
   const syncByRoomId = useCallback(async (roomId: string) => {
     try {
@@ -507,12 +513,34 @@ export function useHoldemRoom() {
           }
         }
 
-        // Server-side truth check for active ranked match & early-forfeit cooldown
+        // Server-side truth check for active ranked match, early-forfeit cooldown & live queue wait
         if (!reconnected && currentUid) {
           const activeInfo = await fetchActiveRankedRoom();
           if (active) {
             setActiveRankedRoom(activeInfo.has_active_room ? activeInfo : null);
             setRankedCooldownUntil(activeInfo.ranked_cooldown_until ?? null);
+          }
+
+          if (active && !activeInfo.has_active_room && !activeInfo.ranked_cooldown_until) {
+            try {
+              const qStatus = await fetchMyRankedQueueStatus();
+              if (!active) return;
+              if (qStatus.status === 'matched' && qStatus.matched_room_id) {
+                await enterMatchedRankedRoom(qStatus.matched_room_id);
+              } else if (qStatus.status === 'waiting') {
+                queueCancelledByUserRef.current = false;
+                queueNotInQueueStreakRef.current = 0;
+                setRankedQueue({
+                  isOpen: true,
+                  activeCount: qStatus.active_count,
+                  waitSeconds: qStatus.wait_seconds,
+                  isSubmitting: false,
+                  isEntering: false,
+                });
+              }
+            } catch {
+              // ignore cleanly if Step 3-10.2 read-only RPC is not yet deployed
+            }
           }
         }
       } catch (err) {
@@ -727,11 +755,17 @@ export function useHoldemRoom() {
         if (!active) return;
 
         if (res.status === 'matched' && res.matched_room_id) {
+          queueNotInQueueStreakRef.current = 0;
           await enterMatchedRankedRoom(res.matched_room_id);
           return;
         }
 
-        if (res.status === 'not_in_queue') {
+        // Explicit server blocking reasons -> close queue and show exact reason
+        if (
+          (res.status === 'FORFEIT_COOLDOWN' || res.error === 'FORFEIT_COOLDOWN') &&
+          res.cooldown_until
+        ) {
+          setRankedCooldownUntil(res.cooldown_until);
           setRankedQueue({
             isOpen: false,
             activeCount: 0,
@@ -739,17 +773,118 @@ export function useHoldemRoom() {
             isSubmitting: false,
             isEntering: false,
           });
-          await refreshActiveRankedRoom();
+          setError('반복 조기 기권으로 인해 공식 랭크전 이용이 일시 제한되어 있습니다.');
           return;
         }
 
+        if (res.status === 'ACTIVE_RANKED_ROOM' && res.room_id) {
+          setActiveRankedRoom({
+            has_active_room: true,
+            room_id: res.room_id,
+            room_code: res.room_code ?? null,
+            alive_count: res.alive_count,
+            current_expected_rank: res.current_expected_rank ?? null,
+          });
+          setRankedQueue({
+            isOpen: false,
+            activeCount: 0,
+            waitSeconds: 0,
+            isSubmitting: false,
+            isEntering: false,
+          });
+          setError(
+            '진행 중인 랭크 게임이 있어 새 매칭을 시작할 수 없습니다. 게임으로 복귀하거나 기권해 주세요.',
+          );
+          return;
+        }
+
+        if (res.status === 'not_in_queue') {
+          if (queueCancelledByUserRef.current) {
+            setRankedQueue({
+              isOpen: false,
+              activeCount: 0,
+              waitSeconds: 0,
+              isSubmitting: false,
+              isEntering: false,
+            });
+            return;
+          }
+
+          // Never auto-cancel blindly on a transient `not_in_queue`:
+          // 1) First check whether a room was just created or a cooldown took effect
+          const activeInfo = await fetchActiveRankedRoom();
+          if (!active) return;
+
+          if (activeInfo.has_active_room && activeInfo.room_id) {
+            queueNotInQueueStreakRef.current = 0;
+            await enterMatchedRankedRoom(activeInfo.room_id);
+            return;
+          }
+
+          if (activeInfo.ranked_cooldown_until) {
+            setRankedCooldownUntil(activeInfo.ranked_cooldown_until);
+            setRankedQueue({
+              isOpen: false,
+              activeCount: 0,
+              waitSeconds: 0,
+              isSubmitting: false,
+              isEntering: false,
+            });
+            setError('반복 조기 기권으로 인해 공식 랭크전 이용이 일시 제한되어 있습니다.');
+            return;
+          }
+
+          queueNotInQueueStreakRef.current += 1;
+
+          // 2) On first transient miss (e.g. background-tab wake race), silently re-sync once
+          const recoverNick = (queueNicknameRef.current ?? myProfileRef.current?.nickname ?? '').trim();
+          if (queueNotInQueueStreakRef.current === 1 && recoverNick && !queueCancelledByUserRef.current) {
+            try {
+              const rejoin = await joinRankedQueue(recoverNick);
+              if (!active) return;
+              if (rejoin.status === 'matched' && rejoin.matched_room_id) {
+                queueNotInQueueStreakRef.current = 0;
+                await enterMatchedRankedRoom(rejoin.matched_room_id);
+                return;
+              }
+              if (rejoin.status === 'waiting') {
+                queueNotInQueueStreakRef.current = 0;
+                setRankedQueue((prev) => ({
+                  ...prev,
+                  activeCount: rejoin.active_count,
+                  waitSeconds: Math.max(prev.waitSeconds, rejoin.wait_seconds),
+                }));
+                return;
+              }
+            } catch (recoverErr) {
+              console.warn('Ranked queue transient re-sync failed, will retry:', recoverErr);
+            }
+          }
+
+          // 3) Only close after 3 consecutive confirmed `not_in_queue` misses
+          if (queueNotInQueueStreakRef.current >= 3) {
+            queueNotInQueueStreakRef.current = 0;
+            setRankedQueue({
+              isOpen: false,
+              activeCount: 0,
+              waitSeconds: 0,
+              isSubmitting: false,
+              isEntering: false,
+            });
+            await refreshActiveRankedRoom();
+          }
+          return;
+        }
+
+        queueNotInQueueStreakRef.current = 0;
         setRankedQueue((prev) => ({
           ...prev,
           activeCount: res.active_count,
           waitSeconds: res.wait_seconds,
         }));
       } catch (err) {
-        console.error('Ranked queue heartbeat error:', err);
+        // Keep waiting/polling on transient network or lock errors — never auto-cancel
+        console.warn('Ranked queue heartbeat transient error (continuing poll):', err);
       }
     };
 
@@ -1685,6 +1820,9 @@ export function useHoldemRoom() {
 
       setError(null);
       setIsBusy(true);
+      queueCancelledByUserRef.current = false;
+      queueNotInQueueStreakRef.current = 0;
+      queueNicknameRef.current = cleanNick;
       setRankedQueue((prev) => ({ ...prev, isSubmitting: true }));
 
       try {
@@ -1751,6 +1889,8 @@ export function useHoldemRoom() {
   );
 
   const handleCancelRankedQueue = useCallback(async () => {
+    queueCancelledByUserRef.current = true;
+    queueNotInQueueStreakRef.current = 0;
     setRankedQueue((prev) => ({ ...prev, isSubmitting: true }));
     try {
       const res = await leaveRankedQueue();
