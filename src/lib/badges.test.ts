@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  advanceIceHeartSniperState,
   BADGE_BY_ID,
   formatBadgeCollectionCount,
   formatBadgeMiniLabel,
@@ -38,9 +39,10 @@ describe('Step 3-5 Final: 18 Official Badges, Trump Card Tiers & Formatting', ()
     expect(modeCounts).toEqual({ milestone: 2, cumulative: 14, best_record: 1, weekly: 1 });
   });
 
-  it('enforces Top-Half cut metadata & copy on the exact 7 skill badges', () => {
+  it('enforces Top-Half cut metadata & copy on the exact 8 skill badges (including reworked ice_heart)', () => {
     const expectedTopHalfIds = [
       'bluff_master',
+      'ice_heart',
       'allin_winner_10',
       'table_reaper',
       'hero_call',
@@ -52,8 +54,11 @@ describe('Step 3-5 Final: 18 Official Badges, Trump Card Tiers & Formatting', ()
     const actualTopHalf = OFFICIAL_BADGES.filter((b) => b.requiresTopHalf);
     expect(actualTopHalf.map((b) => b.id).sort()).toEqual(expectedTopHalfIds);
     for (const b of actualTopHalf) {
-      expect(b.description).toContain('순방(상위 50%) 시 반영');
+      expect(b.description).toContain('순방');
     }
+    expect(BADGE_BY_ID.ice_heart.description).toBe(
+      '프리플랍 3연속 폴드 후, 바로 다음 참여 핸드에서 승리 (공식 랭크전 순방 시 인정)',
+    );
 
     // Verify Top-Half cutoff math: 6p -> <=3, 4p -> <=2, 2p -> 1
     expect(isTopHalfFinish(3, 6)).toBe(true);
@@ -62,6 +67,92 @@ describe('Step 3-5 Final: 18 Official Badges, Trump Card Tiers & Formatting', ()
     expect(isTopHalfFinish(3, 4)).toBe(false);
     expect(isTopHalfFinish(1, 2)).toBe(true);
     expect(isTopHalfFinish(2, 2)).toBe(false);
+  });
+
+  it('tracks reworked ice_heart sniper state (3 preflop folds -> win next played hand, BB Walk immune)', () => {
+    let state = { consecutivePreflopFolds: 0, snipeCount: 0 };
+
+    // Hands 1..3: 3 consecutive deliberate preflop folds
+    for (let i = 0; i < 3; i++) {
+      state = advanceIceHeartSniperState(state, {
+        settlementType: 'showdown',
+        communityCardCount: 5,
+        isFolded: true,
+        foldedDeliberatelyPreflop: true,
+        hasActed: true,
+        wonPot: false,
+      });
+    }
+    expect(state).toEqual({ consecutivePreflopFolds: 3, snipeCount: 0 });
+
+    // Hand 4: BB Walk (everyone folds to BB, BB never acted, 0 board cards) -> streak preserved, NO snipe credit!
+    state = advanceIceHeartSniperState(state, {
+      settlementType: 'fold_win',
+      communityCardCount: 0,
+      isFolded: false,
+      foldedDeliberatelyPreflop: false,
+      hasActed: false,
+      wonPot: true,
+    });
+    expect(state).toEqual({ consecutivePreflopFolds: 3, snipeCount: 0 });
+
+    // Hand 5: Participates (raises preflop & forces fold) and WINS pot -> snipe +1, streak resets to 0!
+    state = advanceIceHeartSniperState(state, {
+      settlementType: 'fold_win',
+      communityCardCount: 0,
+      isFolded: false,
+      foldedDeliberatelyPreflop: false,
+      hasActed: true,
+      wonPot: true,
+    });
+    expect(state).toEqual({ consecutivePreflopFolds: 0, snipeCount: 1 });
+
+    // Hands 6..8: 3 more preflop folds, then Hand 9 participates (sees flop) and loses -> NO snipe, streak resets to 0!
+    for (let i = 0; i < 3; i++) {
+      state = advanceIceHeartSniperState(state, {
+        settlementType: 'fold_win',
+        communityCardCount: 3,
+        isFolded: true,
+        foldedDeliberatelyPreflop: true,
+        hasActed: true,
+        wonPot: false,
+      });
+    }
+    expect(state.consecutivePreflopFolds).toBe(3);
+
+    state = advanceIceHeartSniperState(state, {
+      settlementType: 'fold_win',
+      communityCardCount: 3,
+      isFolded: true, // folded on Flop (NOT preflop!)
+      foldedDeliberatelyPreflop: false,
+      hasActed: true,
+      wonPot: false,
+    });
+    expect(state).toEqual({ consecutivePreflopFolds: 0, snipeCount: 1 });
+
+    // Hands 10..12: 3 preflop folds, then Hand 13 raises preflop (VPIP) and folds to a 3-bet -> resets streak to 0!
+    for (let i = 0; i < 3; i++) {
+      state = advanceIceHeartSniperState(state, {
+        settlementType: 'showdown',
+        communityCardCount: 5,
+        isFolded: true,
+        foldedDeliberatelyPreflop: true,
+        hasActed: true,
+        wonPot: false,
+      });
+    }
+    expect(state.consecutivePreflopFolds).toBe(3);
+
+    state = advanceIceHeartSniperState(state, {
+      settlementType: 'fold_win',
+      communityCardCount: 0,
+      isFolded: true,
+      vpipPreflop: true,
+      foldedDeliberatelyPreflop: true,
+      hasActed: true,
+      wonPot: false,
+    });
+    expect(state).toEqual({ consecutivePreflopFolds: 0, snipeCount: 1 });
   });
 
   it('maps LP boundaries accurately to all 6 trump card tiers', () => {

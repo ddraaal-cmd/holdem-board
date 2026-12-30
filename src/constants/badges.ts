@@ -48,7 +48,7 @@ export interface BadgeDefinition {
   iconKey: string;
   theme: BadgeTheme;
   isWeekly?: boolean;
-  /** True for the 7 skill badges gated by Top-Half cut (`finishRank <= ceil(totalPlayers / 2)`) */
+  /** True for the 8 skill badges gated by Top-Half cut (`finishRank <= ceil(totalPlayers / 2)`) */
   requiresTopHalf?: boolean;
 }
 
@@ -332,10 +332,11 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     name: '얼음 심장',
     rarity: 'rare',
     displayMode: 'cumulative',
-    description: '한 매치에서 15핸드 이상 생존 + 프리플랍 폴드율 70% 이상으로 2위 이내 입상',
+    description: '프리플랍 3연속 폴드 후, 바로 다음 참여 핸드에서 승리 (공식 랭크전 순방 시 인정)',
     target: 1,
     unitLabel: '회',
     iconKey: 'snowflake',
+    requiresTopHalf: true,
     theme: {
       accentColor: '#67E8F9',
       secondaryColor: '#0284C7',
@@ -817,6 +818,67 @@ export function formatBadgeCollectionCount(
   }
 
   return `누적 ${count.toLocaleString()}회`;
+}
+
+export interface IceHeartSniperState {
+  consecutivePreflopFolds: number;
+  snipeCount: number;
+}
+
+export interface IceHeartHandOutcome {
+  settlementType: 'fold_win' | 'showdown';
+  communityCardCount: number;
+  isFolded: boolean;
+  /** True when the player voluntarily put chips in on their turn preflop (call/raise/all-in) */
+  vpipPreflop?: boolean;
+  /** True only when the player deliberately folded on preflop (excludes AFK/sit-out auto-folds) */
+  foldedDeliberatelyPreflop: boolean;
+  hasActed: boolean;
+  wonPot: boolean;
+}
+
+/**
+ * Pure mirror of the server-side `settle_online_hand` Ice Heart sniper state machine:
+ * - Clean deliberate preflop fold (without prior preflop VPIP) -> `consecutivePreflopFolds += 1`
+ * - BB Walk (preflop fold_win where sole survivor never acted) -> ignored (streak preserved, no credit)
+ * - Raise/call then fold to 3-bet preflop OR forced/AFK preflop fold -> resets streak to 0
+ * - Participated hand -> if prior streak >= 3 and `wonPot`, increments `snipeCount`; resets streak to 0
+ */
+export function advanceIceHeartSniperState(
+  prev: IceHeartSniperState,
+  hand: IceHeartHandOutcome,
+): IceHeartSniperState {
+  const isBbWalk =
+    hand.settlementType === 'fold_win' &&
+    hand.communityCardCount === 0 &&
+    !hand.isFolded &&
+    !hand.hasActed;
+
+  if (hand.isFolded && !hand.vpipPreflop && hand.foldedDeliberatelyPreflop) {
+    return {
+      consecutivePreflopFolds: prev.consecutivePreflopFolds + 1,
+      snipeCount: prev.snipeCount,
+    };
+  }
+
+  if (isBbWalk) {
+    return {
+      consecutivePreflopFolds: prev.consecutivePreflopFolds,
+      snipeCount: prev.snipeCount,
+    };
+  }
+
+  if (hand.isFolded && hand.communityCardCount === 0) {
+    return {
+      consecutivePreflopFolds: 0,
+      snipeCount: prev.snipeCount,
+    };
+  }
+
+  return {
+    consecutivePreflopFolds: 0,
+    snipeCount: prev.consecutivePreflopFolds >= 3 && hand.wonPot ? prev.snipeCount + 1 : prev.snipeCount,
+  };
 }
 
 export interface WeeklyCountdownInfo {
