@@ -761,6 +761,51 @@ export async function leaveOnlineRoom(
   };
 }
 
+export async function leaveFinishedFriendlyRoom(
+  roomId: string,
+): Promise<{ left: boolean; mode?: string }> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('leave_finished_friendly_room', {
+    p_room_id: roomId,
+  });
+
+  if (error) {
+    throw new Error(mapRpcError(error.message));
+  }
+
+  const parsed = (data as { left?: boolean; mode?: string } | null) ?? {};
+  return {
+    left: Boolean(parsed.left),
+    mode: parsed.mode,
+  };
+}
+
+export async function returnFriendlyRoomToWaiting(
+  roomId: string,
+): Promise<{ ok: boolean; already_waiting?: boolean; host_user_id?: string | null }> {
+  const client = requireClient();
+  await ensureAnonymousAuth();
+
+  const { data, error } = await client.rpc('return_friendly_room_to_waiting', {
+    p_room_id: roomId,
+  });
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  const parsed = data as {
+    ok?: boolean;
+    already_waiting?: boolean;
+    host_user_id?: string | null;
+  };
+  return {
+    ok: Boolean(parsed.ok),
+    already_waiting: Boolean(parsed.already_waiting),
+    host_user_id: typeof parsed.host_user_id === 'string' ? parsed.host_user_id : null,
+  };
+}
+
 export async function leaveWaitingRoom(roomId: string, playerId: string): Promise<void> {
   const client = requireClient();
   const { error } = await client
@@ -1107,6 +1152,8 @@ function mapRpcError(message?: string): string {
   if (message.includes('NOT_YOUR_TURN'))
     return '이미 차례가 지나갔거나 본인 차례가 아닙니다. 최신 상태로 동기화합니다.';
   if (message.includes('NOT_RANKED_ROOM')) return '랭크 게임 방이 아닙니다.';
+  if (message.includes('FRIENDLY_ONLY')) return '친선·연습방에서만 대기실로 복귀할 수 있습니다.';
+  if (message.includes('ROOM_NOT_FINISHED')) return '종료된 게임에서만 대기실로 복귀할 수 있습니다.';
   if (message.includes('BOTS_NOT_ALLOWED'))
     return 'AI 봇은 비공개 친선·연습방에서만 이용할 수 있습니다.';
   if (message.includes('HOST_ONLY')) return '방장만 AI 봇을 초대하거나 제거할 수 있습니다.';

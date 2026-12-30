@@ -45,6 +45,7 @@ export function App() {
     autoStartNextHand,
     triggerTurnTimeout,
     toggleSitOut,
+    returnToWaitingRoom,
     leaveRoom,
     refreshRoom,
   } = useHoldemRoom();
@@ -124,7 +125,9 @@ export function App() {
         me={me}
         isHost={isHost}
         isBusy={isBusy}
+        error={error}
         onEquipBadge={equipBadge}
+        onReturnToWaitingRoom={returnToWaitingRoom}
         onRestartGame={startGame}
         onLeaveRoom={leaveRoom}
       />

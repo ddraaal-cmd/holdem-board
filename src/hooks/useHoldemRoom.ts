@@ -50,11 +50,13 @@ import {
   heartbeatRankedQueue,
   joinRankedQueue,
   joinRoomByCode,
+  leaveFinishedFriendlyRoom,
   leaveOnlineRoom,
   leaveRankedQueue,
   leaveWaitingRoom,
   rejoinRankedRoom,
   removeBotFromRoom,
+  returnFriendlyRoomToWaiting,
   setPlayerSitOut,
   triggerTurnTimeout,
   updateNickname,
@@ -1399,6 +1401,28 @@ export function useHoldemRoom() {
     [syncByRoomId],
   );
 
+  const handleReturnToWaitingRoom = useCallback(async () => {
+    const currentRoom = roomRef.current;
+    if (!currentRoom || currentRoom.game_mode !== 'online' || currentRoom.is_ranked) {
+      return;
+    }
+
+    setError(null);
+    setIsBusy(true);
+    try {
+      await returnFriendlyRoomToWaiting(currentRoom.id);
+      setCurrentSettlement(null);
+      setSettlementLoadedKey(null);
+      setHoleCardsByPlayerId({});
+      await syncByRoomId(currentRoom.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '대기실 복귀에 실패했습니다.');
+      await syncByRoomId(currentRoom.id);
+    } finally {
+      setIsBusy(false);
+    }
+  }, [syncByRoomId]);
+
   const handleLeaveRoom = useCallback(async () => {
     const currentRoom = roomRef.current;
     const me = playersRef.current.find((p) => !p.is_bot && p.user_id === userId);
@@ -1424,6 +1448,16 @@ export function useHoldemRoom() {
           return;
         } finally {
           setIsBusy(false);
+        }
+      } else if (
+        currentRoom.status === 'finished' &&
+        currentRoom.game_mode === 'online' &&
+        !currentRoom.is_ranked
+      ) {
+        try {
+          await leaveFinishedFriendlyRoom(currentRoom.id);
+        } catch {
+          // best-effort: never trap user on finished screen
         }
       }
     }
@@ -1480,6 +1514,7 @@ export function useHoldemRoom() {
     autoStartNextHand: handleAutoStartNextHand,
     triggerTurnTimeout: handleTriggerTurnTimeout,
     toggleSitOut: handleToggleSitOut,
+    returnToWaitingRoom: handleReturnToWaitingRoom,
     leaveRoom: handleLeaveRoom,
     refreshRoom: () => (room ? syncByRoomId(room.id) : Promise.resolve()),
   };

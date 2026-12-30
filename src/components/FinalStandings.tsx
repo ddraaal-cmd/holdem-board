@@ -18,6 +18,7 @@ import {
   TrendingDown,
   TrendingUp,
   Trophy,
+  Users,
 } from 'lucide-react';
 import { BADGE_BY_ID, RARITY_META } from '../constants/badges';
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
@@ -44,7 +45,9 @@ interface FinalStandingsProps {
   me: Player | null;
   isHost: boolean;
   isBusy: boolean;
+  error?: string | null;
   onEquipBadge: (badgeId: string | null) => Promise<{ ok: boolean; error?: string }>;
+  onReturnToWaitingRoom: () => Promise<void>;
   onRestartGame: () => Promise<void>;
   onLeaveRoom: () => Promise<void>;
 }
@@ -133,7 +136,9 @@ export function FinalStandings({
   me,
   isHost,
   isBusy,
+  error,
   onEquipBadge,
+  onReturnToWaitingRoom,
   onRestartGame,
   onLeaveRoom,
 }: FinalStandingsProps) {
@@ -679,38 +684,73 @@ export function FinalStandings({
 
       {/* Pinned Bottom Action Buttons (Always above Safe-Zone pb-16) */}
       <div className="shrink-0 pt-2.5 space-y-2">
-        {/* Friendly Online Room ONLY: KakaoTalk / SNS Share Card Generator */}
-        {isFriendlyOnline && (
-          <button
-            type="button"
-            onClick={() => setIsShareCardOpen(true)}
-            className="w-full min-h-[46px] py-2.5 rounded-2xl font-black text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 via-amber-400 to-emerald-400 hover:from-amber-400 hover:to-emerald-300 text-slate-950 shadow-lg shadow-amber-950/50 active:scale-[0.99] touch-manipulation transition"
-          >
-            <Share2 className="w-4 h-4 shrink-0" />
-            <span>단톡방 공유 카드 만들기</span>
-          </button>
+        {error && (
+          <div className="rounded-xl bg-rose-950/75 border border-rose-500/45 px-3 py-2 text-xs text-rose-200">
+            {error}
+          </div>
         )}
 
-        {isHost && !room.is_ranked && (
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={onRestartGame}
-            className="w-full min-h-[48px] py-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg shadow-emerald-950/60 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition"
-          >
-            <RotateCcw className="w-4 h-4" />
-            {isBusy ? '새 게임 준비 중...' : '같은 멤버로 새 게임 시작'}
-          </button>
-        )}
+        {isFriendlyOnline ? (
+          <>
+            {/* Friendly Online Room ONLY: KakaoTalk / SNS Share Card Generator */}
+            <button
+              type="button"
+              onClick={() => setIsShareCardOpen(true)}
+              className="w-full min-h-[46px] py-2.5 rounded-2xl font-black text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 via-amber-400 to-emerald-400 hover:from-amber-400 hover:to-emerald-300 text-slate-950 shadow-lg shadow-amber-950/50 active:scale-[0.99] touch-manipulation transition"
+            >
+              <Share2 className="w-4 h-4 shrink-0" />
+              <span>단톡방 공유 카드 만들기</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={onLeaveRoom}
-          className="w-full min-h-[48px] py-3 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 active:scale-[0.99] touch-manipulation transition"
-        >
-          <LogOut className="w-4 h-4" />
-          로비로 돌아가기
-        </button>
+            {/* Friendly Online Room ONLY: Return to Same Waiting Lobby vs Exit to Main Lobby */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void onReturnToWaitingRoom()}
+                className="min-h-[48px] px-3 py-3 rounded-2xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white shadow-lg shadow-emerald-950/60 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition"
+              >
+                <Users className="w-4 h-4 shrink-0" />
+                <span>{isBusy ? '이동 중...' : '대기실로 돌아가기'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={onLeaveRoom}
+                className="min-h-[48px] px-3 py-3 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                <span>로비로 나가기</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* Offline Chip Board: Preserve Phase 1 Host Restart Flow */}
+            {isHost && !room.is_ranked && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={onRestartGame}
+                className="w-full min-h-[48px] py-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg shadow-emerald-950/60 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition"
+              >
+                <RotateCcw className="w-4 h-4" />
+                {isBusy ? '새 게임 준비 중...' : '같은 멤버로 새 게임 시작'}
+              </button>
+            )}
+
+            {/* Official Ranked & Offline Chip Board: Return to Main Lobby */}
+            <button
+              type="button"
+              onClick={onLeaveRoom}
+              className="w-full min-h-[48px] py-3 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 active:scale-[0.99] touch-manipulation transition"
+            >
+              <LogOut className="w-4 h-4" />
+              로비로 돌아가기
+            </button>
+          </>
+        )}
       </div>
 
       {/* Friendly Online Room ONLY: Pure HTML5 Canvas Share Card Modal */}
