@@ -17,10 +17,12 @@ import {
 import { buildGodEyeFactsJson } from '../../supabase/functions/analyze-god-eye/scoring.ts';
 import {
   DEFAULT_TTS_VOICE,
+  MONTHLY_FREE_TTS_REPORT_LIMIT,
   TTS_BUCKET_NAME,
   buildGoogleTtsRequestBody,
   buildHighlightNarrationText,
   decodeBase64ToUint8Array,
+  getUtcMonthStartIso,
   synthesizeAndCacheReportAudio,
   type TtsAdminClientLike,
 } from '../../supabase/functions/analyze-god-eye/tts.ts';
@@ -509,12 +511,28 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
       ],
     };
 
-    const makeMockAdmin = () => {
+    const makeMockAdmin = (monthlyReadyCount = 0) => {
       const uploaded: Array<{ bucket: string; path: string; bytesLen: number; contentType?: string; upsert?: boolean }> = [];
       const dbUpdates: Array<Record<string, unknown>> = [];
+      const countFilters: Array<{ op: string; col: string; val: unknown }> = [];
 
       const client: TtsAdminClientLike = {
         from: () => ({
+          select: () => {
+            const chain = {
+              eq: (col: string, val: unknown) => {
+                countFilters.push({ op: 'eq', col, val });
+                return chain;
+              },
+              gte: (col: string, val: unknown) => {
+                countFilters.push({ op: 'gte', col, val });
+                return chain;
+              },
+              then: (resolve: (v: { count: number; error: null }) => void) =>
+                resolve({ count: monthlyReadyCount, error: null }),
+            };
+            return chain;
+          },
           update: (payload: Record<string, unknown>) => {
             dbUpdates.push(payload);
             const chain = {
@@ -540,11 +558,11 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
         },
       };
 
-      return { client, uploaded, dbUpdates };
+      return { client, uploaded, dbUpdates, countFilters };
     };
 
     // 4. Missing API key immediately marks `unavailable` with 0 fetch/upload calls
-    const missingMock = makeMockAdmin();
+    const missingMock = makeMockAdmin(0);
     const missingRes = await synthesizeAndCacheReportAudio(missingMock.client, ROOM_ID, sampleAiJson, {
       apiKey: '',
     });
@@ -552,12 +570,38 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     expect(missingMock.uploaded).toHaveLength(0);
     expect(missingMock.dbUpdates[0]?.audio_status).toBe('unavailable');
 
-    // 5. Partial TTS failure still uploads successful highlights and marks `ready`
-    const partialMock = makeMockAdmin();
+    // 5. Monthly 0-KRW free-tier cap (>= 1,200 ready reports in current UTC month):
+    //    blocks Google TTS API completely and immediately sets `audio_status = 'unavailable'`
+    const fixedNow = new Date('2026-12-30T18:05:00.000Z');
+    expect(getUtcMonthStartIso(fixedNow)).toBe('2026-12-01T00:00:00.000Z');
+    expect(MONTHLY_FREE_TTS_REPORT_LIMIT).toBe(1200);
+
+    const cappedMock = makeMockAdmin(1200);
+    let cappedFetchCalls = 0;
+    const cappedRes = await synthesizeAndCacheReportAudio(cappedMock.client, ROOM_ID, sampleAiJson, {
+      apiKey: 'fake-tts-key',
+      now: fixedNow,
+      fetchImpl: (async () => {
+        cappedFetchCalls += 1;
+        return new Response(JSON.stringify({ audioContent: btoa('SHOULD_NOT_RUN') }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(cappedRes).toEqual({ audio_status: 'unavailable', audio_paths: null });
+    expect(cappedFetchCalls).toBe(0);
+    expect(cappedMock.uploaded).toHaveLength(0);
+    expect(cappedMock.dbUpdates[0]?.audio_status).toBe('unavailable');
+    expect(cappedMock.countFilters).toEqual([
+      { op: 'eq', col: 'audio_status', val: 'ready' },
+      { op: 'gte', col: 'updated_at', val: '2026-12-01T00:00:00.000Z' },
+    ]);
+
+    // 6. Below monthly cap (1,199 < 1,200): allows TTS synthesis; partial failure still saves successful MP3s
+    const partialMock = makeMockAdmin(1199);
     const capturedBodies: Array<Record<string, unknown>> = [];
     let callIdx = 0;
     const partialRes = await synthesizeAndCacheReportAudio(partialMock.client, ROOM_ID, sampleAiJson, {
       apiKey: 'fake-tts-key',
+      now: fixedNow,
       fetchImpl: (async (_url, init) => {
         callIdx += 1;
         const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;

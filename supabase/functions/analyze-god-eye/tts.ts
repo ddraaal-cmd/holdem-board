@@ -22,6 +22,12 @@ export interface TtsAdminClientLike {
 export const DEFAULT_TTS_VOICE = 'ko-KR-Chirp3-HD-Leda';
 export const TTS_BUCKET_NAME = 'god-eye-audio';
 export const TTS_REQUEST_TIMEOUT_MS = 12_000;
+/** Hard monthly free-tier safety cap (1,200 reports/month ≈ safely under 1M chars/month = 0 KRW). */
+export const MONTHLY_FREE_TTS_REPORT_LIMIT = 1200;
+
+export function getUtcMonthStartIso(now: Date = new Date()): string {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0)).toISOString();
+}
 
 export interface GoogleTtsRequestBody {
   input: {
@@ -50,6 +56,10 @@ export interface SynthesizeAndCacheOptions {
   fetchImpl?: typeof fetch;
   /** Optional guard: only persist if row still has `audio_status === 'generating'`. */
   requireGeneratingStatus?: boolean;
+  /** Override monthly free-tier safety cap for testing (defaults to 1,200). */
+  monthlyLimit?: number;
+  /** Override current UTC timestamp for deterministic testing. */
+  now?: Date;
 }
 
 export interface SynthesizeAndCacheResult {
@@ -237,6 +247,47 @@ export async function synthesizeAndCacheReportAudio(
 
   const highlights = Array.isArray(aiJson?.highlights) ? aiJson.highlights : [];
   if (highlights.length === 0) {
+    await persistAudioState('unavailable', null);
+    return { audio_status: 'unavailable', audio_paths: null };
+  }
+
+  // Monthly 0-KRW free-tier safety cap: block Google TTS API completely once UTC monthly count >= 1,200
+  const monthStartIso = getUtcMonthStartIso(options.now);
+  const monthlyLimit = options.monthlyLimit ?? MONTHLY_FREE_TTS_REPORT_LIMIT;
+  try {
+    const { count, error: countErr } = await supabaseAdmin
+      .from('match_god_eye_reports')
+      .select('room_id', { count: 'exact', head: true })
+      .eq('audio_status', 'ready')
+      .gte('updated_at', monthStartIso);
+
+    if (countErr || typeof count !== 'number') {
+      console.error('[analyze-god-eye:tts] MONTHLY_QUOTA_CHECK_FAILED:', {
+        roomId,
+        monthStartIso,
+        code: countErr?.code,
+        message: countErr?.message,
+      });
+      await persistAudioState('unavailable', null);
+      return { audio_status: 'unavailable', audio_paths: null };
+    }
+
+    if (count >= monthlyLimit) {
+      console.warn('[analyze-god-eye:tts] MONTHLY_FREE_CAP_REACHED:', {
+        roomId,
+        monthlyReadyCount: count,
+        monthlyLimit,
+        monthStartIso,
+      });
+      await persistAudioState('unavailable', null);
+      return { audio_status: 'unavailable', audio_paths: null };
+    }
+  } catch (quotaErr) {
+    console.error('[analyze-god-eye:tts] MONTHLY_QUOTA_CHECK_UNEXPECTED:', {
+      roomId,
+      monthStartIso,
+      err: quotaErr,
+    });
     await persistAudioState('unavailable', null);
     return { audio_status: 'unavailable', audio_paths: null };
   }
