@@ -33,6 +33,7 @@ interface RecentMatchesModalProps {
   isOpen: boolean;
   fallbackTickets?: number;
   serverClockOffsetMs?: number;
+  myNickname?: string | null;
   onStoredTicketsSynced?: (storedTickets: number) => void;
   onClose: () => void;
 }
@@ -41,6 +42,7 @@ export function RecentMatchesModal({
   isOpen,
   fallbackTickets = 0,
   serverClockOffsetMs = 0,
+  myNickname = null,
   onStoredTicketsSynced,
   onClose,
 }: RecentMatchesModalProps) {
@@ -459,6 +461,7 @@ export function RecentMatchesModal({
         roomId={activeReport?.roomId ?? null}
         initialResponse={activeReport?.initialResponse ?? null}
         audioElement={godEyeAudioRef.current}
+        myNickname={myNickname}
         onClose={() => setActiveReport(null)}
         onQuotaUpdated={applyQuotaPatch}
         onReportStatusChanged={handleReportStatusChanged}

@@ -547,6 +547,79 @@ export function computeCardPeelProgressPct(
   return Math.max(0, Math.min(100, Math.round((effective / span) * 100)));
 }
 
+// ============================================================================
+// Step 4-4.1: Unified Card-Peel Session Key & Visibility Helpers
+//   - Single modal-session key format: `${highlightId}:${seat}:${cardIndex}`
+//   - Clearly distinguishes why a card group is open (`내 패` / `쇼다운 공개`) vs
+//     peelable (`🔒 비공개 패 · 쪼이기` -> `🔓 공개됨`)
+// ============================================================================
+
+export type CardPeelBadgeKind = 'my_hand' | 'showdown' | 'hidden_locked' | 'hidden_revealed';
+
+export function makeCardPeelKey(highlightId: string, seat: number, cardIndex: number): string {
+  return `${highlightId}:${seat}:${cardIndex}`;
+}
+
+function normalizeNicknameForMatch(name: string | null | undefined): string {
+  const trimmed = (name ?? '').trim();
+  if (!trimmed) return '';
+  return Array.from(trimmed).slice(0, 12).join('');
+}
+
+export function isPeelTargetMyHand(
+  target: Pick<GodEyePeelTarget, 'seat' | 'nickname'>,
+  mySeat?: number | null,
+  myNickname?: string | null,
+): boolean {
+  if (typeof mySeat === 'number') {
+    return target.seat === mySeat;
+  }
+  const normalizedMe = normalizeNicknameForMatch(myNickname);
+  if (!normalizedMe) return false;
+  return normalizeNicknameForMatch(target.nickname) === normalizedMe;
+}
+
+export function requiresPeelForTarget(
+  target: Pick<GodEyePeelTarget, 'seat' | 'nickname' | 'was_hidden_in_game'>,
+  mySeat?: number | null,
+  myNickname?: string | null,
+): boolean {
+  return Boolean(target.was_hidden_in_game) && !isPeelTargetMyHand(target, mySeat, myNickname);
+}
+
+export function isPeelTargetRevealed(
+  highlightId: string,
+  target: Pick<GodEyePeelTarget, 'seat' | 'nickname' | 'was_hidden_in_game' | 'hole_cards'>,
+  revealedCardKeys: ReadonlySet<string>,
+  mySeat?: number | null,
+  myNickname?: string | null,
+): boolean {
+  if (!requiresPeelForTarget(target, mySeat, myNickname)) {
+    return true;
+  }
+  const cards = Array.isArray(target.hole_cards) ? target.hole_cards : [];
+  if (cards.length === 0) return true;
+  return cards.every((_, cardIdx) =>
+    revealedCardKeys.has(makeCardPeelKey(highlightId, target.seat, cardIdx)),
+  );
+}
+
+export function resolveCardPeelBadgeKind(
+  highlightId: string,
+  target: Pick<GodEyePeelTarget, 'seat' | 'nickname' | 'was_hidden_in_game' | 'hole_cards'>,
+  revealedCardKeys: ReadonlySet<string>,
+  mySeat?: number | null,
+  myNickname?: string | null,
+): CardPeelBadgeKind {
+  const isMe = isPeelTargetMyHand(target, mySeat, myNickname);
+  if (!requiresPeelForTarget(target, mySeat, myNickname)) {
+    return isMe ? 'my_hand' : 'showdown';
+  }
+  return isPeelTargetRevealed(highlightId, target, revealedCardKeys, mySeat, myNickname)
+    ? 'hidden_revealed'
+    : 'hidden_locked';
+}
+
 export function mapGodEyeErrorKo(errorCode?: string): string {
   switch (errorCode) {
     case 'QUOTA_EXHAUSTED':

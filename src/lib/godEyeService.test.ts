@@ -6,6 +6,9 @@ import {
   extractQuotaPatchFromResponse,
   formatRelativeTimeKo,
   getGodEyeCategoryMeta,
+  isPeelTargetRevealed,
+  makeCardPeelKey,
+  resolveCardPeelBadgeKind,
   resolveGodEyeEntryState,
   type GodEyeCategoryCode,
   type GodEyeQuota,
@@ -233,5 +236,56 @@ describe('Step 4-3: AI God Eye Frontend State, Card Peeling & Quota Helpers', ()
     notAllowed.name = 'NotAllowedError';
     expect(isAutoPlayBlockedError(notAllowed)).toBe(true);
     expect(isAutoPlayBlockedError(new Error('Network error'))).toBe(false);
+  });
+
+  it('Step 4-4.1: unifies per-card peel keys (`highlightId:seat:cardIndex`) and visibility badges', () => {
+    expect(makeCardPeelKey('h1', 2, 0)).toBe('h1:2:0');
+    expect(makeCardPeelKey('h1', 2, 1)).toBe('h1:2:1');
+
+    const myHiddenTarget = {
+      seat: 0,
+      nickname: '주성이',
+      hole_cards: ['As', 'Td'],
+      was_hidden_in_game: true,
+    };
+    const oppShowdownTarget = {
+      seat: 1,
+      nickname: '한강샤크',
+      hole_cards: ['Kd', 'Qs'],
+      was_hidden_in_game: false,
+    };
+    const oppHiddenTarget = {
+      seat: 2,
+      nickname: '여의도직장인',
+      hole_cards: ['8s', '4d'],
+      was_hidden_in_game: true,
+    };
+
+    const emptyKeys = new Set<string>();
+
+    // 1. Own cards are immediately revealed with `my_hand` badge (`내 패`)
+    expect(isPeelTargetRevealed('h1', myHiddenTarget, emptyKeys, 0, '주성이')).toBe(true);
+    expect(resolveCardPeelBadgeKind('h1', myHiddenTarget, emptyKeys, 0, '주성이')).toBe('my_hand');
+    // Also matches by nickname when `mySeat` is null (e.g. RecentMatchesModal)
+    expect(resolveCardPeelBadgeKind('h1', myHiddenTarget, emptyKeys, null, '주성이')).toBe('my_hand');
+
+    // 2. Opponent showdown cards are immediately revealed with `showdown` badge (`쇼다운 공개`)
+    expect(isPeelTargetRevealed('h1', oppShowdownTarget, emptyKeys, 0, '주성이')).toBe(true);
+    expect(resolveCardPeelBadgeKind('h1', oppShowdownTarget, emptyKeys, 0, '주성이')).toBe('showdown');
+
+    // 3. Opponent hidden cards start locked (`🔒 비공개 패 · 쪼이기`) until BOTH card keys are added
+    expect(isPeelTargetRevealed('h1', oppHiddenTarget, emptyKeys, 0, '주성이')).toBe(false);
+    expect(resolveCardPeelBadgeKind('h1', oppHiddenTarget, emptyKeys, 0, '주성이')).toBe(
+      'hidden_locked',
+    );
+
+    const partialKeys = new Set<string>([makeCardPeelKey('h1', 2, 0)]);
+    expect(isPeelTargetRevealed('h1', oppHiddenTarget, partialKeys, 0, '주성이')).toBe(false);
+
+    const fullKeys = new Set<string>([makeCardPeelKey('h1', 2, 0), makeCardPeelKey('h1', 2, 1)]);
+    expect(isPeelTargetRevealed('h1', oppHiddenTarget, fullKeys, 0, '주성이')).toBe(true);
+    expect(resolveCardPeelBadgeKind('h1', oppHiddenTarget, fullKeys, 0, '주성이')).toBe(
+      'hidden_revealed',
+    );
   });
 });

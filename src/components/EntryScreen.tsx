@@ -1008,6 +1008,7 @@ export function EntryScreen({
         isOpen={isRecentMatchesOpen}
         fallbackTickets={syncedStoredTickets ?? myProfile?.god_eye_tickets ?? 0}
         serverClockOffsetMs={serverClockOffsetMs}
+        myNickname={myProfile?.nickname ?? null}
         onStoredTicketsSynced={setSyncedStoredTickets}
         onClose={() => setIsRecentMatchesOpen(false)}
       />

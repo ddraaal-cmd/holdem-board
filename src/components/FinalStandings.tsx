@@ -1097,6 +1097,8 @@ export function FinalStandings({
           roomId={room.id}
           initialResponse={godEyeReportResponse}
           audioElement={godEyeAudioRef.current}
+          mySeat={me?.seat_index ?? null}
+          myNickname={me?.nickname ?? myProfile?.nickname ?? null}
           onClose={() => setIsGodEyeModalOpen(false)}
           onQuotaUpdated={(patch) => {
             setGodEyeQuota((prev) => ({

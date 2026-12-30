@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   type GodEyeAnalyzeResponse,
+  type GodEyePeelTarget,
   type GodEyeQuota,
   type GodEyeReportStatus,
   extractQuotaPatchFromResponse,
@@ -26,7 +27,11 @@ import {
   formatStreetBadgeKo,
   getGodEyeCategoryMeta,
   invokeAnalyzeGodEye,
+  isPeelTargetRevealed,
+  makeCardPeelKey,
   mapGodEyeErrorKo,
+  requiresPeelForTarget,
+  resolveCardPeelBadgeKind,
 } from '../lib/godEyeService';
 import { loadDeckColorMode } from '../lib/uiPrefs';
 import {
@@ -44,6 +49,10 @@ interface GodEyeReportModalProps {
   roomId: string | null;
   initialResponse: GodEyeAnalyzeResponse | null;
   audioElement?: HTMLAudioElement | null;
+  /** Optional current user's seat index (exact match for `내 패` badge from FinalStandings). */
+  mySeat?: number | null;
+  /** Optional current user's nickname (fallback match for `내 패` badge from RecentMatchesModal). */
+  myNickname?: string | null;
   onClose: () => void;
   onQuotaUpdated?: (patch: Partial<GodEyeQuota>) => void;
   onReportStatusChanged?: (roomId: string, status: GodEyeReportStatus) => void;
@@ -57,13 +66,16 @@ export function GodEyeReportModal({
   roomId,
   initialResponse,
   audioElement,
+  mySeat = null,
+  myNickname = null,
   onClose,
   onQuotaUpdated,
   onReportStatusChanged,
 }: GodEyeReportModalProps) {
   const [report, setReport] = useState<GodEyeAnalyzeResponse | null>(initialResponse);
   const [activeIdx, setActiveIdx] = useState(0);
-  const [revealedKeys, setRevealedKeys] = useState<Set<string>>(() => new Set());
+  // Single source of truth for card peel state within one modal-open session (`${highlightId}:${seat}:${cardIndex}`)
+  const [revealedCardKeys, setRevealedCardKeys] = useState<Set<string>>(() => new Set());
   const [isRetrying, setIsRetrying] = useState(false);
   const [isManualPolling, setIsManualPolling] = useState(false);
   const [pollLimitReached, setPollLimitReached] = useState(false);
@@ -79,7 +91,7 @@ export function GodEyeReportModal({
   const [autoplayBlockedHighlightId, setAutoplayBlockedHighlightId] = useState<string | null>(null);
 
   const pollCountRef = useRef(0);
-  const revealedKeysRef = useRef<Set<string>>(new Set());
+  const revealedCardKeysRef = useRef<Set<string>>(new Set());
   const blobUrlsRef = useRef<Record<string, string>>({});
   const inFlightPreloadRef = useRef<Set<string>>(new Set());
   const preloadSessionIdRef = useRef(0);
@@ -144,12 +156,14 @@ export function GodEyeReportModal({
     };
   }, [resolveAudio]);
 
-  // Reset modal view, audio state & preloaded blobs whenever opened/closed/changed
+  // Reset modal view, card-peel state, audio state & preloaded blobs whenever opened/closed/changed
   useEffect(() => {
     if (!isOpen) {
       stopCurrentPlayback();
       revokeAllPreloadedBlobs();
       playedHighlightIdsRef.current.clear();
+      revealedCardKeysRef.current = new Set();
+      setRevealedCardKeys(new Set());
       return;
     }
 
@@ -159,8 +173,8 @@ export function GodEyeReportModal({
 
     setReport(initialResponse);
     setActiveIdx(0);
-    revealedKeysRef.current = new Set();
-    setRevealedKeys(new Set());
+    revealedCardKeysRef.current = new Set();
+    setRevealedCardKeys(new Set());
     setIsRetrying(false);
     setIsManualPolling(false);
     setPollLimitReached(false);
@@ -519,18 +533,19 @@ export function GodEyeReportModal({
     ? activeHighlight.ice_heart_snipe_seats
     : [];
 
-  const makePeelKey = (highlightId: string, seat: number) => `${highlightId}:${seat}`;
-
   const getUnpeeledCount = (
     hId: string,
     targets: NonNullable<typeof activeHighlight>['peel_targets'] | null | undefined,
+    cardKeySet: ReadonlySet<string> = revealedCardKeys,
   ) =>
     (Array.isArray(targets) ? targets : []).filter(
-      (t) => t.was_hidden_in_game && !revealedKeys.has(makePeelKey(hId, t.seat)),
+      (t) =>
+        requiresPeelForTarget(t, mySeat, myNickname) &&
+        !isPeelTargetRevealed(hId, t, cardKeySet, mySeat, myNickname),
     ).length;
 
   const activeUnpeeledCount = activeHighlight
-    ? getUnpeeledCount(activeHighlight.highlight_id, activePeelTargets)
+    ? getUnpeeledCount(activeHighlight.highlight_id, activePeelTargets, revealedCardKeys)
     : 0;
   const isCommentaryLocked = activeUnpeeledCount > 0;
 
@@ -580,18 +595,19 @@ export function GodEyeReportModal({
 
   if (!isOpen || !roomId || !facts) return null;
 
-  const handleRevealTarget = (highlightId: string, seat: number) => {
-    const nextKeys = new Set(revealedKeysRef.current);
-    nextKeys.add(makePeelKey(highlightId, seat));
-    revealedKeysRef.current = nextKeys;
-    setRevealedKeys(nextKeys);
+  const handleRevealTarget = (highlightId: string, target: GodEyePeelTarget) => {
+    const nextKeys = new Set(revealedCardKeysRef.current);
+    const cardCount = Math.max(1, Array.isArray(target.hole_cards) ? target.hole_cards.length : 0);
+    for (let cardIdx = 0; cardIdx < cardCount; cardIdx += 1) {
+      nextKeys.add(makeCardPeelKey(highlightId, target.seat, cardIdx));
+    }
+    revealedCardKeysRef.current = nextKeys;
+    setRevealedCardKeys(nextKeys);
 
     if (!activeHighlight || activeHighlight.highlight_id !== highlightId) return;
 
     // STRICT TIMING GUARD: Only trigger when remaining unpeeled hidden cards hits ZERO!
-    const remainingAfter = activePeelTargets.filter(
-      (t) => t.was_hidden_in_game && !nextKeys.has(makePeelKey(highlightId, t.seat)),
-    ).length;
+    const remainingAfter = getUnpeeledCount(highlightId, activePeelTargets, nextKeys);
 
     if (remainingAfter > 0) {
       // 1 of 2+ hidden cards revealed -> NEVER play audio yet!
@@ -622,14 +638,17 @@ export function GodEyeReportModal({
   const handleRevealAllActive = () => {
     if (!activeHighlight) return;
     const hId = activeHighlight.highlight_id;
-    const nextKeys = new Set(revealedKeysRef.current);
+    const nextKeys = new Set(revealedCardKeysRef.current);
     for (const t of activePeelTargets) {
-      if (t.was_hidden_in_game) {
-        nextKeys.add(makePeelKey(hId, t.seat));
+      if (requiresPeelForTarget(t, mySeat, myNickname)) {
+        const cardCount = Math.max(1, Array.isArray(t.hole_cards) ? t.hole_cards.length : 0);
+        for (let cardIdx = 0; cardIdx < cardCount; cardIdx += 1) {
+          nextKeys.add(makeCardPeelKey(hId, t.seat, cardIdx));
+        }
       }
     }
-    revealedKeysRef.current = nextKeys;
-    setRevealedKeys(nextKeys);
+    revealedCardKeysRef.current = nextKeys;
+    setRevealedCardKeys(nextKeys);
 
     const immediateSrc = activeReadyAudioSrc ?? activeAnyAudioSrc;
     const canPlayNow = shouldAutoPlayHighlightAudio({
@@ -1027,17 +1046,32 @@ export function GodEyeReportModal({
                   </div>
 
                   <div className="grid grid-cols-1 gap-2">
-                    {activePeelTargets.map((target) => (
-                      <CardPeelReveal
-                        key={makePeelKey(activeHighlight.highlight_id, target.seat)}
-                        target={target}
-                        isRevealed={revealedKeys.has(
-                          makePeelKey(activeHighlight.highlight_id, target.seat),
-                        )}
-                        deckColorMode={deckColorMode}
-                        onReveal={() => handleRevealTarget(activeHighlight.highlight_id, target.seat)}
-                      />
-                    ))}
+                    {activePeelTargets.map((target) => {
+                      const targetRevealed = isPeelTargetRevealed(
+                        activeHighlight.highlight_id,
+                        target,
+                        revealedCardKeys,
+                        mySeat,
+                        myNickname,
+                      );
+                      const badgeKind = resolveCardPeelBadgeKind(
+                        activeHighlight.highlight_id,
+                        target,
+                        revealedCardKeys,
+                        mySeat,
+                        myNickname,
+                      );
+                      return (
+                        <CardPeelReveal
+                          key={`${activeHighlight.highlight_id}:${target.seat}`}
+                          target={target}
+                          isRevealed={targetRevealed}
+                          badgeKind={badgeKind}
+                          deckColorMode={deckColorMode}
+                          onReveal={() => handleRevealTarget(activeHighlight.highlight_id, target)}
+                        />
+                      );
+                    })}
                   </div>
                 </div>
               )}

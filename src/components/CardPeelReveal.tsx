@@ -1,7 +1,8 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { Eye, Hand, Lock, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { Eye, Hand, UserCheck } from 'lucide-react';
 import {
   CARD_PEEL_REVEAL_THRESHOLD_PCT,
+  type CardPeelBadgeKind,
   computeCardPeelProgressPct,
   type GodEyePeelTarget,
 } from '../lib/godEyeService';
@@ -11,7 +12,10 @@ import { PlayingCard } from './PlayingCard';
 
 interface CardPeelRevealProps {
   target: GodEyePeelTarget;
+  /** Controlled solely by parent `GodEyeReportModal` (`revealedCardKeys`). */
   isRevealed: boolean;
+  /** Visual classification badge clarifying why cards start open vs peelable. */
+  badgeKind: CardPeelBadgeKind;
   deckColorMode: DeckColorMode;
   onReveal: () => void;
 }
@@ -32,27 +36,38 @@ function buildPeelCoverClipPath(peelPct: number): string {
 export function CardPeelReveal({
   target,
   isRevealed,
+  badgeKind,
   deckColorMode,
   onReveal,
 }: CardPeelRevealProps) {
+  // Strictly transient drag gesture state — ZERO duplicate local reveal state!
   const [peelPct, setPeelPct] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const [justPeeled, setJustPeeled] = useState(false);
 
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number; maxMove: number; pointerId: number } | null>(
     null,
   );
-  const revealedOnceRef = useRef(false);
+  // Purely tracks whether reveal transitioned from false -> true during this mount for flip CSS
+  const prevRevealedRef = useRef<boolean>(isRevealed);
+  const justTransitionedToOpen = !prevRevealedRef.current && isRevealed && badgeKind === 'hidden_revealed';
 
-  const effectivelyRevealed = !target.was_hidden_in_game || isRevealed;
+  useEffect(() => {
+    prevRevealedRef.current = isRevealed;
+    if (!isRevealed) {
+      dragStartRef.current = null;
+      setIsDragging(false);
+      setPeelPct(0);
+    }
+  }, [isRevealed]);
+
+  const effectivelyRevealed = isRevealed;
 
   const commitReveal = () => {
-    if (revealedOnceRef.current || effectivelyRevealed) return;
-    revealedOnceRef.current = true;
+    if (effectivelyRevealed) return;
+    dragStartRef.current = null;
     setIsDragging(false);
     setPeelPct(100);
-    setJustPeeled(true);
     playDealCommunity('river');
     onReveal();
   };
@@ -138,13 +153,15 @@ export function CardPeelReveal({
     <div
       className={`rounded-2xl border p-3 transition-all duration-300 ${
         effectivelyRevealed
-          ? justPeeled
+          ? justTransitionedToOpen
             ? 'animate-peel-pop bg-gradient-to-br from-slate-900 via-indigo-950/55 to-slate-950 border-amber-400/60'
-            : 'bg-slate-900/90 border-slate-700/80'
+            : badgeKind === 'my_hand'
+              ? 'bg-slate-900/95 border-emerald-500/40'
+              : 'bg-slate-900/90 border-slate-700/80'
           : 'bg-gradient-to-br from-slate-950 via-indigo-950/45 to-slate-900 border-cyan-400/45 shadow-lg shadow-cyan-950/35'
       }`}
     >
-      {/* Header: Player Nickname & Role (strictly zero AI/bot labels) */}
+      {/* Header: Player Nickname, Role & Unified Visibility Reason Badge */}
       <div className="flex items-center justify-between gap-2 mb-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -157,22 +174,23 @@ export function CardPeelReveal({
           </div>
         </div>
 
-        {target.was_hidden_in_game ? (
-          effectivelyRevealed ? (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/50 text-[10px] font-extrabold text-amber-200 shrink-0">
-              <Sparkles className="w-3 h-3" />
-              <span>비공개 패 공개!</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/50 text-[10px] font-extrabold text-cyan-200 shrink-0 animate-pulse">
-              <Lock className="w-2.5 h-2.5" />
-              <span>게임 중 비공개</span>
-            </span>
-          )
-        ) : (
+        {badgeKind === 'my_hand' ? (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/50 text-[10px] font-extrabold text-emerald-200 shrink-0">
+            <UserCheck className="w-3 h-3 text-emerald-300" />
+            <span>내 패</span>
+          </span>
+        ) : badgeKind === 'showdown' ? (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] font-bold text-slate-300 shrink-0">
             <Eye className="w-3 h-3 text-slate-400" />
             <span>쇼다운 공개</span>
+          </span>
+        ) : badgeKind === 'hidden_revealed' ? (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/50 text-[10px] font-extrabold text-amber-200 shrink-0">
+            <span>🔓 공개됨</span>
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/50 text-[10px] font-extrabold text-cyan-200 shrink-0 animate-pulse">
+            <span>🔒 비공개 패 · 쪼이기</span>
           </span>
         )}
       </div>
@@ -187,9 +205,9 @@ export function CardPeelReveal({
                 code={code}
                 size="md"
                 deckColorMode={deckColorMode}
-                animate={justPeeled ? 'flip' : 'none'}
-                animationDelayMs={justPeeled ? idx * 90 : 0}
-                highlight={justPeeled ? 'winner' : 'none'}
+                animate={justTransitionedToOpen ? 'flip' : 'none'}
+                animationDelayMs={justTransitionedToOpen ? idx * 90 : 0}
+                highlight={justTransitionedToOpen ? 'winner' : 'none'}
               />
             ))}
           </div>
