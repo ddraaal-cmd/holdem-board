@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   Crown,
   Eye,
@@ -7,6 +8,7 @@ import {
   Ghost,
   HeartCrack,
   Link2,
+  Loader2,
   LogOut,
   RotateCcw,
   Share2,
@@ -31,11 +33,23 @@ import type {
   SessionAward,
   SessionAwardId,
 } from '../types/game';
+import {
+  type GodEyeAnalyzeResponse,
+  type GodEyeQuota,
+  QUOTA_EXHAUSTED_TOAST,
+  extractQuotaPatchFromResponse,
+  fetchMyGodEyeQuota,
+  fetchMyRecentMatches,
+  invokeAnalyzeGodEye,
+  mapGodEyeErrorKo,
+  resolveGodEyeEntryState,
+} from '../lib/godEyeService';
 import { isLpFloorProtectedSnapshot } from '../lib/rankedLp';
 import { loadDeckColorMode } from '../lib/uiPrefs';
 import { playBadgeUnlock, playMatchWin } from '../utils/soundEngine';
 import { BadgeIcon } from './BadgeIcon';
 import { FriendlyShareCardModal } from './FriendlyShareCardModal';
+import { GodEyeReportModal } from './GodEyeReportModal';
 import { PlayingCard } from './PlayingCard';
 import { SoundToggleButton } from './SoundToggleButton';
 import { TierEmblem } from './TierEmblem';
@@ -157,6 +171,18 @@ export function FinalStandings({
   const [equipError, setEquipError] = useState<string | null>(null);
   const [isShareCardOpen, setIsShareCardOpen] = useState(false);
 
+  // Step 4-3: AI God's Eye Result Entry State (Online Ranked & Friendly ONLY — ZERO Offline impact)
+  const [godEyeQuota, setGodEyeQuota] = useState<GodEyeQuota | null>(null);
+  const [godEyeRoomUnlocked, setGodEyeRoomUnlocked] = useState(false);
+  const [godEyeValidHands, setGodEyeValidHands] = useState<number | null>(null);
+  const [godEyeCanOpen, setGodEyeCanOpen] = useState<boolean>(room.hand_number >= 3);
+  const [isOpeningGodEye, setIsOpeningGodEye] = useState(false);
+  const [godEyeToast, setGodEyeToast] = useState<string | null>(null);
+  const [godEyeReportResponse, setGodEyeReportResponse] = useState<GodEyeAnalyzeResponse | null>(
+    null,
+  );
+  const [isGodEyeModalOpen, setIsGodEyeModalOpen] = useState(false);
+
   const ranked = [...players].sort((a, b) => {
     const rankA = a.finish_rank ?? 999;
     const rankB = b.finish_rank ?? 999;
@@ -249,7 +275,93 @@ export function FinalStandings({
     : [];
   const earnedGodEyeTicket = isOfficialRanked && Boolean(me?.earned_god_eye_ticket);
   const godEyeTicketCapped = isOfficialRanked && Boolean(me?.god_eye_ticket_capped);
-  const myTicketCount = myProfile?.god_eye_tickets ?? (earnedGodEyeTicket ? 1 : 0);
+  const myTicketCount =
+    godEyeQuota?.stored_tickets ?? myProfile?.god_eye_tickets ?? (earnedGodEyeTicket ? 1 : 0);
+
+  // Hydrate God's Eye quota & current room unlock / valid hand count strictly via Zero-Trust RPCs
+  useEffect(() => {
+    if (!isOnlineMode || !me || me.is_bot) return;
+    let cancelled = false;
+
+    void Promise.all([
+      fetchMyGodEyeQuota().catch(() => null),
+      fetchMyRecentMatches(10).catch(() => null),
+    ]).then(([quotaRes, recentRes]) => {
+      if (cancelled) return;
+      if (quotaRes) {
+        setGodEyeQuota(quotaRes);
+      }
+      const matchRow = recentRes?.find((m) => m.room_id === room.id) ?? null;
+      if (matchRow) {
+        setGodEyeRoomUnlocked(matchRow.is_unlocked);
+        setGodEyeValidHands(matchRow.valid_hand_count);
+        setGodEyeCanOpen(matchRow.can_open_god_eye);
+      } else {
+        const estimatedValid = room.hand_number;
+        setGodEyeValidHands(estimatedValid);
+        setGodEyeCanOpen(estimatedValid >= 3);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnlineMode, room.id, room.hand_number, me?.id, me?.is_bot]);
+
+  useEffect(() => {
+    if (!godEyeToast) return;
+    const t = window.setTimeout(() => setGodEyeToast(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [godEyeToast]);
+
+  const godEyeEntryState = resolveGodEyeEntryState({
+    isUnlocked: godEyeRoomUnlocked,
+    canOpen: godEyeCanOpen,
+    validHandCount: godEyeValidHands,
+    quota: godEyeQuota,
+    fallbackTickets: myTicketCount,
+  });
+
+  const handleOpenGodEyeFromResult = async () => {
+    if (!isOnlineMode || isOpeningGodEye) return;
+    if (godEyeEntryState.disabled) return;
+    if (godEyeEntryState.showExhaustedToastOnClick) {
+      setGodEyeToast(QUOTA_EXHAUSTED_TOAST);
+      return;
+    }
+
+    setGodEyeToast(null);
+    setIsOpeningGodEye(true);
+    try {
+      const res = await invokeAnalyzeGodEye(room.id, 'open');
+      const quotaPatch = extractQuotaPatchFromResponse(res);
+      if (quotaPatch) {
+        setGodEyeQuota((prev) => ({
+          daily_free_limit: quotaPatch.daily_free_limit ?? prev?.daily_free_limit ?? 2,
+          daily_free_used: quotaPatch.daily_free_used ?? prev?.daily_free_used ?? 0,
+          daily_free_remaining: quotaPatch.daily_free_remaining ?? prev?.daily_free_remaining ?? 0,
+          stored_tickets: quotaPatch.stored_tickets ?? prev?.stored_tickets ?? myTicketCount,
+          next_reset_at: quotaPatch.next_reset_at ?? prev?.next_reset_at ?? '',
+        }));
+      }
+
+      if (!res.ok || !res.facts_json) {
+        if (res.error === 'INSUFFICIENT_HANDS') {
+          setGodEyeValidHands(res.valid_hand_count ?? 0);
+          setGodEyeCanOpen(false);
+        }
+        setGodEyeToast(mapGodEyeErrorKo(res.error));
+        return;
+      }
+
+      setGodEyeRoomUnlocked(true);
+      setGodEyeCanOpen(true);
+      setGodEyeReportResponse(res);
+      setIsGodEyeModalOpen(true);
+    } finally {
+      setIsOpeningGodEye(false);
+    }
+  };
 
   // Play victory / badge unlock gold triad once per finished match
   const playedWinSoundKeyRef = useRef<string | null>(null);
@@ -601,6 +713,64 @@ export function FinalStandings({
           </div>
         )}
 
+        {/* Online Modes (Ranked & Friendly): AI God's Eye Replay Entry Card */}
+        {isOnlineMode && me && !me.is_bot && (
+          <div className="rounded-3xl bg-gradient-to-br from-indigo-950/85 via-slate-900 to-cyan-950/65 border border-cyan-400/50 p-3.5 shadow-xl shadow-indigo-950/50 space-y-2">
+            <button
+              type="button"
+              disabled={godEyeEntryState.disabled || isOpeningGodEye}
+              onClick={() => void handleOpenGodEyeFromResult()}
+              className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-2xl font-black text-sm flex items-center justify-center gap-2 transition active:scale-[0.99] touch-manipulation ${
+                godEyeEntryState.disabled
+                  ? 'bg-slate-800/90 border border-slate-700 text-slate-500 cursor-not-allowed'
+                  : godEyeEntryState.statusKind === 'exhausted'
+                    ? 'bg-slate-900 border border-slate-700 text-slate-300 hover:border-amber-400/50'
+                    : 'bg-gradient-to-r from-indigo-500 via-cyan-400 to-emerald-400 hover:from-indigo-400 hover:via-cyan-300 hover:to-emerald-300 text-slate-950 shadow-lg shadow-cyan-950/60'
+              }`}
+            >
+              {isOpeningGodEye ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>명장면 불러오는 중...</span>
+                </>
+              ) : (
+                <>
+                  <Eye className="w-4 h-4 shrink-0" />
+                  <span>AI 신의 시선으로 명장면 복기하기</span>
+                </>
+              )}
+            </button>
+
+            <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+              <span
+                className={`font-extrabold ${
+                  godEyeEntryState.statusKind === 'unlocked'
+                    ? 'text-emerald-300'
+                    : godEyeEntryState.statusKind === 'daily_free'
+                      ? 'text-cyan-200'
+                      : godEyeEntryState.statusKind === 'ticket'
+                        ? 'text-amber-200'
+                        : 'text-slate-400'
+                }`}
+              >
+                {godEyeEntryState.badgeLabel}
+              </span>
+              {!godEyeEntryState.disabled && godEyeEntryState.statusKind === 'daily_free' && (
+                <span className="text-[10px] font-semibold text-slate-400 shrink-0">
+                  무료 우선 차감 · 티켓 {myTicketCount}장
+                </span>
+              )}
+            </div>
+
+            {godEyeToast && (
+              <div className="rounded-2xl bg-amber-950/85 border border-amber-400/60 px-3 py-2 flex items-start gap-2 text-[11px] font-bold text-amber-100">
+                <AlertCircle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <span className="leading-snug">{godEyeToast}</span>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Final Hand Summary (Online Mode) */}
         {isOnlineMode && lastSettlement && (
           <div className="rounded-2xl bg-slate-900/90 border border-sky-500/35 p-3 space-y-1.5 text-xs">
@@ -906,6 +1076,29 @@ export function FinalStandings({
           rankedPlayers={ranked}
           awards={friendlySessionAwards}
           onClose={() => setIsShareCardOpen(false)}
+        />
+      )}
+
+      {/* Online Ranked & Friendly: Interactive AI God's Eye Report & Card Peeling Modal */}
+      {isOnlineMode && (
+        <GodEyeReportModal
+          isOpen={isGodEyeModalOpen}
+          roomId={room.id}
+          initialResponse={godEyeReportResponse}
+          onClose={() => setIsGodEyeModalOpen(false)}
+          onQuotaUpdated={(patch) => {
+            setGodEyeQuota((prev) => ({
+              daily_free_limit: patch.daily_free_limit ?? prev?.daily_free_limit ?? 2,
+              daily_free_used: patch.daily_free_used ?? prev?.daily_free_used ?? 0,
+              daily_free_remaining: patch.daily_free_remaining ?? prev?.daily_free_remaining ?? 0,
+              stored_tickets: patch.stored_tickets ?? prev?.stored_tickets ?? myTicketCount,
+              next_reset_at: patch.next_reset_at ?? prev?.next_reset_at ?? '',
+            }));
+          }}
+          onReportStatusChanged={() => {
+            setGodEyeRoomUnlocked(true);
+            setGodEyeCanOpen(true);
+          }}
         />
       )}
     </div>

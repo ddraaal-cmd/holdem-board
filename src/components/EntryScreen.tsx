@@ -13,6 +13,7 @@ import {
   Pencil,
   PlusCircle,
   RotateCcw,
+  ScrollText,
   Shield,
   ShieldCheck,
   Spade,
@@ -48,6 +49,7 @@ import { BadgeMiniPill } from './BadgeMiniPill';
 import { LeaderboardModal } from './LeaderboardModal';
 import { NicknameEditModal } from './NicknameEditModal';
 import { RankedQueueModal } from './RankedQueueModal';
+import { RecentMatchesModal } from './RecentMatchesModal';
 import { SoundToggleButton } from './SoundToggleButton';
 import { TierEmblem } from './TierEmblem';
 import { TierGuideModal, TierProgressBar } from './TierGuideModal';
@@ -140,6 +142,8 @@ export function EntryScreen({
   const [isNicknameModalOpen, setIsNicknameModalOpen] = useState(false);
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
   const [isBadgeCollectionOpen, setIsBadgeCollectionOpen] = useState(false);
+  const [isRecentMatchesOpen, setIsRecentMatchesOpen] = useState(false);
+  const [syncedStoredTickets, setSyncedStoredTickets] = useState<number | null>(null);
   const [isTierGuideOpen, setIsTierGuideOpen] = useState(false);
   const [isLobbyForfeitModalOpen, setIsLobbyForfeitModalOpen] = useState(false);
   const [cooldownTickNowMs, setCooldownTickNowMs] = useState<number>(() => Date.now());
@@ -348,7 +352,7 @@ export function EntryScreen({
             </span>
             <div className="flex items-center justify-end gap-1 text-[9.5px] font-bold text-indigo-200">
               <Eye className="w-2.5 h-2.5 text-indigo-300" />
-              <span>신의 시선 {myProfile?.god_eye_tickets ?? 0}장</span>
+              <span>신의 시선 {syncedStoredTickets ?? myProfile?.god_eye_tickets ?? 0}장</span>
             </div>
           </div>
         </div>
@@ -416,25 +420,34 @@ export function EntryScreen({
           )
         )}
 
-        {/* Quick Access Buttons: Top 100 Leaderboard & Official Badge Collection (18) */}
-        <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800/80">
+        {/* Quick Access Buttons: Top 100 Leaderboard, Official Badge Collection & Recent Matches (God's Eye) */}
+        <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-800/80">
           <button
             type="button"
             disabled={!isSupabaseConfigured}
             onClick={() => setIsLeaderboardOpen(true)}
-            className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800/90 border border-amber-400/35 text-[11px] font-extrabold text-amber-200 flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 touch-manipulation transition"
+            className="min-h-[36px] px-2 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800/90 border border-amber-400/35 text-[10.5px] sm:text-[11px] font-extrabold text-amber-200 flex items-center justify-center gap-1 active:scale-[0.98] disabled:opacity-40 touch-manipulation transition"
           >
             <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span>Top 100 랭킹</span>
+            <span className="truncate">Top 100</span>
           </button>
           <button
             type="button"
             disabled={!isSupabaseConfigured}
             onClick={() => setIsBadgeCollectionOpen(true)}
-            className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800/90 border border-purple-400/35 text-[11px] font-extrabold text-purple-200 flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 touch-manipulation transition"
+            className="min-h-[36px] px-2 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800/90 border border-purple-400/35 text-[10.5px] sm:text-[11px] font-extrabold text-purple-200 flex items-center justify-center gap-1 active:scale-[0.98] disabled:opacity-40 touch-manipulation transition"
           >
             <Award className="w-3.5 h-3.5 text-purple-300 shrink-0" />
-            <span>훈장 도감 ({unlockedBadgeCount}/18)</span>
+            <span className="truncate">훈장 ({unlockedBadgeCount}/18)</span>
+          </button>
+          <button
+            type="button"
+            disabled={!isSupabaseConfigured}
+            onClick={() => setIsRecentMatchesOpen(true)}
+            className="min-h-[36px] px-2 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800/90 border border-cyan-400/40 text-[10.5px] sm:text-[11px] font-extrabold text-cyan-200 flex items-center justify-center gap-1 active:scale-[0.98] disabled:opacity-40 touch-manipulation transition"
+          >
+            <ScrollText className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+            <span className="truncate">최근 전적</span>
           </button>
         </div>
       </section>
@@ -988,6 +1001,15 @@ export function EntryScreen({
         isOpen={isTierGuideOpen}
         currentLp={myProfile?.lp ?? 1000}
         onClose={() => setIsTierGuideOpen(false)}
+      />
+
+      {/* Recent 10 Finished Matches & AI God's Eye Archive Modal */}
+      <RecentMatchesModal
+        isOpen={isRecentMatchesOpen}
+        fallbackTickets={syncedStoredTickets ?? myProfile?.god_eye_tickets ?? 0}
+        serverClockOffsetMs={serverClockOffsetMs}
+        onStoredTicketsSynced={setSyncedStoredTickets}
+        onClose={() => setIsRecentMatchesOpen(false)}
       />
     </div>
   );
