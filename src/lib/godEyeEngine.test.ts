@@ -1,0 +1,347 @@
+import { describe, expect, it } from 'vitest';
+import { buildRuleBasedFallbackAiJson } from '../../supabase/functions/analyze-god-eye/fallback.ts';
+import {
+  GeminiCommentaryError,
+  buildThinkingConfigForModel,
+  generateGeminiGodEyeCommentary,
+  validateAndNormalizeAiJson,
+} from '../../supabase/functions/analyze-god-eye/gemini.ts';
+import { buildGodEyeFactsJson } from '../../supabase/functions/analyze-god-eye/scoring.ts';
+import type {
+  MatchHandLogDbRow,
+  RoomPlayerStandingInput,
+} from '../../supabase/functions/analyze-god-eye/types.ts';
+
+const ROOM_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+
+const STANDINGS: RoomPlayerStandingInput[] = [
+  { seat_index: 0, nickname: '주성이', is_bot: false, finish_rank: 1, lp_delta: 28 },
+  { seat_index: 1, nickname: '한강샤크', is_bot: true, finish_rank: 2, lp_delta: null },
+  { seat_index: 2, nickname: '여의도직장인', is_bot: true, finish_rank: 3, lp_delta: null },
+];
+
+function makeSampleHandLogs(): MatchHandLogDbRow[] {
+  return [
+    // Hand 1: Pure BB Walk (MUST be excluded)
+    {
+      room_id: ROOM_ID,
+      hand_no: 1,
+      is_bb_walk: true,
+      is_showdown: false,
+      has_human_participation: false,
+      pot_size: 10,
+      small_blind: 5,
+      big_blind: 10,
+      board_cards: [],
+      winners: [{ seat: 2, user_id: null, nickname: '여의도직장인', is_bot: true, amount_won: 10, uncalled_refund: 5, total_return: 15 }],
+      ice_heart_snipe_seats: [],
+      players_snapshot: [
+        { seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, table_pos: 'BTN', starting_chips: 1000, ending_chips: 1000, chip_delta: 0, hole_cards: ['4c', '9d'], folded_street: 'preflop', final_hand_rank: null, final_hand_name: null, is_winner: false },
+        { seat: 1, user_id: null, nickname: '한강샤크', is_bot: true, table_pos: 'SB', starting_chips: 1000, ending_chips: 995, chip_delta: -5, hole_cards: ['2s', '8h'], folded_street: 'preflop', final_hand_rank: null, final_hand_name: null, is_winner: false },
+        { seat: 2, user_id: null, nickname: '여의도직장인', is_bot: true, table_pos: 'BB', starting_chips: 1000, ending_chips: 1005, chip_delta: 5, hole_cards: ['Jc', '3d'], folded_street: null, final_hand_rank: null, final_hand_name: null, is_winner: true },
+      ],
+      actions_timeline: [
+        { street: 'preflop', seat: 0, action: 'fold', amount: 0, pot_before: 15, pot_ratio_pct: 0, is_all_in: false },
+        { street: 'preflop', seat: 1, action: 'fold', amount: 0, pot_before: 15, pot_ratio_pct: 0, is_all_in: false },
+      ],
+    },
+    // Hand 2: BLUFF_SHOCK (human bluffs river with 7-2o high card, villain folds Two Pair -> BOTH hidden!)
+    {
+      room_id: ROOM_ID,
+      hand_no: 2,
+      is_bb_walk: false,
+      is_showdown: false,
+      has_human_participation: true,
+      pot_size: 420,
+      small_blind: 5,
+      big_blind: 10,
+      board_cards: ['As', 'Kd', '9c', '4h', 'Jh'],
+      winners: [{ seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, amount_won: 420, uncalled_refund: 240, total_return: 660 }],
+      ice_heart_snipe_seats: [],
+      players_snapshot: [
+        { seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, table_pos: 'BTN', starting_chips: 1000, ending_chips: 1210, chip_delta: 210, hole_cards: ['7s', '2d'], folded_street: null, final_hand_rank: 0, final_hand_name: '하이카드 (A)', is_winner: true },
+        { seat: 1, user_id: null, nickname: '한강샤크', is_bot: true, table_pos: 'BB', starting_chips: 1000, ending_chips: 790, chip_delta: -210, hole_cards: ['Ad', '9h'], folded_street: 'river', final_hand_rank: 2, final_hand_name: '투페어 (A, 9)', is_winner: false },
+      ],
+      actions_timeline: [
+        { street: 'flop', seat: 0, action: 'bet', amount: 80, pot_before: 100, pot_ratio_pct: 80, is_all_in: false },
+        { street: 'flop', seat: 1, action: 'call', amount: 80, pot_before: 180, pot_ratio_pct: 44, is_all_in: false },
+        { street: 'river', seat: 0, action: 'bet', amount: 240, pot_before: 260, pot_ratio_pct: 92, is_all_in: false },
+        { street: 'river', seat: 1, action: 'fold', amount: 0, pot_before: 500, pot_ratio_pct: 0, is_all_in: false },
+      ],
+    },
+    // Hand 3: ICE_HEART_SNIPE (human snipes after 3 consecutive preflop folds)
+    {
+      room_id: ROOM_ID,
+      hand_no: 3,
+      is_bb_walk: false,
+      is_showdown: true,
+      has_human_participation: true,
+      pot_size: 320,
+      small_blind: 5,
+      big_blind: 10,
+      board_cards: ['Qh', '8s', '3d', '2c', 'Kd'],
+      winners: [{ seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, amount_won: 320, uncalled_refund: 0, total_return: 320 }],
+      ice_heart_snipe_seats: [0],
+      players_snapshot: [
+        { seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, table_pos: 'CO', starting_chips: 1210, ending_chips: 1370, chip_delta: 160, hole_cards: ['As', 'Ah'], folded_street: null, final_hand_rank: 1, final_hand_name: '원페어 (A)', is_winner: true },
+        { seat: 2, user_id: null, nickname: '여의도직장인', is_bot: true, table_pos: 'BB', starting_chips: 1005, ending_chips: 845, chip_delta: -160, hole_cards: ['Qc', 'Js'], folded_street: null, final_hand_rank: 1, final_hand_name: '원페어 (Q)', is_winner: false },
+      ],
+      actions_timeline: [
+        { street: 'preflop', seat: 0, action: 'raise', amount: 40, pot_before: 15, pot_ratio_pct: 267, is_all_in: false },
+        { street: 'river', seat: 0, action: 'bet', amount: 120, pot_before: 200, pot_ratio_pct: 60, is_all_in: false },
+        { street: 'river', seat: 2, action: 'call', amount: 120, pot_before: 320, pot_ratio_pct: 38, is_all_in: false },
+      ],
+    },
+    // Hand 4: COOLER_REVERSAL (River comeback: villain led on turn with KK, hero spiked River Ace for set!)
+    {
+      room_id: ROOM_ID,
+      hand_no: 4,
+      is_bb_walk: false,
+      is_showdown: true,
+      has_human_participation: true,
+      pot_size: 900,
+      small_blind: 10,
+      big_blind: 20,
+      board_cards: ['Kh', '9s', '5d', '2c', 'Ad'],
+      winners: [{ seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, amount_won: 900, uncalled_refund: 0, total_return: 900 }],
+      ice_heart_snipe_seats: [],
+      players_snapshot: [
+        { seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, table_pos: 'BTN', starting_chips: 1370, ending_chips: 1820, chip_delta: 450, hole_cards: ['As', 'Ac'], folded_street: null, final_hand_rank: 3, final_hand_name: '트리플 (A)', is_winner: true },
+        { seat: 1, user_id: null, nickname: '한강샤크', is_bot: true, table_pos: 'BB', starting_chips: 790, ending_chips: 340, chip_delta: -450, hole_cards: ['Kd', 'Ks'], folded_street: null, final_hand_rank: 3, final_hand_name: '트리플 (K)', is_winner: false },
+      ],
+      actions_timeline: [
+        { street: 'turn', seat: 1, action: 'bet', amount: 200, pot_before: 300, pot_ratio_pct: 67, is_all_in: false },
+        { street: 'turn', seat: 0, action: 'call', amount: 200, pot_before: 500, pot_ratio_pct: 40, is_all_in: false },
+        { street: 'river', seat: 0, action: 'bet', amount: 200, pot_before: 700, pot_ratio_pct: 29, is_all_in: false },
+        { street: 'river', seat: 1, action: 'call', amount: 200, pot_before: 900, pot_ratio_pct: 22, is_all_in: false },
+      ],
+    },
+    // Hand 5: ALLIN_CLASH + Elimination (human busts villain all-in)
+    {
+      room_id: ROOM_ID,
+      hand_no: 5,
+      is_bb_walk: false,
+      is_showdown: true,
+      has_human_participation: true,
+      pot_size: 680,
+      small_blind: 10,
+      big_blind: 20,
+      board_cards: ['Tc', '8d', '4s', '2h', '9c'],
+      winners: [{ seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, amount_won: 680, uncalled_refund: 0, total_return: 680 }],
+      ice_heart_snipe_seats: [],
+      players_snapshot: [
+        { seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, table_pos: 'BTN', starting_chips: 1820, ending_chips: 2160, chip_delta: 340, hole_cards: ['Qd', 'Qs'], folded_street: null, final_hand_rank: 1, final_hand_name: '원페어 (Q)', is_winner: true },
+        { seat: 1, user_id: null, nickname: '한강샤크', is_bot: true, table_pos: 'BB', starting_chips: 340, ending_chips: 0, chip_delta: -340, hole_cards: ['Ah', 'Js'], folded_street: null, final_hand_rank: 0, final_hand_name: '하이카드 (A)', is_winner: false },
+      ],
+      actions_timeline: [
+        { street: 'preflop', seat: 1, action: 'all_in', amount: 340, pot_before: 30, pot_ratio_pct: 1133, is_all_in: true },
+        { street: 'preflop', seat: 0, action: 'call', amount: 340, pot_before: 370, pot_ratio_pct: 92, is_all_in: false },
+      ],
+    },
+    // Hand 6: Bot-only medium pot (MUST rank below human highlights)
+    {
+      room_id: ROOM_ID,
+      hand_no: 6,
+      is_bb_walk: false,
+      is_showdown: true,
+      has_human_participation: false,
+      pot_size: 200,
+      small_blind: 10,
+      big_blind: 20,
+      board_cards: ['3c', '6d', '9s', 'Jc', '2h'],
+      winners: [{ seat: 2, user_id: null, nickname: '여의도직장인', is_bot: true, amount_won: 200, uncalled_refund: 0, total_return: 200 }],
+      ice_heart_snipe_seats: [],
+      players_snapshot: [
+        { seat: 0, user_id: 'u-1', nickname: '주성이', is_bot: false, table_pos: 'BTN', starting_chips: 2160, ending_chips: 2160, chip_delta: 0, hole_cards: ['5c', '2d'], folded_street: 'preflop', final_hand_rank: null, final_hand_name: null, is_winner: false },
+        { seat: 1, user_id: null, nickname: '한강샤크', is_bot: true, table_pos: 'SB', starting_chips: 400, ending_chips: 300, chip_delta: -100, hole_cards: ['Kc', '7d'], folded_street: null, final_hand_rank: 0, final_hand_name: '하이카드 (K)', is_winner: false },
+        { seat: 2, user_id: null, nickname: '여의도직장인', is_bot: true, table_pos: 'BB', starting_chips: 845, ending_chips: 945, chip_delta: 100, hole_cards: ['Jd', '8s'], folded_street: null, final_hand_rank: 1, final_hand_name: '원페어 (J)', is_winner: true },
+      ],
+      actions_timeline: [
+        { street: 'preflop', seat: 0, action: 'fold', amount: 0, pot_before: 30, pot_ratio_pct: 0, is_all_in: false },
+        { street: 'flop', seat: 2, action: 'bet', amount: 80, pot_before: 40, pot_ratio_pct: 200, is_all_in: false },
+        { street: 'flop', seat: 1, action: 'call', amount: 80, pot_before: 120, pot_ratio_pct: 67, is_all_in: false },
+      ],
+    },
+  ];
+}
+
+describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemini Engine', () => {
+  it('scores hands deterministically, filters BB walks, tags hidden peel targets, and picks diverse top 4 human highlights', () => {
+    const logs = makeSampleHandLogs();
+    const factsA = buildGodEyeFactsJson({
+      roomId: ROOM_ID,
+      matchType: 'ranked',
+      handLogs: logs,
+      players: STANDINGS,
+    });
+    const factsB = buildGodEyeFactsJson({
+      roomId: ROOM_ID,
+      matchType: 'ranked',
+      handLogs: logs,
+      players: STANDINGS,
+    });
+
+    // Strictly deterministic
+    expect(factsA).toEqual(factsB);
+
+    // Match summary excludes BB walk in `valid_hands`
+    expect(factsA.match_summary.total_hands).toBe(6);
+    expect(factsA.match_summary.valid_hands).toBe(5);
+    expect(factsA.match_summary.biggest_pot_hand_no).toBe(4);
+    expect(factsA.match_summary.players[0]).toMatchObject({
+      nickname: '주성이',
+      final_rank: 1,
+      lp_delta: 28,
+    });
+
+    // Selects top 4 (all human hands #2, #3, #4, #5; bot-only #6 excluded!)
+    expect(factsA.highlights).toHaveLength(4);
+    expect(factsA.highlights.map((h) => h.highlight_id)).toEqual(['h1', 'h2', 'h3', 'h4']);
+    const selectedHandNos = factsA.highlights.map((h) => h.hand_no).sort((a, b) => a - b);
+    expect(selectedHandNos).toEqual([2, 3, 4, 5]);
+
+    const categories = new Set(factsA.highlights.map((h) => h.category_code));
+    expect(categories.has('BLUFF_SHOCK')).toBe(true);
+    expect(categories.has('ICE_HEART_SNIPE')).toBe(true);
+    expect(categories.has('COOLER_REVERSAL')).toBe(true);
+    expect(categories.has('ALLIN_CLASH')).toBe(true);
+
+    // Non-showdown bluff hand (#2): BOTH hero and villain peel targets MUST be `was_hidden_in_game: true`
+    const bluff = factsA.highlights.find((h) => h.hand_no === 2)!;
+    expect(bluff.peel_targets.length).toBeGreaterThanOrEqual(2);
+    expect(bluff.peel_targets.every((pt) => pt.was_hidden_in_game === true)).toBe(true);
+
+    // Showdown hand (#4): contenders were revealed in-game -> `was_hidden_in_game: false`
+    const cooler = factsA.highlights.find((h) => h.hand_no === 4)!;
+    expect(cooler.peel_targets.every((pt) => pt.was_hidden_in_game === false)).toBe(true);
+
+    // Throws INSUFFICIENT_HANDS when fewer than 3 non-BB-walk hands exist
+    expect(() =>
+      buildGodEyeFactsJson({
+        roomId: ROOM_ID,
+        matchType: 'friendly',
+        handLogs: logs.slice(0, 3), // 1 BB walk + 2 valid = only 2 valid
+        players: STANDINGS,
+      }),
+    ).toThrow('INSUFFICIENT_HANDS');
+  });
+
+  it('builds rule-based fallback commentary matching exact AI schema with zero jargon and spoiler-free teasers', () => {
+    const facts = buildGodEyeFactsJson({
+      roomId: ROOM_ID,
+      matchType: 'ranked',
+      handLogs: makeSampleHandLogs(),
+      players: STANDINGS,
+    });
+
+    const fb = buildRuleBasedFallbackAiJson(facts, 'RATE_LIMITED');
+    expect(fb.is_fallback).toBe(true);
+    expect(fb.fallback_reason).toBe('RATE_LIMITED');
+    expect(fb.match_headline.length).toBeGreaterThan(5);
+    expect(fb.match_one_liner.length).toBeGreaterThan(10);
+    expect(fb.highlights).toHaveLength(facts.highlights.length);
+
+    // Passes the exact same strict validator as real Gemini responses
+    const normalized = validateAndNormalizeAiJson(fb, facts);
+    expect(normalized.highlights.map((h) => h.highlight_id)).toEqual(['h1', 'h2', 'h3', 'h4']);
+
+    // Zero banned poker jargon & spoiler-free teasers (never reveal suit symbols in teaser)
+    const bannedJargon = /\b(GTO|EV|3-Bet|4-Bet|C-Bet|ICM|VPIP)\b|에쿼티|레인지|팟 오즈|스퀴즈|블로커|폴라라이즈드|넛 어드밴티지/i;
+    const allText = [
+      fb.match_headline,
+      fb.match_one_liner,
+      ...fb.highlights.flatMap((h) => [h.witty_title, h.spoiler_teaser, h.commentary, h.mvp_reaction]),
+    ].join(' ');
+    expect(allText).not.toMatch(bannedJargon);
+
+    for (const h of fb.highlights) {
+      expect(h.spoiler_teaser).not.toMatch(/[♠♥♦♣]/);
+    }
+  });
+
+  it('selects strictly one thinking parameter per model family and handles Gemini 429, thought parts & timeouts cleanly', async () => {
+    // Never send thinkingLevel and thinkingBudget together!
+    const gemini3Cfg = buildThinkingConfigForModel('gemini-3-flash-preview');
+    expect(gemini3Cfg).toEqual({ thinkingLevel: 'HIGH' });
+    expect('thinkingBudget' in gemini3Cfg).toBe(false);
+
+    const gemini25Cfg = buildThinkingConfigForModel('gemini-2.5-flash');
+    expect(gemini25Cfg).toEqual({ thinkingBudget: 8192 });
+    expect('thinkingLevel' in gemini25Cfg).toBe(false);
+
+    const facts = buildGodEyeFactsJson({
+      roomId: ROOM_ID,
+      matchType: 'ranked',
+      handLogs: makeSampleHandLogs(),
+      players: STANDINGS,
+    });
+
+    // 1. Filters out internal `{ thought: true }` parts and parses clean JSON
+    const validResponseJson = {
+      match_headline: '주성이의 강심장 대역전 우승!',
+      match_one_liner: '뻥카부터 얼음심장 저격까지 쉴 틈 없는 명승부였네요.',
+      highlights: facts.highlights.map((h) => ({
+        highlight_id: h.highlight_id,
+        witty_title: `${h.hand_no}핸드 명장면`,
+        spoiler_teaser: '과연 숨겨진 패는 무엇이었을까요?',
+        commentary: `${h.hero.nickname}의 과감한 승부가 통했습니다.`,
+        mvp_reaction: '명장면 탄생',
+      })),
+    };
+
+    const okResult = await generateGeminiGodEyeCommentary(facts, {
+      apiKey: 'test-key',
+      model: 'gemini-3-flash-preview',
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { thought: true, text: 'Internal chain of thought...' },
+                    { text: JSON.stringify(validResponseJson) },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )) as typeof fetch,
+    });
+    expect(okResult.modelUsed).toBe('gemini-3-flash-preview');
+    expect(okResult.aiJson.highlights).toHaveLength(4);
+
+    // 2. HTTP 429 classifies strictly as RATE_LIMITED
+    await expect(
+      generateGeminiGodEyeCommentary(facts, {
+        apiKey: 'test-key',
+        fetchImpl: (async () => new Response('quota exceeded', { status: 429 })) as typeof fetch,
+      }),
+    ).rejects.toMatchObject({
+      name: 'GeminiCommentaryError',
+      fallbackReason: 'RATE_LIMITED',
+      httpStatus: 429,
+    });
+
+    // 3. AbortError classifies strictly as TIMEOUT
+    await expect(
+      generateGeminiGodEyeCommentary(facts, {
+        apiKey: 'test-key',
+        fetchImpl: (async () => {
+          const abortErr = new Error('aborted');
+          abortErr.name = 'AbortError';
+          throw abortErr;
+        }) as typeof fetch,
+      }),
+    ).rejects.toMatchObject({
+      name: 'GeminiCommentaryError',
+      fallbackReason: 'TIMEOUT',
+    });
+
+    // 4. Missing API key classifies cleanly as UNAVAILABLE
+    await expect(
+      generateGeminiGodEyeCommentary(facts, { apiKey: '' }),
+    ).rejects.toBeInstanceOf(GeminiCommentaryError);
+  });
+});
