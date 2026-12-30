@@ -39,6 +39,7 @@ import { BadgeMiniPill } from './BadgeMiniPill';
 import { LeaderboardModal } from './LeaderboardModal';
 import { NicknameEditModal } from './NicknameEditModal';
 import { RankedQueueModal } from './RankedQueueModal';
+import { SoundToggleButton } from './SoundToggleButton';
 import { TierEmblem } from './TierEmblem';
 import { TierGuideModal, TierProgressBar } from './TierGuideModal';
 
@@ -234,6 +235,7 @@ export function EntryScreen({
             <p className="text-[11px] text-slate-400 mt-0.5 truncate">{APP_SUBTITLE}</p>
           </div>
         </div>
+        <SoundToggleButton variant="pill" />
       </header>
 
       {/* Top Profile Bar: Clickable TierEmblem (+ Guide), Nickname, Exact LP, Promotion Gauge & Quick Nav */}

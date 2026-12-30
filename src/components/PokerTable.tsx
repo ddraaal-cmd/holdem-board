@@ -11,8 +11,6 @@ import {
   Sparkles,
   Timer,
   Trophy,
-  Volume2,
-  VolumeX,
   Wifi,
   WifiOff,
   X,
@@ -28,14 +26,20 @@ import type {
 } from '../types/game';
 import { evaluateHand } from '../lib/poker';
 import { getBlindInfo, getRoleSeats, STREET_LABELS } from '../lib/pokerEngine';
-import { playTimerWarningBeep } from '../lib/timerSound';
 import {
   type DeckColorMode,
   loadDeckColorMode,
-  loadTimerSoundEnabled,
   saveDeckColorMode,
-  saveTimerSoundEnabled,
 } from '../lib/uiPrefs';
+import {
+  playActionSoundByText,
+  playDealCommunity,
+  playDealHoleCards,
+  playMyTurn,
+  playPotWin,
+  playTimerWarningBeep,
+  useSoundEnabled,
+} from '../utils/soundEngine';
 import { ActionPanel, type TurnTimerState } from './ActionPanel';
 import { BadgeMiniPill } from './BadgeMiniPill';
 import { HandRankingsModal } from './HandRankingsModal';
@@ -43,6 +47,7 @@ import { OnlineShowdownPanel } from './OnlineShowdownPanel';
 import { PlayerBadgePopover } from './PlayerBadgePopover';
 import { PlayingCard, type PlayingCardHighlight } from './PlayingCard';
 import { ShowdownPanel } from './ShowdownPanel';
+import { SoundToggleButton } from './SoundToggleButton';
 import { TierEmblem } from './TierEmblem';
 
 interface PokerTableProps {
@@ -90,8 +95,8 @@ export function PokerTable({
   onRefresh,
   onLeaveRoom,
 }: PokerTableProps) {
+  const { soundEnabled } = useSoundEnabled();
   const [deckColorMode, setDeckColorMode] = useState<DeckColorMode>(() => loadDeckColorMode());
-  const [timerSoundEnabled, setTimerSoundEnabled] = useState<boolean>(() => loadTimerSoundEnabled());
   const [isMyCardsHidden, setIsMyCardsHidden] = useState(false);
   const [isRankingsOpen, setIsRankingsOpen] = useState(false);
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
@@ -113,14 +118,6 @@ export function PokerTable({
     setDeckColorMode((prev) => {
       const next: DeckColorMode = prev === '2color' ? '4color' : '2color';
       saveDeckColorMode(next);
-      return next;
-    });
-  };
-
-  const toggleTimerSound = () => {
-    setTimerSoundEnabled((prev) => {
-      const next = !prev;
-      saveTimerSoundEnabled(next);
       return next;
     });
   };
@@ -311,9 +308,9 @@ export function PokerTable({
       room.current_turn_seat === me.seat_index,
   );
 
-  // Play Web Audio warning beep on 5..1s ONLY on my active turn when timerSoundEnabled is ON
+  // Play Web Audio warning beep on 5..1s ONLY on my active turn when global sound is ON
   useEffect(() => {
-    if (!turnTimerMeta.state.active || !isMyActiveTurn || !timerSoundEnabled) return;
+    if (!turnTimerMeta.state.active || !isMyActiveTurn || !soundEnabled) return;
     const sec = turnTimerMeta.state.secondsLeft;
     if (sec >= 1 && sec <= 5) {
       const beepKey = `${room.version}:${room.turn_deadline_at}:${sec}`;
@@ -326,10 +323,177 @@ export function PokerTable({
     turnTimerMeta.state.active,
     turnTimerMeta.state.secondsLeft,
     isMyActiveTurn,
-    timerSoundEnabled,
+    soundEnabled,
     room.version,
     room.turn_deadline_at,
   ]);
+
+  // --------------------------------------------------------------------------
+  // Unified Tactile Poker SFX Triggers (prevRef diff-only -> zero mount/reload spam)
+  // --------------------------------------------------------------------------
+  const prevHoleRef = useRef<{
+    roomId: string;
+    handNumber: number;
+    count: number;
+    sawHandAdvance: boolean;
+  }>({
+    roomId: room.id,
+    handNumber: room.hand_number,
+    count: myHoleCards.length,
+    sawHandAdvance: false,
+  });
+
+  useEffect(() => {
+    const prev = prevHoleRef.current;
+    if (prev.roomId !== room.id) {
+      prevHoleRef.current = {
+        roomId: room.id,
+        handNumber: room.hand_number,
+        count: myHoleCards.length,
+        sawHandAdvance: false,
+      };
+      return;
+    }
+
+    const handAdvanced = room.hand_number > prev.handNumber;
+    const sawHandAdvance = prev.sawHandAdvance || handAdvanced;
+    const isFreshPreflopOpening = room.street === 'preflop' && room.pot <= blind.sb + blind.bb;
+
+    if (
+      isOnlineMode &&
+      me &&
+      !me.is_eliminated &&
+      myHoleCards.length === 2 &&
+      (handAdvanced || (prev.count === 0 && (sawHandAdvance || isFreshPreflopOpening)))
+    ) {
+      playDealHoleCards();
+    }
+
+    prevHoleRef.current = {
+      roomId: room.id,
+      handNumber: room.hand_number,
+      count: myHoleCards.length,
+      sawHandAdvance,
+    };
+  }, [
+    room.id,
+    room.hand_number,
+    room.street,
+    room.pot,
+    blind.sb,
+    blind.bb,
+    isOnlineMode,
+    me?.is_eliminated,
+    myHoleCards.length,
+  ]);
+
+  const prevBoardRef = useRef<{ roomId: string; handNumber: number; count: number }>({
+    roomId: room.id,
+    handNumber: room.hand_number,
+    count: communityCards.length,
+  });
+
+  useEffect(() => {
+    const prev = prevBoardRef.current;
+    if (prev.roomId !== room.id || prev.handNumber !== room.hand_number) {
+      prevBoardRef.current = {
+        roomId: room.id,
+        handNumber: room.hand_number,
+        count: communityCards.length,
+      };
+      return;
+    }
+
+    if (isOnlineMode && communityCards.length > prev.count) {
+      if (prev.count === 0 && communityCards.length === 3) {
+        playDealCommunity('flop');
+      } else if (prev.count === 3 && communityCards.length === 4) {
+        playDealCommunity('turn');
+      } else if (prev.count === 4 && communityCards.length === 5) {
+        playDealCommunity('river');
+      }
+    }
+
+    prevBoardRef.current = {
+      roomId: room.id,
+      handNumber: room.hand_number,
+      count: communityCards.length,
+    };
+  }, [room.id, room.hand_number, isOnlineMode, communityCards.length]);
+
+  const prevMyTurnRef = useRef<boolean>(isMyActiveTurn);
+  useEffect(() => {
+    if (!prevMyTurnRef.current && isMyActiveTurn) {
+      playMyTurn();
+    }
+    prevMyTurnRef.current = isMyActiveTurn;
+  }, [isMyActiveTurn]);
+
+  const prevActionRef = useRef<{
+    roomId: string;
+    version: number;
+    handNumber: number;
+    pot: number;
+  }>({
+    roomId: room.id,
+    version: room.version,
+    handNumber: room.hand_number,
+    pot: room.pot,
+  });
+
+  useEffect(() => {
+    const prev = prevActionRef.current;
+    if (prev.roomId !== room.id) {
+      prevActionRef.current = {
+        roomId: room.id,
+        version: room.version,
+        handNumber: room.hand_number,
+        pot: room.pot,
+      };
+      return;
+    }
+
+    if (room.version > prev.version) {
+      if (room.hand_number === prev.handNumber) {
+        playActionSoundByText(room.last_action_text);
+      } else if (
+        !isOnlineMode &&
+        room.hand_number > prev.handNumber &&
+        (room.last_action_text.includes('획득') || room.last_action_text.includes('분배'))
+      ) {
+        // Offline chip board resolves a hand and immediately advances hand_number
+        playPotWin();
+      }
+    }
+
+    prevActionRef.current = {
+      roomId: room.id,
+      version: room.version,
+      handNumber: room.hand_number,
+      pot: room.pot,
+    };
+  }, [room.id, room.version, room.hand_number, room.pot, room.last_action_text, isOnlineMode]);
+
+  const prevSettlementKeyRef = useRef<string | null>(
+    currentSettlement ? `${currentSettlement.room_id}:${currentSettlement.hand_number}` : null,
+  );
+
+  useEffect(() => {
+    const nextKey = currentSettlement
+      ? `${currentSettlement.room_id}:${currentSettlement.hand_number}`
+      : null;
+
+    if (nextKey && nextKey !== prevSettlementKeyRef.current && isOnlineMode && me && currentSettlement) {
+      const payouts = currentSettlement.result_json.payouts ?? {};
+      const myPayout =
+        (payouts[me.id] ?? 0) + (me.user_id && me.user_id !== me.id ? (payouts[me.user_id] ?? 0) : 0);
+      if (myPayout > 0) {
+        playPotWin();
+      }
+    }
+
+    prevSettlementKeyRef.current = nextKey;
+  }, [currentSettlement, isOnlineMode, me?.id, me?.user_id]);
 
   // Trigger server-side handle_turn_timeout once 0.5s grace passes after deadline
   useEffect(() => {
@@ -1042,24 +1206,7 @@ export function PokerTable({
                 <span>{deckColorMode === '4color' ? '4색' : '2색'}</span>
               </button>
             )}
-            {isTimedOnlineRoom && (
-              <button
-                type="button"
-                onClick={toggleTimerSound}
-                title={timerSoundEnabled ? '타이머 경고음 끄기' : '타이머 경고음 켜기'}
-                className={`p-1.5 rounded-lg border active:scale-95 transition ${
-                  timerSoundEnabled
-                    ? 'bg-slate-900 border-emerald-600/50 text-emerald-300'
-                    : 'bg-slate-900 border-slate-800 text-slate-500'
-                }`}
-              >
-                {timerSoundEnabled ? (
-                  <Volume2 className="w-3 h-3" />
-                ) : (
-                  <VolumeX className="w-3 h-3" />
-                )}
-              </button>
-            )}
+            <SoundToggleButton variant="icon" />
             <button
               type="button"
               onClick={() => void onRefresh()}

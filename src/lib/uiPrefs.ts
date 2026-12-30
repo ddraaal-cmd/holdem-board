@@ -4,12 +4,10 @@ const UI_PREFS_KEY = 'holdem_ui_prefs';
 
 export interface StoredUiPrefs {
   deckColorMode: DeckColorMode;
-  timerSoundEnabled: boolean;
 }
 
 const DEFAULT_UI_PREFS: StoredUiPrefs = {
   deckColorMode: '2color',
-  timerSoundEnabled: true,
 };
 
 export function loadUiPrefs(): StoredUiPrefs {
@@ -21,10 +19,6 @@ export function loadUiPrefs(): StoredUiPrefs {
 
     return {
       deckColorMode: parsed.deckColorMode === '4color' ? '4color' : '2color',
-      timerSoundEnabled:
-        typeof parsed.timerSoundEnabled === 'boolean'
-          ? parsed.timerSoundEnabled
-          : DEFAULT_UI_PREFS.timerSoundEnabled,
     };
   } catch {
     return { ...DEFAULT_UI_PREFS };
@@ -46,13 +40,4 @@ export function loadDeckColorMode(): DeckColorMode {
 export function saveDeckColorMode(mode: DeckColorMode): void {
   const current = loadUiPrefs();
   saveUiPrefs({ ...current, deckColorMode: mode });
-}
-
-export function loadTimerSoundEnabled(): boolean {
-  return loadUiPrefs().timerSoundEnabled;
-}
-
-export function saveTimerSoundEnabled(enabled: boolean): void {
-  const current = loadUiPrefs();
-  saveUiPrefs({ ...current, timerSoundEnabled: enabled });
 }

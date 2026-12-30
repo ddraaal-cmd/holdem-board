@@ -16,6 +16,7 @@ import {
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
 import { canDisplayRoomCode } from '../lib/roomAccess';
 import type { Player, Room } from '../types/game';
+import { SoundToggleButton } from './SoundToggleButton';
 
 interface WaitingLobbyProps {
   room: Room;
@@ -91,14 +92,17 @@ export function WaitingLobby({
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onLeaveRoom}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-slate-400 hover:text-slate-200 bg-slate-900/80 border border-slate-800"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          나가기
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <SoundToggleButton variant="icon" />
+          <button
+            type="button"
+            onClick={onLeaveRoom}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-slate-400 hover:text-slate-200 bg-slate-900/80 border border-slate-800"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            나가기
+          </button>
+        </div>
       </div>
 
       {/* Room Code Card (Private Waiting Room ONLY — strictly hidden in ranked & playing screens) */}

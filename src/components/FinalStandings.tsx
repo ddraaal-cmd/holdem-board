@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Crown,
@@ -32,9 +32,11 @@ import type {
 } from '../types/game';
 import { isLpFloorProtectedSnapshot } from '../lib/rankedLp';
 import { loadDeckColorMode } from '../lib/uiPrefs';
+import { playBadgeUnlock, playMatchWin } from '../utils/soundEngine';
 import { BadgeIcon } from './BadgeMiniPill';
 import { FriendlyShareCardModal } from './FriendlyShareCardModal';
 import { PlayingCard } from './PlayingCard';
+import { SoundToggleButton } from './SoundToggleButton';
 import { TierEmblem } from './TierEmblem';
 
 interface FinalStandingsProps {
@@ -231,6 +233,34 @@ export function FinalStandings({
   const godEyeTicketCapped = isOfficialRanked && Boolean(me?.god_eye_ticket_capped);
   const myTicketCount = myProfile?.god_eye_tickets ?? (earnedGodEyeTicket ? 1 : 0);
 
+  // Play victory / badge unlock gold triad once per finished match
+  const playedWinSoundKeyRef = useRef<string | null>(null);
+  const playedBadgeSoundKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const isMyWin = Boolean(me && champion && me.id === champion.id);
+    const hasNewBadges = newlyUnlockedBadgeDefs.length > 0;
+    const matchKey = `${room.id}:${room.hand_number}`;
+
+    let badgeTimer: number | undefined;
+
+    if (isMyWin && playedWinSoundKeyRef.current !== matchKey) {
+      playedWinSoundKeyRef.current = matchKey;
+      playMatchWin();
+      if (hasNewBadges && playedBadgeSoundKeyRef.current !== matchKey) {
+        playedBadgeSoundKeyRef.current = matchKey;
+        badgeTimer = window.setTimeout(() => playBadgeUnlock(), 420);
+      }
+    } else if (hasNewBadges && playedBadgeSoundKeyRef.current !== matchKey) {
+      playedBadgeSoundKeyRef.current = matchKey;
+      playBadgeUnlock();
+    }
+
+    return () => {
+      if (badgeTimer !== undefined) window.clearTimeout(badgeTimer);
+    };
+  }, [room.id, room.hand_number, me?.id, champion?.id, newlyUnlockedBadgeDefs.length]);
+
   const handleQuickEquipBadge = async (badgeId: string) => {
     setEquipError(null);
     setEquippingBadgeId(badgeId);
@@ -285,7 +315,10 @@ export function FinalStandings({
   return (
     <div className="h-screen-dynamic overflow-hidden flex flex-col max-w-md md:max-w-xl mx-auto px-3.5 pt-4 pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-6">
       {/* Compact Champion Header (shrink-0) */}
-      <div className="shrink-0 text-center pb-3">
+      <div className="relative shrink-0 text-center pb-3">
+        <div className="absolute top-0 right-0">
+          <SoundToggleButton variant="icon" />
+        </div>
         <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-amber-500/20 border-2 border-amber-400 shadow-lg shadow-amber-950/60 mb-2">
           <Trophy className="w-6 h-6 text-amber-300" />
         </div>
