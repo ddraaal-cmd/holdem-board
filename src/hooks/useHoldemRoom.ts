@@ -151,6 +151,7 @@ export function useHoldemRoom() {
   const [myRankedStanding, setMyRankedStanding] = useState<MyRankedStanding | null>(null);
   const [myIceHeartStatus, setMyIceHeartStatus] = useState<MyIceHeartStatus | null>(null);
   const [showIceHeartSuccessToast, setShowIceHeartSuccessToast] = useState(false);
+  const [iceHeartToastNonce, setIceHeartToastNonce] = useState(0);
   const [roomPlayerMetaByUserId, setRoomPlayerMetaByUserId] = useState<
     Record<string, RoomPlayerPublicMeta>
   >({});
@@ -1058,7 +1059,10 @@ export function useHoldemRoom() {
     syncTick,
   ]);
 
+  // Independent 4.5s celebration banner timer: never cancelled by hand transitions,
+  // `is_armed` changes, or match-end modal switches (cleared only on full unmount).
   const triggerIceHeartSuccessToast = useCallback(() => {
+    setIceHeartToastNonce((n) => n + 1);
     setShowIceHeartSuccessToast(true);
     if (iceHeartToastTimerRef.current !== null) {
       window.clearTimeout(iceHeartToastTimerRef.current);
@@ -1066,7 +1070,7 @@ export function useHoldemRoom() {
     iceHeartToastTimerRef.current = window.setTimeout(() => {
       setShowIceHeartSuccessToast(false);
       iceHeartToastTimerRef.current = null;
-    }, 3500);
+    }, 4500);
   }, []);
 
   useEffect(() => {
@@ -2395,6 +2399,7 @@ export function useHoldemRoom() {
     myRankedStanding,
     myIceHeartStatus,
     showIceHeartSuccessToast,
+    iceHeartToastNonce,
     roomPlayerMetaByUserId,
     activeRankedRoom,
     rankedCooldownUntil: effectiveRankedCooldownUntil,

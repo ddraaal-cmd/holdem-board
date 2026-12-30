@@ -2,47 +2,74 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 interface IceHeartArmedPillProps {
-  /** Strictly true ONLY in Official Ranked playing rooms when server reports `is_armed === true` */
+  /** True in Official Ranked playing rooms when consecutive preflop folds >= 3 */
   isArmed: boolean;
-  /** Incremented only on `false -> true` transition mid-match to play the gentle 1-shot pulse */
+  /** Total Ice Heart snipe wins accumulated in the current Official Ranked match */
+  snipeCount?: number;
+  /** Incremented only on arming transition mid-match to play the gentle 1-shot pulse */
   pulseNonce: number;
   className?: string;
 }
 
-const TOOLTIP_TEXT = '3연속 프리플랍 폴드 완료 · 다음 참여 핸드 승리 시 얼음심장 저격 성공!';
+const ARMED_TOOLTIP_TEXT = '3연속 프리플랍 폴드 완료 · 다음 참여 핸드 승리 시 얼음심장 저격 성공!';
 
 export function IceHeartArmedPill({
   isArmed,
+  snipeCount = 0,
   pulseNonce,
   className = '',
 }: IceHeartArmedPillProps) {
-  const [isRendered, setIsRendered] = useState(isArmed);
+  const hasCompleted = snipeCount >= 1;
+  const activeMode: 'armed' | 'completed' | 'hidden' = isArmed
+    ? 'armed'
+    : hasCompleted
+      ? 'completed'
+      : 'hidden';
+
+  const [renderedMode, setRenderedMode] = useState<'armed' | 'completed' | 'hidden'>(activeMode);
   const [isFadingOut, setIsFadingOut] = useState(false);
   const [isPulsing, setIsPulsing] = useState(false);
   const [isTooltipOpen, setIsTooltipOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const fadeTimerRef = useRef<number | null>(null);
   const lastHandledPulseRef = useRef<number>(pulseNonce);
 
-  // Smooth mount & fade-out transition when armed state toggles
+  // Smoothly switch between `❄️ 저격 장전`, `❄️ 저격 완료 (×N)`, and hidden state
   useEffect(() => {
-    if (isArmed) {
-      setIsRendered(true);
+    if (fadeTimerRef.current !== null) {
+      window.clearTimeout(fadeTimerRef.current);
+      fadeTimerRef.current = null;
+    }
+
+    if (activeMode !== 'hidden') {
+      setRenderedMode(activeMode);
       setIsFadingOut(false);
       return;
     }
 
     setIsTooltipOpen(false);
-    if (!isRendered) return;
+    setRenderedMode((prev) => {
+      if (prev === 'hidden') return 'hidden';
+      setIsFadingOut(true);
+      fadeTimerRef.current = window.setTimeout(() => {
+        setRenderedMode('hidden');
+        setIsFadingOut(false);
+        fadeTimerRef.current = null;
+      }, 260);
+      return prev;
+    });
+  }, [activeMode]);
 
-    setIsFadingOut(true);
-    const timer = window.setTimeout(() => {
-      setIsRendered(false);
-      setIsFadingOut(false);
-    }, 260);
-    return () => window.clearTimeout(timer);
-  }, [isArmed, isRendered]);
+  useEffect(() => {
+    return () => {
+      if (fadeTimerRef.current !== null) {
+        window.clearTimeout(fadeTimerRef.current);
+        fadeTimerRef.current = null;
+      }
+    };
+  }, []);
 
-  // Play gentle 1-shot pulse strictly on initial arming transition (never on BB Walk)
+  // Play gentle 1-shot pulse strictly on arming transition (never on BB Walk)
   useEffect(() => {
     if (!isArmed || pulseNonce === lastHandledPulseRef.current) return;
     lastHandledPulseRef.current = pulseNonce;
@@ -78,25 +105,37 @@ export function IceHeartArmedPill({
     };
   }, [isTooltipOpen]);
 
-  if (!isRendered) return null;
+  if (renderedMode === 'hidden') return null;
+
+  const isArmedDisplay = renderedMode === 'armed';
+  const completedLabel = snipeCount >= 2 ? `저격 완료 ×${snipeCount}` : '저격 완료';
+  const tooltipText = isArmedDisplay
+    ? snipeCount >= 1
+      ? `저격 ${snipeCount}회 완료 · 3연속 폴드 재장전! 다음 참여 핸드 승리 시 추가 저격 인정`
+      : ARMED_TOOLTIP_TEXT
+    : `얼음심장 저격 ${snipeCount}회 달성! 이번 경기 순방(상위 50%) 달성 시 공식 훈장 인정`;
 
   return (
     <div ref={containerRef} className={`relative inline-flex items-center shrink-0 ${className}`}>
       <button
         type="button"
         onClick={() => {
-          if (isArmed) {
+          if (!isFadingOut) {
             setIsTooltipOpen((prev) => !prev);
           }
         }}
         aria-expanded={isTooltipOpen}
-        aria-label="얼음심장 저격 장전 안내"
-        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-cyan-500/20 via-sky-400/20 to-teal-400/20 backdrop-blur-md border border-cyan-300/65 text-[10px] font-extrabold text-cyan-100 leading-tight whitespace-nowrap shadow-sm shadow-cyan-950/60 hover:border-cyan-200/85 active:scale-95 focus:outline-none touch-manipulation transition-all duration-250 ${
+        aria-label={isArmedDisplay ? '얼음심장 저격 장전 안내' : '얼음심장 저격 완료 안내'}
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full backdrop-blur-md text-[10px] font-extrabold leading-tight whitespace-nowrap active:scale-95 focus:outline-none touch-manipulation transition-all duration-250 ${
+          isArmedDisplay
+            ? 'bg-gradient-to-r from-cyan-500/25 via-sky-400/25 to-teal-400/25 border border-cyan-300/75 text-cyan-100 shadow-sm shadow-cyan-950/60 hover:border-cyan-200/90'
+            : 'bg-cyan-950/75 border border-cyan-400/55 text-cyan-200 shadow-sm shadow-cyan-950/50 hover:border-cyan-300/80'
+        } ${
           isFadingOut ? 'opacity-0 scale-90 pointer-events-none' : 'opacity-100 scale-100'
-        } ${isPulsing ? 'animate-ice-armed-pulse' : ''}`}
+        } ${isArmedDisplay && isPulsing ? 'animate-ice-armed-pulse' : ''}`}
       >
         <span aria-hidden="true">❄️</span>
-        <span>저격 장전</span>
+        <span>{isArmedDisplay ? '저격 장전' : completedLabel}</span>
       </button>
 
       {isTooltipOpen && !isFadingOut && (
@@ -104,7 +143,7 @@ export function IceHeartArmedPill({
           role="tooltip"
           className="absolute bottom-[calc(100%+6px)] right-0 z-40 w-max max-w-[min(300px,calc(100vw-2rem))] rounded-xl bg-slate-950/95 backdrop-blur-md border border-cyan-400/55 px-2.5 py-1.5 text-[10px] font-semibold text-cyan-100 leading-snug shadow-xl shadow-black/75"
         >
-          {TOOLTIP_TEXT}
+          {tooltipText}
         </div>
       )}
     </div>
@@ -113,28 +152,55 @@ export function IceHeartArmedPill({
 
 interface IceHeartSuccessToastProps {
   visible: boolean;
+  /** Incremented on each new snipe celebration so the arcade pop-in replays cleanly */
+  triggerNonce?: number;
 }
 
-export function IceHeartSuccessToast({ visible }: IceHeartSuccessToastProps) {
+/**
+ * Arcade-style top-center large celebration banner rendered via `document.body` Portal.
+ * Completely isolated from hand transitions, `is_armed` resets, and result modals:
+ * once triggered, stays visible for 4.5s and fades out smoothly without blocking clicks.
+ */
+export function IceHeartSuccessToast({
+  visible,
+  triggerNonce = 0,
+}: IceHeartSuccessToastProps) {
   const [isRendered, setIsRendered] = useState(visible);
   const [isFadingOut, setIsFadingOut] = useState(false);
+  const fadeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (fadeTimerRef.current !== null) {
+      window.clearTimeout(fadeTimerRef.current);
+      fadeTimerRef.current = null;
+    }
+
     if (visible) {
       setIsRendered(true);
       setIsFadingOut(false);
       return;
     }
 
-    if (!isRendered) return;
+    setIsRendered((currentlyRendered) => {
+      if (!currentlyRendered) return false;
+      setIsFadingOut(true);
+      fadeTimerRef.current = window.setTimeout(() => {
+        setIsRendered(false);
+        setIsFadingOut(false);
+        fadeTimerRef.current = null;
+      }, 400);
+      return true;
+    });
+  }, [visible, triggerNonce]);
 
-    setIsFadingOut(true);
-    const fadeTimer = window.setTimeout(() => {
-      setIsRendered(false);
-      setIsFadingOut(false);
-    }, 300);
-    return () => window.clearTimeout(fadeTimer);
-  }, [visible, isRendered]);
+  useEffect(() => {
+    return () => {
+      if (fadeTimerRef.current !== null) {
+        window.clearTimeout(fadeTimerRef.current);
+        fadeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   if (!isRendered || typeof document === 'undefined') return null;
 
@@ -142,17 +208,29 @@ export function IceHeartSuccessToast({ visible }: IceHeartSuccessToastProps) {
     <div
       role="status"
       aria-live="polite"
-      className="fixed top-16 left-1/2 -translate-x-1/2 z-[9999] pointer-events-none w-[calc(100%-1.5rem)] max-w-sm flex justify-center"
+      className="fixed top-[28%] left-1/2 -translate-x-1/2 z-[9999] pointer-events-none w-[88vw] max-w-[360px]"
     >
       <div
-        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-cyan-950/95 via-sky-950/95 to-teal-950/95 backdrop-blur-md border border-cyan-300/70 text-[11px] sm:text-xs font-extrabold text-cyan-100 shadow-2xl shadow-cyan-950/80 text-center transition-all duration-300 ${
+        key={triggerNonce}
+        className={`relative overflow-hidden rounded-2xl border-2 border-cyan-300/90 bg-gradient-to-b from-slate-900/95 via-[#071a33]/95 to-slate-950/95 backdrop-blur-md px-5 py-4 text-center shadow-[0_0_34px_rgba(34,211,238,0.48),0_14px_38px_rgba(0,0,0,0.88)] transition-all duration-400 ${
           isFadingOut
             ? 'opacity-0 -translate-y-2 scale-95'
             : 'animate-ice-toast-in opacity-100 translate-y-0 scale-100'
         }`}
       >
-        <span aria-hidden="true">❄️</span>
-        <span>얼음심장 저격 성공! 순방 시 훈장 인정</span>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-4 top-0 h-[2px] rounded-full bg-gradient-to-r from-transparent via-cyan-200/90 to-transparent"
+        />
+        <p className="text-lg sm:text-xl font-extrabold tracking-tight text-white drop-shadow-[0_0_12px_rgba(103,232,249,0.75)] leading-snug">
+          <span aria-hidden="true" className="mr-1.5">
+            ❄️
+          </span>
+          얼음심장 저격 성공!
+        </p>
+        <p className="mt-1 text-xs sm:text-sm font-semibold text-cyan-100 leading-snug">
+          이번 경기 순방(상위 50%) 달성 시 훈장 인정
+        </p>
       </div>
     </div>,
     document.body,

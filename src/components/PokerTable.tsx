@@ -15,7 +15,6 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { resolveIceHeartHudTransition } from '../constants/badges';
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
 import type {
   ActionType,
@@ -130,7 +129,15 @@ export function PokerTable({
 
   const isOfficialRankedPlaying =
     room.game_mode === 'online' && room.is_ranked === true && room.status === 'playing';
-  const isMyIceHeartArmed = isOfficialRankedPlaying && Boolean(myIceHeartStatus?.is_armed);
+  const myIceHeartSnipeCount = isOfficialRankedPlaying
+    ? myIceHeartStatus?.ice_heart_snipe_count ?? 0
+    : 0;
+  // Re-arms naturally even after 1+ snipes whenever consecutive preflop folds reach >= 3
+  const isMyIceHeartArmed =
+    isOfficialRankedPlaying &&
+    !me?.is_eliminated &&
+    (Boolean(myIceHeartStatus?.is_armed) ||
+      (myIceHeartStatus?.consecutive_preflop_folds ?? 0) >= 3);
 
   // Reset arming pulse tracker when switching rooms or leaving ranked play
   useEffect(() => {
@@ -144,30 +151,15 @@ export function PokerTable({
     const prevArmed =
       prevArmedRef.current.roomId === room.id ? prevArmedRef.current.isArmed : null;
 
-    const prevSnapshot =
-      prevArmed !== null
-        ? {
-            consecutive_preflop_folds: prevArmed ? 3 : 0,
-            ice_heart_snipe_count: myIceHeartStatus.ice_heart_snipe_count,
-            is_armed: prevArmed,
-          }
-        : null;
-
-    const event = resolveIceHeartHudTransition(
-      prevSnapshot,
-      myIceHeartStatus,
-      isOfficialRankedPlaying,
-    );
-
-    if (event === 'armed') {
+    if (prevArmed === false && isMyIceHeartArmed) {
       setIceHeartPulseNonce((n) => n + 1);
     }
 
     prevArmedRef.current = {
       roomId: room.id,
-      isArmed: myIceHeartStatus.is_armed,
+      isArmed: isMyIceHeartArmed,
     };
-  }, [room.id, isOfficialRankedPlaying, myIceHeartStatus]);
+  }, [room.id, isOfficialRankedPlaying, myIceHeartStatus, isMyIceHeartArmed]);
 
   const toggleDeckColorMode = () => {
     setDeckColorMode((prev) => {
@@ -1167,6 +1159,7 @@ export function PokerTable({
             {isOfficialRankedPlaying && (
               <IceHeartArmedPill
                 isArmed={isMyIceHeartArmed}
+                snipeCount={myIceHeartSnipeCount}
                 pulseNonce={iceHeartPulseNonce}
                 className="ml-auto"
               />
