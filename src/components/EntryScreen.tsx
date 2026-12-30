@@ -12,6 +12,7 @@ import {
   PlusCircle,
   RotateCcw,
   Shield,
+  ShieldCheck,
   Spade,
   Trophy,
   Users,
@@ -132,6 +133,8 @@ export function EntryScreen({
   const normalizedOfflineCode = sanitizeRoomCode(offlineCode);
   const effectiveNickname = myProfile?.nickname?.trim() ?? '';
   const hasActiveRankedLock = Boolean(activeRankedRoom?.has_active_room && activeRankedRoom.room_id);
+  const rankedGamesPlayed = myProfile?.games_played ?? 0;
+  const beginnerShieldRemaining = Math.max(0, 3 - rankedGamesPlayed);
 
   const nowMs = Date.now() + serverClockOffsetMs;
   const equippedBadgeRow = myProfile?.equipped_badge_id
@@ -406,6 +409,19 @@ export function EntryScreen({
             25초 타이머
           </span>
         </div>
+
+        {/* Beginner 3-Game Shield Mint Badge (shown ONLY when ranked games < 3) */}
+        {beginnerShieldRemaining > 0 && (
+          <div className="rounded-2xl bg-teal-500/15 border border-teal-400/50 px-3 py-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" />
+              <span className="text-[11px] font-extrabold text-teal-200 truncate">
+                초심자 보호막 적용 중 · 남은 판수 {beginnerShieldRemaining}/3
+              </span>
+            </div>
+            <span className="text-[9.5px] font-bold text-teal-300/90 shrink-0">LP 하락 방어</span>
+          </div>
+        )}
 
         {/* Active Ranked Match Rejoin Exception OR Official Ranked Matchmaking CTA */}
         {hasActiveRankedLock ? (
@@ -728,8 +744,12 @@ export function EntryScreen({
         }}
       />
 
-      {/* 6-Player Fixed Ranked Matchmaking Queue Overlay */}
-      <RankedQueueModal queue={rankedQueue} onCancel={onCancelRankedQueue} />
+      {/* 6-Max Expanding Ranked Matchmaking Queue Overlay */}
+      <RankedQueueModal
+        queue={rankedQueue}
+        rankedGamesPlayed={rankedGamesPlayed}
+        onCancel={onCancelRankedQueue}
+      />
 
       {/* Official Top 100 Real-Time Leaderboard Overlay */}
       <LeaderboardModal

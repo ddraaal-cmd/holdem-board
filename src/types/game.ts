@@ -20,6 +20,8 @@ export type FinishReason =
 
 export type BotStyle = 'tight' | 'balanced' | 'aggressive';
 
+export type BotPersona = 'rookie' | 'regular' | 'tag' | 'shark';
+
 export type SessionAwardId =
   | 'bluff_king'
   | 'badbeat_king'
@@ -142,7 +144,15 @@ export interface Player {
   has_left: boolean;
   is_bot: boolean;
   bot_style: BotStyle | null;
+  bot_lp: number | null;
+  bot_persona: BotPersona | null;
+  bot_badge_id: string | null;
+  bot_badge_count: number | null;
   lp_before: number | null;
+  lp_base_delta: number | null;
+  lp_elo_delta: number | null;
+  lp_shield_applied: boolean;
+  lp_table_avg: number | null;
   lp_delta: number | null;
   lp_after: number | null;
   newly_unlocked_badges?: string[];
@@ -208,6 +218,21 @@ export interface MyRankedStanding {
   my_rank: number | null;
   total_ranked_players: number;
   top_percent: number | null;
+}
+
+export interface MatchLpPlayerSettlement {
+  player_id: string;
+  user_id: string | null;
+  nickname: string;
+  is_bot: boolean;
+  finish_rank: number | null;
+  lp_before: number | null;
+  base_delta: number | null;
+  elo_delta: number | null;
+  shield_applied: boolean;
+  final_delta: number | null;
+  lp_after: number | null;
+  table_avg_lp: number | null;
 }
 
 export interface RoomPlayerPublicMeta {

@@ -1,23 +1,40 @@
-import { Loader2, Shield, Timer, Users, X } from 'lucide-react';
+import { Loader2, Shield, ShieldCheck, Timer, X } from 'lucide-react';
 import { MODE_LABELS } from '../constants/branding';
 import type { RankedQueueViewState } from '../hooks/useHoldemRoom';
+import {
+  getRankedQueueStageMessage,
+  RANKED_BEGINNER_SHIELD_GAMES,
+  RANKED_MATCHMAKING_MAX_WAIT_SECONDS,
+} from '../lib/botEngine';
 
 interface RankedQueueModalProps {
   queue: RankedQueueViewState;
+  rankedGamesPlayed?: number;
   onCancel: () => Promise<void>;
 }
 
-function formatWaitTime(seconds: number): string {
+function formatQueueClock(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
-  return mins > 0 ? `${mins}분 ${secs.toString().padStart(2, '0')}초` : `${secs}초`;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-export function RankedQueueModal({ queue, onCancel }: RankedQueueModalProps) {
+export function RankedQueueModal({
+  queue,
+  rankedGamesPlayed = 0,
+  onCancel,
+}: RankedQueueModalProps) {
   if (!queue.isOpen) return null;
 
-  const filledSlots = Math.max(1, Math.min(6, queue.activeCount));
+  const elapsedSec = Math.max(0, Math.floor(queue.waitSeconds));
+  const displayClockSec = Math.min(elapsedSec, RANKED_MATCHMAKING_MAX_WAIT_SECONDS);
+  const progressPct = Math.min(
+    100,
+    Math.round((elapsedSec / RANKED_MATCHMAKING_MAX_WAIT_SECONDS) * 100),
+  );
+  const stageText = getRankedQueueStageMessage(elapsedSec);
+  const shieldRemaining = Math.max(0, RANKED_BEGINNER_SHIELD_GAMES - rankedGamesPlayed);
 
   return (
     <div
@@ -41,7 +58,7 @@ export function RankedQueueModal({ queue, onCancel }: RankedQueueModalProps) {
                 id="ranked-queue-modal-title"
                 className="text-base font-extrabold text-slate-50 mt-0.5"
               >
-                공식 랭크 매칭 대기 중
+                공식 랭크 매칭 중
               </h2>
             </div>
           </div>
@@ -57,48 +74,40 @@ export function RankedQueueModal({ queue, onCancel }: RankedQueueModalProps) {
           </button>
         </div>
 
-        {/* Live Active Player Counter (N / 6명) */}
+        {/* Elapsed Timer (0:00 ~ 0:20) & Expanding Matchmaking Stage Label */}
         <div className="rounded-2xl bg-slate-950/80 border border-emerald-700/45 p-4 text-center space-y-3">
           <div className="flex items-center justify-center gap-2 text-amber-300">
-            <Users className="w-5 h-5" />
-            <span className="text-3xl font-mono font-black tracking-tight">
-              {filledSlots} <span className="text-slate-500 text-xl">/ 6명</span>
+            <Timer className="w-5 h-5 shrink-0" />
+            <span className="text-3xl font-mono font-black tracking-tight tabular-nums">
+              {formatQueueClock(displayClockSec)}
             </span>
           </div>
 
-          {/* 6 Seat Progress Dots */}
-          <div className="grid grid-cols-6 gap-1.5 max-w-[220px] mx-auto">
-            {Array.from({ length: 6 }, (_, idx) => {
-              const isFilled = idx < filledSlots;
-              return (
-                <div
-                  key={`queue-slot-${idx}`}
-                  className={`h-2.5 rounded-full transition-all duration-300 ${
-                    isFilled
-                      ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]'
-                      : 'bg-slate-800 border border-slate-700'
-                  }`}
-                />
-              );
-            })}
+          {/* Smooth 20-second expanding search progress bar */}
+          <div className="max-w-[240px] mx-auto space-y-1">
+            <div className="h-2 w-full rounded-full bg-slate-800 border border-slate-700/80 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-amber-300 transition-[width] duration-500 ease-out"
+                style={{ width: `${Math.max(5, progressPct)}%` }}
+              />
+            </div>
           </div>
 
-          <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-300">
-            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-            <span>6명이 모이면 즉시 테이블로 입장합니다</span>
+          <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-200 min-h-[20px]">
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-amber-300" />
+            <span>{stageText}</span>
           </div>
         </div>
 
-        {/* Elapsed Time & Match Info */}
-        <div className="flex items-center justify-between rounded-2xl bg-slate-950/60 border border-slate-800 px-3.5 py-2.5 text-xs">
-          <span className="inline-flex items-center gap-1.5 text-slate-400">
-            <Timer className="w-3.5 h-3.5 text-amber-300" />
-            대기 경과 시간
-          </span>
-          <span className="font-mono font-bold text-slate-100">
-            {formatWaitTime(queue.waitSeconds)}
-          </span>
-        </div>
+        {/* Beginner 3-Game Shield Active Indicator */}
+        {shieldRemaining > 0 && (
+          <div className="rounded-2xl bg-teal-500/15 border border-teal-400/45 px-3 py-2 flex items-center justify-center gap-1.5 text-[11px] font-extrabold text-teal-200">
+            <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" />
+            <span>
+              초심자 보호막 적용 중 · 남은 판수 {shieldRemaining}/{RANKED_BEGINNER_SHIELD_GAMES}
+            </span>
+          </div>
+        )}
 
         <div className="text-[11px] text-center text-slate-400 leading-relaxed">
           전원 1,000칩 · 블라인드 5/10 시작 · 25초 턴 타이머 자동 적용

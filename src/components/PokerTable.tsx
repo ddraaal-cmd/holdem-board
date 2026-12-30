@@ -24,6 +24,7 @@ import type {
   Room,
   RoomPlayerPublicMeta,
 } from '../types/game';
+import { buildRankedBotPublicMeta } from '../lib/botEngine';
 import { evaluateHand } from '../lib/poker';
 import { getBlindInfo, getRoleSeats, STREET_LABELS } from '../lib/pokerEngine';
 import {
@@ -618,16 +619,25 @@ export function PokerTable({
     const showSeatHoleCards = isOnlineMode && (!p.is_eliminated || holeRow?.is_revealed === true);
     const seatCardSize = variant === 'slim' ? 'xs' : 'sm';
     const showdownHandName = getSettlementHandName(p);
-    const playerPublicMeta =
-      isOnlineMode && !p.is_bot && p.user_id
-        ? roomPlayerMetaByUserId[p.user_id] ?? null
-        : null;
+    const isRankedRoom = isOnlineMode && room.is_ranked;
+    const showAiBadge = !isRankedRoom && p.is_bot;
+    const showHostCrown = !isRankedRoom && isRoomHost;
+    const canOpenSeatProfile =
+      isOnlineMode && (isRankedRoom || (!p.is_bot && Boolean(p.user_id)));
+
+    const playerPublicMeta: RoomPlayerPublicMeta | null =
+      isRankedRoom && p.is_bot
+        ? buildRankedBotPublicMeta(p)
+        : isOnlineMode && !p.is_bot && p.user_id
+          ? roomPlayerMetaByUserId[p.user_id] ?? null
+          : null;
+
     const openPlayerPopover = () => {
-      if (!isOnlineMode || p.is_bot || !p.user_id) return;
+      if (!canOpenSeatProfile) return;
       const fallbackMeta: RoomPlayerPublicMeta = playerPublicMeta ?? {
-        user_id: p.user_id,
+        user_id: p.user_id ?? p.id,
         nickname: p.nickname,
-        lp: 1000,
+        lp: p.bot_lp ?? 1000,
         games_played: 0,
         first_place_count: 0,
         top3_count: 0,
@@ -649,7 +659,7 @@ export function PokerTable({
       <span className="font-bold px-1 py-0.2 rounded bg-rose-500/20 text-rose-300">이탈</span>
     ) : isOnlineMode && p.is_sitting_out ? (
       <span className="font-bold px-1 py-0.2 rounded bg-amber-500/20 text-amber-300">자리 비움</span>
-    ) : isTurn && p.is_bot ? (
+    ) : isTurn && showAiBadge ? (
       <span className="inline-flex items-center gap-1 font-extrabold text-sky-300 animate-pulse">
         <span>생각 중...</span>
       </span>
@@ -737,27 +747,27 @@ export function PokerTable({
           key={p.id}
           className={`relative rounded-xl border px-1.5 py-1.5 transition-all ${cardStyle}`}
         >
-          {/* Line 1: TierEmblem (Online Human ONLY, NO exact LP) + Name + AI Badge + Role Badges */}
+          {/* Line 1: TierEmblem (Online Human & Ranked Seat, NO exact LP) + Name + Friendly AI Badge + Role Badges */}
           <div className="flex items-center justify-between gap-0.5">
-            {isOnlineMode && !p.is_bot && p.user_id ? (
+            {canOpenSeatProfile ? (
               <button
                 type="button"
                 onClick={openPlayerPopover}
                 className="flex items-center gap-1 min-w-0 text-left focus:outline-none active:opacity-80 touch-manipulation"
               >
-                <TierEmblem lp={playerPublicMeta?.lp ?? 1000} size="xs" />
+                <TierEmblem lp={playerPublicMeta?.lp ?? p.bot_lp ?? 1000} size="xs" />
                 <span className="text-[11px] font-bold text-slate-100 truncate">{p.nickname}</span>
-                {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+                {showHostCrown && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
               </button>
             ) : (
               <div className="flex items-center gap-0.5 min-w-0">
                 <span className="text-[11px] font-bold text-slate-100 truncate">{p.nickname}</span>
-                {p.is_bot && (
+                {showAiBadge && (
                   <span className="px-1 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 text-[8px] font-extrabold shrink-0">
                     AI
                   </span>
                 )}
-                {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+                {showHostCrown && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
               </div>
             )}
             <div className="flex items-center gap-0.5 shrink-0">
@@ -779,8 +789,8 @@ export function PokerTable({
             </div>
           </div>
 
-          {/* Optional Compressed 1-Line Equipped Badge Pill (Online Human ONLY) */}
-          {isOnlineMode && !p.is_bot && playerPublicMeta?.equipped_badge_id && (
+          {/* Optional Compressed 1-Line Equipped Badge Pill (Humans & Ranked Seats identically) */}
+          {canOpenSeatProfile && playerPublicMeta?.equipped_badge_id && (
             <button
               type="button"
               onClick={openPlayerPopover}
@@ -834,19 +844,19 @@ export function PokerTable({
         key={p.id}
         className={`relative rounded-xl border px-2 py-1.5 transition-all ${cardStyle}`}
       >
-        {/* Line 1: TierEmblem (Online Human ONLY, NO exact LP) + Name + AI Badge + Role Badges */}
+        {/* Line 1: TierEmblem (Online Human & Ranked Seat, NO exact LP) + Name + Friendly AI Badge + Role Badges */}
         <div className="flex items-center justify-between gap-1">
-          {isOnlineMode && !p.is_bot && p.user_id ? (
+          {canOpenSeatProfile ? (
             <button
               type="button"
               onClick={openPlayerPopover}
               className="flex items-center gap-1 min-w-0 text-left focus:outline-none active:opacity-80 touch-manipulation"
             >
-              <TierEmblem lp={playerPublicMeta?.lp ?? 1000} size="xs" />
+              <TierEmblem lp={playerPublicMeta?.lp ?? p.bot_lp ?? 1000} size="xs" />
               <span className="text-[11px] sm:text-xs font-bold text-slate-100 truncate">
                 {p.nickname}
               </span>
-              {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+              {showHostCrown && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
               {isMe && (
                 <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
                   나
@@ -858,12 +868,12 @@ export function PokerTable({
               <span className="text-[11px] sm:text-xs font-bold text-slate-100 truncate">
                 {p.nickname}
               </span>
-              {p.is_bot && (
+              {showAiBadge && (
                 <span className="px-1 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 text-[8px] font-extrabold shrink-0">
                   AI
                 </span>
               )}
-              {isRoomHost && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+              {showHostCrown && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
               {isMe && (
                 <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
                   나
@@ -891,8 +901,8 @@ export function PokerTable({
           </div>
         </div>
 
-        {/* Optional Compressed 1-Line Equipped Badge Pill (Online Human ONLY) */}
-        {isOnlineMode && !p.is_bot && playerPublicMeta?.equipped_badge_id && (
+        {/* Optional Compressed 1-Line Equipped Badge Pill (Humans & Ranked Seats identically) */}
+        {canOpenSeatProfile && playerPublicMeta?.equipped_badge_id && (
           <button
             type="button"
             onClick={openPlayerPopover}

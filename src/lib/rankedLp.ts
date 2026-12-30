@@ -6,6 +6,10 @@ import type { GameMode } from '../types/game';
  */
 export const RANKED_SIX_MAX_LP_DELTAS = [30, 15, 5, -5, -15, -30] as const;
 
+export const RANKED_ELO_DELTA_MIN = -8;
+export const RANKED_ELO_DELTA_MAX = 8;
+export const RANKED_BEGINNER_SHIELD_MAX_GAMES = 3;
+
 export interface RankedLpPlayerInput {
   userId: string;
   finishRank: number | null;
@@ -13,13 +17,21 @@ export interface RankedLpPlayerInput {
   handStartChips: number;
   seatIndex: number;
   lpBefore: number;
+  isBot?: boolean;
+  /** Pre-match completed official ranked games (0, 1, 2 -> Beginner Shield active) */
+  rankedGamesPlayed?: number;
 }
 
 export interface RankedLpPlayerOutcome {
   userId: string;
+  isBot: boolean;
   resolvedRank: number;
   lpBefore: number;
+  tableAvgLp: number;
   baseDelta: number;
+  eloDelta: number;
+  adjustedDelta: number;
+  shieldApplied: boolean;
   lpDelta: number;
   lpAfter: number;
   floorProtected: boolean;
@@ -50,7 +62,20 @@ export function getBaseLpDeltaForRank(rank: number): number {
 }
 
 /**
- * Calculates single-player LP change with strict 0 LP floor protection.
+ * Computes Elo table-average LP adjustment clamped strictly to [-8, +8]:
+ * `eloDelta = clamp(-8, 8, Math.round((oppAvgLp - myLp) / 25))`
+ */
+export function calculateEloDelta(myLp: number, oppAvgLp: number): number {
+  const raw = Math.round((oppAvgLp - myLp) / 25);
+  return Math.max(RANKED_ELO_DELTA_MIN, Math.min(RANKED_ELO_DELTA_MAX, raw));
+}
+
+/**
+ * Calculates single-player LP change with:
+ * - Table-average Elo adjustment (`[-8, +8]`)
+ * - Directional protection clamp (Top 3 >= +2 LP, Bottom 3 <= -2 LP)
+ * - Beginner 3-Game Shield (`rankedGamesPlayed < 3` blocks negative LP delta -> 0 LP)
+ * - 0 LP floor protection
  * Friendly rooms (`isRanked = false`) and offline rooms (`gameMode = 'offline'`)
  * NEVER alter LP (`applied = false`, `lpDelta = 0`).
  */
@@ -59,20 +84,36 @@ export function calculateSinglePlayerLpChange(params: {
   gameMode: GameMode;
   rank: number;
   lpBefore: number;
+  oppAvgLp?: number;
+  rankedGamesPlayed?: number;
 }): {
   applied: boolean;
   lpBefore: number;
+  tableAvgLp: number;
   baseDelta: number;
+  eloDelta: number;
+  adjustedDelta: number;
+  shieldApplied: boolean;
   lpDelta: number;
   lpAfter: number;
   floorProtected: boolean;
 } {
   const safeLpBefore = Math.max(0, Math.floor(params.lpBefore));
+  const safeOppAvgLp =
+    typeof params.oppAvgLp === 'number' && Number.isFinite(params.oppAvgLp)
+      ? params.oppAvgLp
+      : safeLpBefore;
+  const tableAvgLp = Math.round(safeOppAvgLp);
+
   if (!params.isRanked || params.gameMode !== 'online') {
     return {
       applied: false,
       lpBefore: safeLpBefore,
+      tableAvgLp,
       baseDelta: 0,
+      eloDelta: 0,
+      adjustedDelta: 0,
+      shieldApplied: false,
       lpDelta: 0,
       lpAfter: safeLpBefore,
       floorProtected: false,
@@ -80,15 +121,33 @@ export function calculateSinglePlayerLpChange(params: {
   }
 
   const baseDelta = getBaseLpDeltaForRank(params.rank);
-  const rawAfter = safeLpBefore + baseDelta;
+  const eloDelta = calculateEloDelta(safeLpBefore, safeOppAvgLp);
+  const adjustedDelta =
+    params.rank <= 3
+      ? Math.max(2, baseDelta + eloDelta)
+      : Math.min(-2, baseDelta + eloDelta);
+
+  const preGames =
+    typeof params.rankedGamesPlayed === 'number' && params.rankedGamesPlayed >= 0
+      ? Math.floor(params.rankedGamesPlayed)
+      : RANKED_BEGINNER_SHIELD_MAX_GAMES;
+
+  const shieldApplied = preGames < RANKED_BEGINNER_SHIELD_MAX_GAMES && adjustedDelta < 0;
+  const finalDelta = shieldApplied ? 0 : adjustedDelta;
+
+  const rawAfter = safeLpBefore + finalDelta;
   const lpAfter = Math.max(0, rawAfter);
   const lpDelta = lpAfter - safeLpBefore;
-  const floorProtected = rawAfter < 0;
+  const floorProtected = !shieldApplied && rawAfter < 0;
 
   return {
     applied: true,
     lpBefore: safeLpBefore,
+    tableAvgLp,
     baseDelta,
+    eloDelta,
+    adjustedDelta,
+    shieldApplied,
     lpDelta,
     lpAfter,
     floorProtected,
@@ -98,8 +157,10 @@ export function calculateSinglePlayerLpChange(params: {
 /**
  * Pure mirror of the server-side `settle_ranked_room_lp` 6-player settlement contract:
  * - Skips friendly (`isRanked = false`) and offline (`gameMode = 'offline'`) rooms
+ * - Snapshots pre-match LP of all 6 seats (humans + ranked bots) to compute exact `oppAvgLp`
  * - Guarantees deterministic unique 1..6 rankings even on simultaneous ties or missing ranks
- * - Enforces 0 LP floor protection and exact `lpDelta = lpAfter - lpBefore` accounting
+ * - Enforces Elo adjustment, directional ±2 clamp, Beginner 3-Game Shield (humans only),
+ *   and 0 LP floor protection
  */
 export function calculateSixMaxRoomLpSettlement(input: RankedRoomLpInput): RankedRoomLpResult {
   if (!input.isRanked || input.gameMode !== 'online') {
@@ -118,20 +179,34 @@ export function calculateSixMaxRoomLpSettlement(input: RankedRoomLpInput): Ranke
     return a.seatIndex - b.seatIndex;
   });
 
+  const totalLpSum = ordered.reduce((sum, p) => sum + Math.max(0, Math.floor(p.lpBefore)), 0);
+  const totalCount = ordered.length;
+
   const outcomes: RankedLpPlayerOutcome[] = ordered.map((p, index) => {
     const resolvedRank = index + 1;
+    const myLp = Math.max(0, Math.floor(p.lpBefore));
+    const oppAvgLp = totalCount > 1 ? (totalLpSum - myLp) / (totalCount - 1) : myLp;
+    const isBot = Boolean(p.isBot);
+
     const change = calculateSinglePlayerLpChange({
       isRanked: input.isRanked,
       gameMode: input.gameMode,
       rank: resolvedRank,
-      lpBefore: p.lpBefore,
+      lpBefore: myLp,
+      oppAvgLp,
+      rankedGamesPlayed: isBot ? RANKED_BEGINNER_SHIELD_MAX_GAMES : p.rankedGamesPlayed,
     });
 
     return {
       userId: p.userId,
+      isBot,
       resolvedRank,
       lpBefore: change.lpBefore,
+      tableAvgLp: change.tableAvgLp,
       baseDelta: change.baseDelta,
+      eloDelta: change.eloDelta,
+      adjustedDelta: change.adjustedDelta,
+      shieldApplied: change.shieldApplied,
       lpDelta: change.lpDelta,
       lpAfter: change.lpAfter,
       floorProtected: change.floorProtected,
@@ -148,15 +223,21 @@ export function calculateSixMaxRoomLpSettlement(input: RankedRoomLpInput): Ranke
 
 /**
  * Helper to detect whether a settled DB snapshot triggered the 0 LP floor protection
- * (e.g. player had 10 LP, finished 6th (-30 base), so landed at 0 LP with -10 actual delta).
+ * (excluding Beginner Shield 0 LP protections).
  */
 export function isLpFloorProtectedSnapshot(
   rank: number | null,
   lpBefore: number | null,
   lpAfter: number | null,
+  eloDelta: number | null = 0,
+  shieldApplied = false,
 ): boolean {
+  if (shieldApplied) return false;
   if (rank === null || lpBefore === null || lpAfter === null) return false;
   if (lpAfter !== 0) return false;
   const baseDelta = getBaseLpDeltaForRank(Math.max(1, rank));
-  return lpBefore + baseDelta < 0;
+  const safeElo = typeof eloDelta === 'number' ? eloDelta : 0;
+  const adjustedDelta =
+    rank <= 3 ? Math.max(2, baseDelta + safeElo) : Math.min(-2, baseDelta + safeElo);
+  return lpBefore + adjustedDelta < 0;
 }

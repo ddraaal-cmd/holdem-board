@@ -83,6 +83,14 @@ function normalizePlayer(raw: Player): Player {
       ? raw.bot_style
       : null;
 
+  const validBotPersona =
+    raw.bot_persona === 'rookie' ||
+    raw.bot_persona === 'regular' ||
+    raw.bot_persona === 'tag' ||
+    raw.bot_persona === 'shark'
+      ? raw.bot_persona
+      : null;
+
   return {
     ...raw,
     user_id: typeof raw.user_id === 'string' ? raw.user_id : null,
@@ -92,7 +100,15 @@ function normalizePlayer(raw: Player): Player {
     has_left: Boolean(raw.has_left),
     is_bot: Boolean(raw.is_bot),
     bot_style: validBotStyle,
+    bot_lp: typeof raw.bot_lp === 'number' ? raw.bot_lp : null,
+    bot_persona: validBotPersona,
+    bot_badge_id: typeof raw.bot_badge_id === 'string' ? raw.bot_badge_id : null,
+    bot_badge_count: typeof raw.bot_badge_count === 'number' ? raw.bot_badge_count : null,
     lp_before: typeof raw.lp_before === 'number' ? raw.lp_before : null,
+    lp_base_delta: typeof raw.lp_base_delta === 'number' ? raw.lp_base_delta : null,
+    lp_elo_delta: typeof raw.lp_elo_delta === 'number' ? raw.lp_elo_delta : null,
+    lp_shield_applied: Boolean(raw.lp_shield_applied),
+    lp_table_avg: typeof raw.lp_table_avg === 'number' ? raw.lp_table_avg : null,
     lp_delta: typeof raw.lp_delta === 'number' ? raw.lp_delta : null,
     lp_after: typeof raw.lp_after === 'number' ? raw.lp_after : null,
     newly_unlocked_badges: Array.isArray(raw.newly_unlocked_badges)

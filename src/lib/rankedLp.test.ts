@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   RANKED_SIX_MAX_LP_DELTAS,
+  calculateEloDelta,
   calculateSinglePlayerLpChange,
   calculateSixMaxRoomLpSettlement,
   getBaseLpDeltaForRank,
@@ -52,7 +53,11 @@ describe('Step 3-3: 6-Max Ranked 2/2/2 Zero-Sum LP Calculator', () => {
     expect(lowLp6th).toEqual({
       applied: true,
       lpBefore: 10,
+      tableAvgLp: 10,
       baseDelta: -30,
+      eloDelta: 0,
+      adjustedDelta: -30,
+      shieldApplied: false,
       lpDelta: -10,
       lpAfter: 0,
       floorProtected: true,
@@ -68,7 +73,11 @@ describe('Step 3-3: 6-Max Ranked 2/2/2 Zero-Sum LP Calculator', () => {
     expect(zeroLp5th).toEqual({
       applied: true,
       lpBefore: 0,
+      tableAvgLp: 0,
       baseDelta: -15,
+      eloDelta: 0,
+      adjustedDelta: -15,
+      shieldApplied: false,
       lpDelta: 0,
       lpAfter: 0,
       floorProtected: true,
@@ -127,24 +136,112 @@ describe('Step 3-3: 6-Max Ranked 2/2/2 Zero-Sum LP Calculator', () => {
       isRanked: true,
       gameMode: 'online',
       players: [
-        { userId: 'u1', finishRank: 1, chips: 6000, handStartChips: 3000, seatIndex: 4, lpBefore: 1200 },
-        { userId: 'u3', finishRank: 2, chips: 0, handStartChips: 700, seatIndex: 5, lpBefore: 1100 },
-        { userId: 'u2', finishRank: 2, chips: 0, handStartChips: 700, seatIndex: 1, lpBefore: 1050 },
+        { userId: 'u1', finishRank: 1, chips: 6000, handStartChips: 3000, seatIndex: 4, lpBefore: 1000 },
+        { userId: 'u3', finishRank: 2, chips: 0, handStartChips: 700, seatIndex: 5, lpBefore: 1000 },
+        { userId: 'u2', finishRank: 2, chips: 0, handStartChips: 700, seatIndex: 1, lpBefore: 1000 },
         { userId: 'u4', finishRank: 4, chips: 0, handStartChips: 600, seatIndex: 2, lpBefore: 1000 },
-        { userId: 'u5', finishRank: 5, chips: 0, handStartChips: 400, seatIndex: 3, lpBefore: 950 },
+        { userId: 'u5', finishRank: 5, chips: 0, handStartChips: 400, seatIndex: 3, lpBefore: 1000 },
         { userId: 'u6', finishRank: null, chips: 0, handStartChips: 300, seatIndex: 0, lpBefore: 10 },
       ],
     });
 
     expect(result.outcomes.map((o) => [o.userId, o.resolvedRank, o.lpDelta, o.lpAfter])).toEqual([
-      ['u1', 1, 30, 1230],
-      ['u2', 2, 15, 1065], // seatIndex 1 < 5 breaks tie deterministically
-      ['u3', 3, 5, 1105],
-      ['u4', 4, -5, 995],
-      ['u5', 5, -15, 935],
-      ['u6', 6, -10, 0], // null rank placed 6th + 0 LP floor protection applied
+      ['u1', 1, 22, 1022], // opp avg ~802 -> Elo brake -8 => +30 - 8 = +22
+      ['u2', 2, 7, 1007],  // seatIndex 1 < 5 breaks tie deterministically; +15 - 8 = +7
+      ['u3', 3, 2, 1002],  // +5 - 8 = -3 -> directional clamp +2
+      ['u4', 4, -13, 987], // -5 - 8 = -13
+      ['u5', 5, -23, 977], // -15 - 8 = -23
+      ['u6', 6, -10, 0],   // opp avg 1000 -> +8 => -30 + 8 = -22, 0 LP floor -> -10
     ]);
     expect(getBaseLpDeltaForRank(1)).toBe(30);
     expect(() => getBaseLpDeltaForRank(0)).toThrow();
+  });
+
+  it('applies table-avg Elo adjustment (±8 brake) & directional clamp (+2 top3 / -2 bottom3)', () => {
+    // 1,650 LP Royal player vs 1,400 LP avg AI table => Elo = round((1400 - 1650) / 25) = -10 -> clamped -8
+    expect(calculateEloDelta(1650, 1400)).toBe(-8);
+    expect(calculateEloDelta(1000, 1250)).toBe(8);
+    expect(calculateEloDelta(1000, 1100)).toBe(4);
+
+    // Royal 1st place: +30 - 8 = +22
+    const royal1st = calculateSinglePlayerLpChange({
+      isRanked: true,
+      gameMode: 'online',
+      rank: 1,
+      lpBefore: 1650,
+      oppAvgLp: 1400,
+    });
+    expect(royal1st.eloDelta).toBe(-8);
+    expect(royal1st.lpDelta).toBe(22);
+    expect(royal1st.lpAfter).toBe(1672);
+
+    // Royal 3rd place: +5 - 8 = -3 -> protected at minimum +2 LP!
+    const royal3rd = calculateSinglePlayerLpChange({
+      isRanked: true,
+      gameMode: 'online',
+      rank: 3,
+      lpBefore: 1650,
+      oppAvgLp: 1400,
+    });
+    expect(royal3rd.baseDelta).toBe(5);
+    expect(royal3rd.eloDelta).toBe(-8);
+    expect(royal3rd.lpDelta).toBe(2);
+    expect(royal3rd.lpAfter).toBe(1652);
+
+    // Underdog 4th place: -5 + 8 = +3 -> clamped at maximum -2 LP!
+    const underdog4th = calculateSinglePlayerLpChange({
+      isRanked: true,
+      gameMode: 'online',
+      rank: 4,
+      lpBefore: 1000,
+      oppAvgLp: 1250,
+    });
+    expect(underdog4th.baseDelta).toBe(-5);
+    expect(underdog4th.eloDelta).toBe(8);
+    expect(underdog4th.lpDelta).toBe(-2);
+    expect(underdog4th.lpAfter).toBe(998);
+  });
+
+  it('activates Beginner 3-Game Shield (games 0, 1, 2) ONLY on LP loss while keeping positive gains', () => {
+    // 1st ranked game (rankedGamesPlayed = 0), 5th place (-15) -> shielded to 0 LP!
+    const beginnerLoss = calculateSinglePlayerLpChange({
+      isRanked: true,
+      gameMode: 'online',
+      rank: 5,
+      lpBefore: 1000,
+      oppAvgLp: 1000,
+      rankedGamesPlayed: 0,
+    });
+    expect(beginnerLoss.shieldApplied).toBe(true);
+    expect(beginnerLoss.adjustedDelta).toBe(-15);
+    expect(beginnerLoss.lpDelta).toBe(0);
+    expect(beginnerLoss.lpAfter).toBe(1000);
+    expect(beginnerLoss.floorProtected).toBe(false);
+
+    // 3rd ranked game (rankedGamesPlayed = 2), 2nd place (+15) -> gains full +15 LP, shield not triggered
+    const beginnerWin = calculateSinglePlayerLpChange({
+      isRanked: true,
+      gameMode: 'online',
+      rank: 2,
+      lpBefore: 1000,
+      oppAvgLp: 1000,
+      rankedGamesPlayed: 2,
+    });
+    expect(beginnerWin.shieldApplied).toBe(false);
+    expect(beginnerWin.lpDelta).toBe(15);
+    expect(beginnerWin.lpAfter).toBe(1015);
+
+    // 4th ranked game (rankedGamesPlayed = 3), 5th place (-15) -> shield expired, full -15 LP deducted
+    const veteranLoss = calculateSinglePlayerLpChange({
+      isRanked: true,
+      gameMode: 'online',
+      rank: 5,
+      lpBefore: 1000,
+      oppAvgLp: 1000,
+      rankedGamesPlayed: 3,
+    });
+    expect(veteranLoss.shieldApplied).toBe(false);
+    expect(veteranLoss.lpDelta).toBe(-15);
+    expect(veteranLoss.lpAfter).toBe(985);
   });
 });

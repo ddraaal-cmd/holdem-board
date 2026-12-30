@@ -20,6 +20,7 @@ import {
   resolveShowdown,
   startGame,
 } from '../lib/pokerEngine';
+import { getBotExecutorRank, getHumanizedBotDelayMs } from '../lib/botEngine';
 import {
   dealNextRunoutStreet,
   executeOnlineServerSettlement,
@@ -72,7 +73,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 const RUNOUT_STEP_DELAY_MS = 1200;
 const FALLBACK_OFFSET_MS = 1400;
-const QUEUE_HEARTBEAT_INTERVAL_MS = 5000;
+const QUEUE_HEARTBEAT_INTERVAL_MS = 2000;
 
 export interface RankedQueueViewState {
   isOpen: boolean;
@@ -681,6 +682,8 @@ export function useHoldemRoom() {
   ]);
 
   const isHost = Boolean(room && userId && room.host_user_id === userId);
+  const botExecutorRank = getBotExecutorRank(players, userId);
+  const isPrimaryOrchestrator = isHost || botExecutorRank === 0;
 
   // Online mode only: Scenarios A (fold_win), B (river showdown), C (1.2s all-in runout) orchestrator
   useEffect(() => {
@@ -703,7 +706,7 @@ export function useHoldemRoom() {
       const stepKey = `${handKey}:fold_win`;
       if (orchestratorStepRef.current === stepKey) return;
 
-      const delay = isHost ? 120 : FALLBACK_OFFSET_MS;
+      const delay = isPrimaryOrchestrator ? 120 : FALLBACK_OFFSET_MS;
       const timer = window.setTimeout(() => {
         const latestRoom = roomRef.current;
         if (!latestRoom || latestRoom.hand_number !== room.hand_number || latestRoom.pot <= 0) {
@@ -744,7 +747,7 @@ export function useHoldemRoom() {
         const stepKey = `${handKey}:runout_reveal`;
         if (orchestratorStepRef.current === stepKey) return;
 
-        const delay = isHost ? 100 : 1000;
+        const delay = isPrimaryOrchestrator ? 100 : 1000;
         const timer = window.setTimeout(() => {
           const latestRoom = roomRef.current;
           if (!latestRoom || latestRoom.hand_number !== room.hand_number) return;
@@ -769,7 +772,9 @@ export function useHoldemRoom() {
       const stepKey = `${handKey}:runout_deal:${communityCount}`;
       if (orchestratorStepRef.current === stepKey) return;
 
-      const delay = isHost ? RUNOUT_STEP_DELAY_MS : RUNOUT_STEP_DELAY_MS + FALLBACK_OFFSET_MS;
+      const delay = isPrimaryOrchestrator
+        ? RUNOUT_STEP_DELAY_MS
+        : RUNOUT_STEP_DELAY_MS + FALLBACK_OFFSET_MS;
       const timer = window.setTimeout(() => {
         const latestRoom = roomRef.current;
         if (!latestRoom || latestRoom.hand_number !== room.hand_number) return;
@@ -795,7 +800,7 @@ export function useHoldemRoom() {
     const stepKey = `${handKey}:showdown_settle`;
     if (orchestratorStepRef.current === stepKey) return;
 
-    const delay = isHost ? 350 : 350 + FALLBACK_OFFSET_MS;
+    const delay = isPrimaryOrchestrator ? 350 : 350 + FALLBACK_OFFSET_MS;
     const timer = window.setTimeout(() => {
       const latestRoom = roomRef.current;
       if (!latestRoom || latestRoom.hand_number !== room.hand_number || latestRoom.pot <= 0) {
@@ -829,16 +834,19 @@ export function useHoldemRoom() {
     holeCardsByPlayerId,
     currentSettlement,
     settlementLoadedKey,
-    isHost,
+    isPrimaryOrchestrator,
     syncByRoomId,
   ]);
 
-  // Private Friendly Practice Room ONLY: natural 1.0~1.8s server AI bot turn trigger
+  // Online Rooms (Official Ranked AI Backfill + Friendly Practice Bots):
+  // Humanized per-street thinking delay + deterministic active-human Failover
+  // (server `FOR UPDATE` + expected state guards guarantee zero double-submission)
   useEffect(() => {
-    if (!room || room.game_mode !== 'online' || room.is_ranked) return;
+    if (!room || room.game_mode !== 'online') return;
     if (room.status !== 'playing' || room.street === 'showdown' || room.current_turn_seat === null) {
       return;
     }
+    if (botExecutorRank < 0) return;
 
     const activeBot = players.find(
       (p) =>
@@ -854,10 +862,14 @@ export function useHoldemRoom() {
     const guardKey = `${room.id}:${room.hand_number}:${room.street}:${room.version}:${activeBot.id}`;
     if (botTurnGuardRef.current === guardKey) return;
 
-    // Host triggers after a natural 1.0~1.75s thinking pause; other human clients act as fallback
-    const delayMs = isHost
-      ? 1000 + Math.floor(Math.random() * 750)
-      : 2200 + Math.floor(Math.random() * 350);
+    const facingBet = Math.max(0, room.current_bet - activeBot.current_bet);
+    const delayMs = getHumanizedBotDelayMs({
+      street: room.street,
+      facingBet,
+      actorChips: activeBot.chips,
+      pot: room.pot,
+      executorRank: botExecutorRank,
+    });
 
     const timer = window.setTimeout(() => {
       const latestRoom = roomRef.current;
@@ -894,14 +906,15 @@ export function useHoldemRoom() {
   }, [
     room?.id,
     room?.game_mode,
-    room?.is_ranked,
     room?.status,
     room?.street,
     room?.hand_number,
     room?.current_turn_seat,
+    room?.current_bet,
+    room?.pot,
     room?.version,
     players,
-    isHost,
+    botExecutorRank,
     syncByRoomId,
   ]);
 

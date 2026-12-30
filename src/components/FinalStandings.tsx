@@ -59,7 +59,11 @@ const LP_ANIMATION_DURATION_MS = 900;
 function formatLpDelta(delta: number): string {
   if (delta > 0) return `+${delta} LP`;
   if (delta < 0) return `${delta} LP`;
-  return '±0 LP';
+  return '0 LP';
+}
+
+function formatSignedDelta(delta: number): string {
+  return delta > 0 ? `+${delta}` : `${delta}`;
 }
 
 function getAwardStyle(awardId: SessionAwardId) {
@@ -182,6 +186,13 @@ export function FinalStandings({
   const myLpBefore = isOfficialRanked ? (me?.lp_before ?? null) : null;
   const myLpAfter = isOfficialRanked ? (me?.lp_after ?? null) : null;
   const myLpDelta = isOfficialRanked ? (me?.lp_delta ?? null) : null;
+  const myBaseDelta = isOfficialRanked ? (me?.lp_base_delta ?? null) : null;
+  const myEloDelta = isOfficialRanked ? (me?.lp_elo_delta ?? null) : null;
+  const myShieldApplied = isOfficialRanked && Boolean(me?.lp_shield_applied);
+  const myPreShieldLoss =
+    myShieldApplied && myBaseDelta !== null
+      ? Math.min(-2, myBaseDelta + (myEloDelta ?? 0))
+      : null;
   const hasMyLpSnapshot =
     isOfficialRanked && myLpBefore !== null && myLpAfter !== null && myLpDelta !== null;
 
@@ -222,7 +233,9 @@ export function FinalStandings({
   const myRank = me?.finish_rank ?? null;
   const isMyLpGain = hasMyLpSnapshot && (myLpDelta ?? 0) > 0;
   const isMyFloorProtected =
-    hasMyLpSnapshot && isLpFloorProtectedSnapshot(myRank, myLpBefore, myLpAfter);
+    hasMyLpSnapshot &&
+    isLpFloorProtectedSnapshot(myRank, myLpBefore, myLpAfter, myEloDelta, myShieldApplied);
+  const hasMyEloAdjustment = myEloDelta !== null && Math.abs(myEloDelta) >= 1 && myBaseDelta !== null;
 
   const newlyUnlockedBadgeDefs = isOfficialRanked
     ? (me?.newly_unlocked_badges ?? [])
@@ -355,22 +368,28 @@ export function FinalStandings({
 
       {/* Scrollable Center Body (never collides with Safe-Zone on 375x667) */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3 pr-0.5 pb-1">
-        {/* Official Ranked ONLY: Animated My LP Change Card */}
+        {/* Official Ranked ONLY: Animated My LP Change Card (with Elo Breakdown & Beginner Shield) */}
         {isOfficialRanked && hasMyLpSnapshot && (
           <div
             className={`rounded-3xl border p-4 shadow-xl transition-all ${
-              isMyLpGain
-                ? 'bg-gradient-to-br from-emerald-950/85 via-slate-900 to-amber-950/55 border-amber-400/60 shadow-amber-950/40'
-                : 'bg-gradient-to-br from-rose-950/45 via-slate-900 to-slate-950 border-rose-500/40 shadow-black/50'
+              myShieldApplied
+                ? 'bg-gradient-to-br from-teal-950/75 via-slate-900 to-slate-950 border-teal-400/60 shadow-teal-950/40'
+                : isMyLpGain
+                  ? 'bg-gradient-to-br from-emerald-950/85 via-slate-900 to-amber-950/55 border-amber-400/60 shadow-amber-950/40'
+                  : 'bg-gradient-to-br from-rose-950/45 via-slate-900 to-slate-950 border-rose-500/40 shadow-black/50'
             }`}
           >
             <div className="flex items-center justify-between gap-2 mb-2">
               <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-200">
-                <Shield
-                  className={`w-4 h-4 shrink-0 ${
-                    isMyLpGain ? 'text-amber-300' : 'text-rose-400'
-                  }`}
-                />
+                {myShieldApplied ? (
+                  <ShieldCheck className="w-4 h-4 shrink-0 text-teal-300" />
+                ) : (
+                  <Shield
+                    className={`w-4 h-4 shrink-0 ${
+                      isMyLpGain ? 'text-amber-300' : 'text-rose-400'
+                    }`}
+                  />
+                )}
                 <span>내 랭크 LP 변동</span>
                 {myRank !== null && (
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-lg bg-slate-950/75 border border-slate-700 text-slate-300">
@@ -379,27 +398,45 @@ export function FinalStandings({
                 )}
               </div>
 
-              <span
-                className={`animate-lp-pop inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-mono font-black border ${
-                  isMyLpGain
-                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
-                    : 'bg-rose-500/15 border-rose-400/45 text-rose-300'
-                }`}
-              >
-                {isMyLpGain ? (
-                  <TrendingUp className="w-3.5 h-3.5" />
-                ) : (
-                  <TrendingDown className="w-3.5 h-3.5" />
-                )}
-                <span>{formatLpDelta(myLpDelta)}</span>
-              </span>
+              {myShieldApplied ? (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {myPreShieldLoss !== null && (
+                    <span className="text-[11px] font-mono font-bold text-rose-400/80 line-through">
+                      {myPreShieldLoss} LP
+                    </span>
+                  )}
+                  <span className="animate-lp-pop inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-extrabold border bg-teal-500/20 border-teal-400/65 text-teal-200">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>0 LP · 초심자 보호막 발동</span>
+                  </span>
+                </div>
+              ) : (
+                <span
+                  className={`animate-lp-pop inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-mono font-black border ${
+                    isMyLpGain
+                      ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                      : 'bg-rose-500/15 border-rose-400/45 text-rose-300'
+                  }`}
+                >
+                  {isMyLpGain ? (
+                    <TrendingUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <TrendingDown className="w-3.5 h-3.5" />
+                  )}
+                  <span>{formatLpDelta(myLpDelta)}</span>
+                </span>
+              )}
             </div>
 
             <div className="flex items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-1.5">
                 <span
                   className={`text-3xl font-mono font-black tracking-tight tabular-nums ${
-                    isMyLpGain ? 'text-amber-300' : 'text-slate-100'
+                    myShieldApplied
+                      ? 'text-teal-200'
+                      : isMyLpGain
+                        ? 'text-amber-300'
+                        : 'text-slate-100'
                   }`}
                 >
                   {displayedLp.toLocaleString()}
@@ -410,7 +447,15 @@ export function FinalStandings({
               <div className="text-right">
                 <div className="text-[11px] font-mono text-slate-400">
                   {myLpBefore.toLocaleString()} →{' '}
-                  <strong className={isMyLpGain ? 'text-emerald-300' : 'text-slate-200'}>
+                  <strong
+                    className={
+                      myShieldApplied
+                        ? 'text-teal-200'
+                        : isMyLpGain
+                          ? 'text-emerald-300'
+                          : 'text-slate-200'
+                    }
+                  >
                     {myLpAfter.toLocaleString()}
                   </strong>
                 </div>
@@ -421,6 +466,31 @@ export function FinalStandings({
                 )}
               </div>
             </div>
+
+            {/* Table-Avg Elo Adjustment Breakdown (shown when |eloDelta| >= 1) */}
+            {hasMyEloAdjustment && myBaseDelta !== null && myEloDelta !== null && (
+              <div className="mt-2 pt-2 border-t border-white/10 flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-slate-400">
+                  기본{' '}
+                  <strong className="font-mono text-slate-200">
+                    {formatSignedDelta(myBaseDelta)}
+                  </strong>{' '}
+                  · {myEloDelta > 0 ? '상위 테이블 보정' : '하위 테이블 보정'}{' '}
+                  <strong
+                    className={`font-mono ${
+                      myEloDelta > 0 ? 'text-emerald-300' : 'text-amber-300'
+                    }`}
+                  >
+                    {formatSignedDelta(myEloDelta)}
+                  </strong>
+                </span>
+                {myShieldApplied && (
+                  <span className="text-[10px] font-bold text-teal-300 shrink-0">
+                    보호막으로 감점 면제
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -569,8 +639,8 @@ export function FinalStandings({
               {isOfficialRanked ? '최종 순위 및 LP 정산' : '최종 순위표'}
             </span>
             {isOfficialRanked && (
-              <span className="text-[10px] font-mono text-slate-500">
-                +30 / +15 / +5 / -5 / -15 / -30
+              <span className="text-[10px] font-medium text-slate-500">
+                테이블 평균 LP 보정 적용
               </span>
             )}
           </div>
@@ -582,6 +652,7 @@ export function FinalStandings({
             const isFirst = rank === 1;
             const hasPlayerDelta = isOfficialRanked && p.lp_delta !== null;
             const isPositiveDelta = (p.lp_delta ?? 0) > 0;
+            const isRowShielded = isOfficialRanked && Boolean(p.lp_shield_applied);
 
             return (
               <div
@@ -611,13 +682,13 @@ export function FinalStandings({
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-1">
-                      {isOfficialRanked && !p.is_bot && (
-                        <TierEmblem lp={p.lp_after ?? p.lp_before ?? 1000} size="xs" />
+                      {isOfficialRanked && (
+                        <TierEmblem lp={p.lp_after ?? p.lp_before ?? p.bot_lp ?? 1000} size="xs" />
                       )}
                       <span className="font-bold text-xs sm:text-sm text-slate-100 truncate">
                         {p.nickname}
                       </span>
-                      {p.is_bot && (
+                      {!isOfficialRanked && p.is_bot && (
                         <span className="text-[9px] font-extrabold px-1 py-0.5 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 shrink-0">
                           AI
                         </span>
@@ -644,15 +715,22 @@ export function FinalStandings({
                 {/* Right Column: Official Ranked LP Delta Badge OR Friendly Chip Count */}
                 {hasPlayerDelta ? (
                   <div className="text-right shrink-0">
-                    <span
-                      className={`inline-block px-2 py-0.5 rounded-lg text-[11px] font-mono font-extrabold border ${
-                        isPositiveDelta
-                          ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
-                          : 'bg-rose-500/10 border-rose-500/35 text-rose-300'
-                      }`}
-                    >
-                      {formatLpDelta(p.lp_delta!)}
-                    </span>
+                    {isRowShielded ? (
+                      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold border bg-teal-500/15 border-teal-400/55 text-teal-200">
+                        <ShieldCheck className="w-3 h-3 shrink-0" />
+                        <span>0 LP · 보호막</span>
+                      </span>
+                    ) : (
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-lg text-[11px] font-mono font-extrabold border ${
+                          isPositiveDelta
+                            ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                            : 'bg-rose-500/10 border-rose-500/35 text-rose-300'
+                        }`}
+                      >
+                        {formatLpDelta(p.lp_delta!)}
+                      </span>
+                    )}
                     {p.lp_after !== null && (
                       <div className="text-[10px] font-mono text-slate-400 mt-0.5">
                         {p.lp_after.toLocaleString()} LP

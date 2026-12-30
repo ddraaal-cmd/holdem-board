@@ -69,6 +69,21 @@ interface SettlementPotSummary {
   oddChipUserIds: string[];
 }
 
+interface MatchLpPlayerSettlement {
+  player_id: string;
+  user_id: string | null;
+  nickname: string;
+  is_bot: boolean;
+  finish_rank: number | null;
+  lp_before: number | null;
+  base_delta: number | null;
+  elo_delta: number | null;
+  shield_applied: boolean;
+  final_delta: number | null;
+  lp_after: number | null;
+  table_avg_lp: number | null;
+}
+
 interface HandSettlementPayload {
   settlementType: 'fold_win' | 'showdown';
   communityCards: string[];
@@ -605,21 +620,68 @@ Deno.serve(async (req: Request): Promise<Response> => {
     let newlyUnlockedBadges: string[] = [];
     let earnedGodEyeTicket = false;
     let sessionAwards: unknown = null;
+    let matchLpSettlement: MatchLpPlayerSettlement[] | null = null;
+    let myLpSettlement: MatchLpPlayerSettlement | null = null;
 
     if (room.is_ranked) {
-      const { data: myPlayerRow } = await adminClient
-        .from('players')
-        .select('newly_unlocked_badges, earned_god_eye_ticket')
-        .eq('room_id', roomId)
-        .eq('user_id', user.id)
-        .limit(1)
-        .maybeSingle();
+      const [{ data: updatedRoomRow }, { data: settledPlayersData }] = await Promise.all([
+        adminClient
+          .from('rooms')
+          .select('status, lp_settled')
+          .eq('id', roomId)
+          .limit(1)
+          .maybeSingle(),
+        adminClient
+          .from('players')
+          .select(
+            'id, user_id, nickname, is_bot, finish_rank, lp_before, lp_base_delta, lp_elo_delta, lp_shield_applied, lp_table_avg, lp_delta, lp_after, newly_unlocked_badges, earned_god_eye_ticket',
+          )
+          .eq('room_id', roomId)
+          .order('finish_rank', { ascending: true, nullsFirst: false }),
+      ]);
 
-      if (myPlayerRow) {
-        newlyUnlockedBadges = Array.isArray(myPlayerRow.newly_unlocked_badges)
-          ? (myPlayerRow.newly_unlocked_badges as string[])
+      const settledRows = (settledPlayersData ?? []) as Array<{
+        id: string;
+        user_id: string | null;
+        nickname: string;
+        is_bot: boolean;
+        finish_rank: number | null;
+        lp_before: number | null;
+        lp_base_delta: number | null;
+        lp_elo_delta: number | null;
+        lp_shield_applied: boolean | null;
+        lp_table_avg: number | null;
+        lp_delta: number | null;
+        lp_after: number | null;
+        newly_unlocked_badges: string[] | null;
+        earned_god_eye_ticket: boolean | null;
+      }>;
+
+      const myRow = settledRows.find((r) => !r.is_bot && r.user_id === user.id);
+      if (myRow) {
+        newlyUnlockedBadges = Array.isArray(myRow.newly_unlocked_badges)
+          ? myRow.newly_unlocked_badges
           : [];
-        earnedGodEyeTicket = Boolean(myPlayerRow.earned_god_eye_ticket);
+        earnedGodEyeTicket = Boolean(myRow.earned_god_eye_ticket);
+      }
+
+      if (updatedRoomRow?.status === 'finished' && updatedRoomRow.lp_settled) {
+        matchLpSettlement = settledRows.map((r) => ({
+          player_id: r.id,
+          user_id: r.user_id,
+          nickname: r.nickname,
+          is_bot: Boolean(r.is_bot),
+          finish_rank: r.finish_rank,
+          lp_before: r.lp_before,
+          base_delta: r.lp_base_delta,
+          elo_delta: r.lp_elo_delta,
+          shield_applied: Boolean(r.lp_shield_applied),
+          final_delta: r.lp_delta,
+          lp_after: r.lp_after,
+          table_avg_lp: r.lp_table_avg,
+        }));
+        myLpSettlement =
+          matchLpSettlement.find((r) => !r.is_bot && r.user_id === user.id) ?? null;
       }
     } else {
       const { data: updatedRoomRow } = await adminClient
@@ -641,6 +703,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
         newly_unlocked_badges: newlyUnlockedBadges,
         earned_god_eye_ticket: earnedGodEyeTicket,
         session_awards: sessionAwards,
+        match_lp_settlement: matchLpSettlement,
+        my_lp_settlement: myLpSettlement,
       },
       200,
     );

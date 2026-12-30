@@ -105,8 +105,9 @@ export function ActionPanel({
   }
 
   if (!isMyTurn || !bounds) {
+    const isFriendlyBotTurn = Boolean(currentTurnPlayer && !room.is_ranked && currentTurnPlayer.is_bot);
     const turnLabel = currentTurnPlayer
-      ? currentTurnPlayer.is_bot
+      ? isFriendlyBotTurn
         ? `${currentTurnPlayer.nickname} 생각 중...`
         : `${currentTurnPlayer.nickname}님의 차례입니다...`
       : '다음 진행을 기다리는 중...';
@@ -114,7 +115,7 @@ export function ActionPanel({
     if (me.is_folded) {
       statusMsg = `이번 핸드 폴드 · ${
         currentTurnPlayer
-          ? currentTurnPlayer.is_bot
+          ? isFriendlyBotTurn
             ? `${currentTurnPlayer.nickname} 생각 중...`
             : `${currentTurnPlayer.nickname}님 차례`
           : '진행 중'
