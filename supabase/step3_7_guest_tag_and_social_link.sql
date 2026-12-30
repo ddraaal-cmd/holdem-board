@@ -70,12 +70,12 @@ declare
   ];
   v_word text;
 begin
-  if pg_catalog.position('#' in v_clean) > 0 then
+  if pg_catalog.strpos(v_clean, '#') > 0 then
     return 'HASH_NOT_ALLOWED';
   end if;
 
-  if pg_catalog.char_length(v_clean) < 2
-    or pg_catalog.char_length(v_clean) > 12
+  if pg_catalog.length(v_clean) < 2
+    or pg_catalog.length(v_clean) > 12
     or v_clean ~ '[[:cntrl:]]'
     or pg_catalog.regexp_replace(v_clean, '[[:space:]]+', '', 'g') = '' then
     return 'INVALID_NICKNAME';
@@ -85,8 +85,8 @@ begin
   v_compact := pg_catalog.regexp_replace(v_lower, '[[:space:]_.-]+', '', 'g');
 
   foreach v_word in array v_blocked loop
-    if pg_catalog.position(v_word in v_lower) > 0
-      or pg_catalog.position(v_word in v_compact) > 0 then
+    if pg_catalog.strpos(v_lower, v_word) > 0
+      or pg_catalog.strpos(v_compact, v_word) > 0 then
       return 'FORBIDDEN_NICKNAME';
     end if;
   end loop;
