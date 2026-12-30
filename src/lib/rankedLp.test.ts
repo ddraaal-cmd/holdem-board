@@ -4,8 +4,11 @@ import {
   calculateEloDelta,
   calculateSinglePlayerLpChange,
   calculateSixMaxRoomLpSettlement,
+  computeExpectedForfeitRank,
+  formatForfeitResultToast,
   getBaseLpDeltaForRank,
   isLpFloorProtectedSnapshot,
+  isPlayerSpectatingEliminated,
 } from './rankedLp';
 
 describe('Step 3-3: 6-Max Ranked 2/2/2 Zero-Sum LP Calculator', () => {
@@ -243,5 +246,67 @@ describe('Step 3-3: 6-Max Ranked 2/2/2 Zero-Sum LP Calculator', () => {
     expect(veteranLoss.shieldApplied).toBe(false);
     expect(veteranLoss.lpDelta).toBe(-15);
     expect(veteranLoss.lpAfter).toBe(985);
+  });
+
+  it('computes expected forfeit rank, spectator status & forfeit LP toast accurately (Step 3-8)', () => {
+    const seats = [
+      { is_eliminated: false, is_forfeited: false, finish_rank: null, chips: 1800, total_hand_bet: 0, is_all_in: false },
+      { is_eliminated: false, is_forfeited: false, finish_rank: null, chips: 0, total_hand_bet: 400, is_all_in: true }, // all-in mid-hand -> still alive!
+      { is_eliminated: false, is_forfeited: false, finish_rank: null, chips: 900, total_hand_bet: 20, is_all_in: false },
+      { is_eliminated: false, is_forfeited: false, finish_rank: null, chips: 1100, total_hand_bet: 20, is_all_in: false },
+      { is_eliminated: true, is_forfeited: true, finish_rank: 5, chips: 0, total_hand_bet: 0, is_all_in: false },
+      { is_eliminated: true, is_forfeited: false, finish_rank: 6, chips: 0, total_hand_bet: 0, is_all_in: false },
+    ];
+
+    // 4 alive (3 with chips + 1 all-in mid-hand), 2 eliminated/forfeited -> expected rank = 4
+    expect(computeExpectedForfeitRank(seats)).toBe(4);
+    expect(isPlayerSpectatingEliminated(seats[0])).toBe(false);
+    expect(isPlayerSpectatingEliminated(seats[1])).toBe(false);
+    expect(isPlayerSpectatingEliminated(seats[4])).toBe(true);
+    expect(isPlayerSpectatingEliminated(seats[5])).toBe(true);
+
+    // Zero-chip non-all-in player with no bet is treated as eliminated spectator
+    expect(
+      isPlayerSpectatingEliminated({
+        is_eliminated: false,
+        is_forfeited: false,
+        finish_rank: null,
+        chips: 0,
+        total_hand_bet: 0,
+        is_all_in: false,
+      }),
+    ).toBe(true);
+
+    expect(
+      formatForfeitResultToast({
+        forfeited: true,
+        already_settled: false,
+        room_id: 'r1',
+        room_finished: true,
+        final_rank: 5,
+        lp_before: 1000,
+        lp_base_delta: -15,
+        lp_elo_delta: 0,
+        lp_shield_applied: false,
+        lp_delta: -15,
+        lp_after: 985,
+      }),
+    ).toBe('기권 처리 완료 (5위 확정) · -15 LP 반영 · 현재 985 LP');
+
+    expect(
+      formatForfeitResultToast({
+        forfeited: true,
+        already_settled: false,
+        room_id: 'r1',
+        room_finished: false,
+        final_rank: 6,
+        lp_before: 1000,
+        lp_base_delta: -30,
+        lp_elo_delta: 0,
+        lp_shield_applied: true,
+        lp_delta: 0,
+        lp_after: 1000,
+      }),
+    ).toBe('기권 처리 완료 (6위 확정) · 초심자 보호막으로 LP 방어 (0 LP · 현재 1,000 LP)');
   });
 });

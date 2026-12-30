@@ -27,6 +27,10 @@ import {
 } from '../lib/pokerEngine';
 import { getBotExecutorRank, getHumanizedBotDelayMs } from '../lib/botEngine';
 import {
+  formatForfeitResultToast,
+  isPlayerSpectatingEliminated,
+} from '../lib/rankedLp';
+import {
   dealNextRunoutStreet,
   executeOnlineServerSettlement,
   prepareAllInRunoutReveal,
@@ -55,6 +59,7 @@ import {
   fetchRoomSnapshotById,
   fetchServerClockOffsetMs,
   fetchVisibleHoleCards,
+  forfeitRankedMatch,
   heartbeatRankedQueue,
   joinRankedQueue,
   joinRoomByCode,
@@ -183,6 +188,8 @@ export function useHoldemRoom() {
   const userIdRef = useRef<string | null>(null);
   const orchestratorStepRef = useRef<string | null>(null);
   const botTurnGuardRef = useRef<string | null>(null);
+  const aiTurnTimerRef = useRef<number | null>(null);
+  const authToastTimerRef = useRef<number | null>(null);
   const lastBotFoldRef = useRef<{
     roomId: string;
     handNumber: number;
@@ -243,6 +250,56 @@ export function useHoldemRoom() {
       // fail silently if migration not yet applied
     }
   }, []);
+
+  const clearScheduledAiTurn = useCallback(() => {
+    if (aiTurnTimerRef.current !== null) {
+      window.clearTimeout(aiTurnTimerRef.current);
+      aiTurnTimerRef.current = null;
+    }
+  }, []);
+
+  const showTimedToast = useCallback((message: string, durationMs = 5000) => {
+    setAuthToast(message);
+    if (authToastTimerRef.current !== null) {
+      window.clearTimeout(authToastTimerRef.current);
+      authToastTimerRef.current = null;
+    }
+    if (durationMs > 0) {
+      authToastTimerRef.current = window.setTimeout(() => {
+        setAuthToast(null);
+        authToastTimerRef.current = null;
+      }, durationMs);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearScheduledAiTurn();
+      if (authToastTimerRef.current !== null) {
+        window.clearTimeout(authToastTimerRef.current);
+        authToastTimerRef.current = null;
+      }
+    };
+  }, [clearScheduledAiTurn]);
+
+  // Keep lobby's active ranked room banner freshly synced whenever user is in Lobby or returns to tab
+  useEffect(() => {
+    if (room || !userId || !isSupabaseConfigured) return;
+
+    void refreshActiveRankedRoom();
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshActiveRankedRoom();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [room, userId, refreshActiveRankedRoom]);
 
   const refreshMyProfile = useCallback(async () => {
     const uid = userIdRef.current;
@@ -1178,8 +1235,10 @@ export function useHoldemRoom() {
 
   // Online Rooms (Official Ranked AI Backfill + Friendly Practice Bots):
   // Humanized per-street thinking delay + anti-chain fast-fold + deterministic active-human Failover
-  // (server `FOR UPDATE` + expected state guards guarantee zero double-submission)
+  // Immediately clears any scheduled AI timer whenever room transitions to `finished` (0 ghost requests!).
   useEffect(() => {
+    clearScheduledAiTurn();
+
     if (!room || room.game_mode !== 'online') return;
     if (room.status !== 'playing' || room.street === 'showdown' || room.current_turn_seat === null) {
       return;
@@ -1234,7 +1293,8 @@ export function useHoldemRoom() {
     });
 
     const scheduledAtMs = Date.now();
-    const timer = window.setTimeout(() => {
+    aiTurnTimerRef.current = window.setTimeout(() => {
+      aiTurnTimerRef.current = null;
       const latestRoom = roomRef.current;
       if (
         !latestRoom ||
@@ -1277,11 +1337,13 @@ export function useHoldemRoom() {
           if (botTurnGuardRef.current === guardKey) {
             botTurnGuardRef.current = null;
           }
-          void syncByRoomId(latestRoom.id);
+          if (roomRef.current?.id === latestRoom.id) {
+            void syncByRoomId(latestRoom.id);
+          }
         });
     }, delayMs);
 
-    return () => window.clearTimeout(timer);
+    return () => clearScheduledAiTurn();
   }, [
     room?.id,
     room?.game_mode,
@@ -1297,6 +1359,7 @@ export function useHoldemRoom() {
     botExecutorRank,
     serverClockOffsetMs,
     syncByRoomId,
+    clearScheduledAiTurn,
   ]);
 
   const handleSyncProfile = useCallback(async (nickname: string) => {
@@ -1540,9 +1603,11 @@ export function useHoldemRoom() {
             has_active_room: true,
             room_id: res.room_id,
             room_code: res.room_code ?? null,
+            alive_count: res.alive_count,
+            current_expected_rank: res.current_expected_rank ?? null,
           });
           setRankedQueue((prev) => ({ ...prev, isOpen: false, isSubmitting: false }));
-          setError('진행 중인 랭크 게임이 있어 새 매칭을 시작할 수 없습니다. 게임으로 복귀해 주세요.');
+          setError('진행 중인 랭크 게임이 있어 새 매칭을 시작할 수 없습니다. 게임으로 복귀하거나 기권해 주세요.');
           return;
         }
 
@@ -1605,9 +1670,10 @@ export function useHoldemRoom() {
     setIsBusy(true);
     try {
       const res = await rejoinRankedRoom(activeRankedRoom.room_id);
-      if (!res.rejoined && res.reason === 'ROOM_FINISHED') {
+      if (!res.rejoined && (res.reason === 'ROOM_FINISHED' || res.reason === 'ALREADY_ELIMINATED')) {
         setActiveRankedRoom(null);
-        setError('이미 종료된 랭크 게임입니다. 이제 새 랭크 매칭을 시작할 수 있습니다.');
+        setError('이미 종료되거나 탈락 처리된 랭크 게임입니다. 이제 새 랭크 매칭을 시작할 수 있습니다.');
+        await refreshMyProfile();
         return;
       }
 
@@ -1618,7 +1684,49 @@ export function useHoldemRoom() {
     } finally {
       setIsBusy(false);
     }
-  }, [activeRankedRoom, enterMatchedRankedRoom, refreshActiveRankedRoom]);
+  }, [activeRankedRoom, enterMatchedRankedRoom, refreshActiveRankedRoom, refreshMyProfile]);
+
+  const handleForfeitRankedMatch = useCallback(
+    async (overrideRoomId?: string) => {
+      const targetRoomId = overrideRoomId ?? roomRef.current?.id ?? activeRankedRoom?.room_id;
+      if (!targetRoomId) return;
+
+      setError(null);
+      setIsBusy(true);
+      clearScheduledAiTurn();
+
+      try {
+        const res = await forfeitRankedMatch(targetRoomId);
+
+        // Clear local room session & active ranked lock so lobby immediately allows new ranked matches
+        clearStoredSession();
+        iceHeartRoomIdRef.current = null;
+        iceHeartLastTriggerKeyRef.current = null;
+        setRoom(null);
+        setPlayers([]);
+        setHoleCardsByPlayerId({});
+        setCurrentSettlement(null);
+        setSettlementLoadedKey(null);
+        setMyIceHeartStatus(null);
+        setActiveRankedRoom(null);
+
+        showTimedToast(formatForfeitResultToast(res), 5000);
+        await Promise.all([refreshMyProfile(), refreshActiveRankedRoom()]);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '기권 처리에 실패했습니다.');
+        await refreshActiveRankedRoom();
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [
+      activeRankedRoom?.room_id,
+      clearScheduledAiTurn,
+      refreshActiveRankedRoom,
+      refreshMyProfile,
+      showTimedToast,
+    ],
+  );
 
   const handleJoinRoom = useCallback(
     async (code: string, nickname: string, expectedMode: JoinRoomExpectedMode) => {
@@ -1948,8 +2056,17 @@ export function useHoldemRoom() {
     const me = playersRef.current.find((p) => !p.is_bot && p.user_id === userId);
 
     setError(null);
+    clearScheduledAiTurn();
+
     if (currentRoom && me) {
-      if (currentRoom.status === 'waiting') {
+      if (currentRoom.game_mode === 'online' && currentRoom.is_ranked) {
+        if (currentRoom.status === 'playing' && !isPlayerSpectatingEliminated(me)) {
+          // Living official ranked player -> ALWAYS go through explicit forfeit settlement RPC
+          await handleForfeitRankedMatch(currentRoom.id);
+          return;
+        }
+        // Already eliminated spectator OR finished ranked match -> exit cleanly to lobby without penalty
+      } else if (currentRoom.status === 'waiting') {
         try {
           await leaveOnlineRoom(currentRoom.id);
         } catch {
@@ -1982,7 +2099,7 @@ export function useHoldemRoom() {
       }
     }
 
-    // Clear ONLY the 1-second reconnect key; preserve holdem_ui_prefs (4-color deck, timer sound)
+    // Clear ONLY the 1-second reconnect key; preserve holdem_ui_prefs (4-color deck, sound)
     clearStoredSession();
     iceHeartRoomIdRef.current = null;
     iceHeartLastTriggerKeyRef.current = null;
@@ -1992,8 +2109,14 @@ export function useHoldemRoom() {
     setCurrentSettlement(null);
     setSettlementLoadedKey(null);
     setMyIceHeartStatus(null);
-    void refreshMyProfile();
-  }, [userId, refreshMyProfile]);
+    await Promise.all([refreshMyProfile(), refreshActiveRankedRoom()]);
+  }, [
+    userId,
+    clearScheduledAiTurn,
+    handleForfeitRankedMatch,
+    refreshMyProfile,
+    refreshActiveRankedRoom,
+  ]);
 
   const me = players.find((p) => !p.is_bot && p.user_id === userId) ?? null;
 
@@ -2042,6 +2165,7 @@ export function useHoldemRoom() {
     joinRankedQueue: handleJoinRankedQueue,
     cancelRankedQueue: handleCancelRankedQueue,
     rejoinActiveRankedRoom: handleRejoinActiveRankedRoom,
+    forfeitRankedMatch: handleForfeitRankedMatch,
     startGame: handleStartGame,
     performAction: handleAction,
     resolveShowdown: handleResolveShowdown,

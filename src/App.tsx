@@ -55,6 +55,7 @@ export function App() {
     joinRankedQueue,
     cancelRankedQueue,
     rejoinActiveRankedRoom,
+    forfeitRankedMatch,
     startGame,
     performAction,
     resolveShowdown,
@@ -171,6 +172,9 @@ export function App() {
           onJoinRankedQueue={joinRankedQueue}
           onCancelRankedQueue={cancelRankedQueue}
           onRejoinActiveRankedRoom={rejoinActiveRankedRoom}
+          onForfeitActiveRankedRoom={() =>
+            forfeitRankedMatch(activeRankedRoom?.room_id ?? undefined)
+          }
           onOpenAccountLink={openAccountLinkModal}
           onSignOut={signOut}
           onClearError={clearError}
@@ -247,6 +251,7 @@ export function App() {
         onTriggerTurnTimeout={triggerTurnTimeout}
         onToggleSitOut={toggleSitOut}
         onRefresh={refreshRoom}
+        onForfeitRankedMatch={() => forfeitRankedMatch(room.id)}
         onLeaveRoom={leaveRoom}
       />
       {globalAuthOverlays}

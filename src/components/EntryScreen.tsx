@@ -18,6 +18,7 @@ import {
   Spade,
   Trophy,
   Users,
+  X,
 } from 'lucide-react';
 import {
   formatRankedStandingLabel,
@@ -73,6 +74,7 @@ interface EntryScreenProps {
   onJoinRankedQueue: (nickname: string) => Promise<void>;
   onCancelRankedQueue: () => Promise<void>;
   onRejoinActiveRankedRoom: () => Promise<void>;
+  onForfeitActiveRankedRoom: () => Promise<void>;
   onOpenAccountLink: (mode?: AccountLinkModalMode) => void;
   onSignOut: () => Promise<void>;
   onClearError: () => void;
@@ -108,6 +110,7 @@ export function EntryScreen({
   onJoinRankedQueue,
   onCancelRankedQueue,
   onRejoinActiveRankedRoom,
+  onForfeitActiveRankedRoom,
   onOpenAccountLink,
   onSignOut,
   onClearError,
@@ -134,6 +137,7 @@ export function EntryScreen({
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
   const [isBadgeCollectionOpen, setIsBadgeCollectionOpen] = useState(false);
   const [isTierGuideOpen, setIsTierGuideOpen] = useState(false);
+  const [isLobbyForfeitModalOpen, setIsLobbyForfeitModalOpen] = useState(false);
   const [nicknameContextHint, setNicknameContextHint] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
@@ -480,30 +484,42 @@ export function EntryScreen({
           </div>
         )}
 
-        {/* Active Ranked Match Rejoin Exception OR Official Ranked Matchmaking CTA */}
+        {/* Active Ranked Match Rejoin & Forfeit Banner OR Official Ranked Matchmaking CTA */}
         {hasActiveRankedLock ? (
-          <div className="rounded-2xl bg-slate-950/75 border border-amber-400/50 p-3 space-y-2">
+          <div className="rounded-2xl bg-slate-950/80 border border-amber-400/55 p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-300">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-300 min-w-0">
                 <Shield className="w-4 h-4 shrink-0" />
-                <span>진행 중인 랭크 게임이 있습니다</span>
+                <span className="truncate">진행 중인 공식 랭크전이 있습니다</span>
               </div>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-900 border border-amber-400/40 text-amber-200">
-                매칭 진행 중
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-900 border border-amber-400/40 text-amber-200 shrink-0 whitespace-nowrap">
+                {typeof activeRankedRoom?.alive_count === 'number' && activeRankedRoom.alive_count > 0
+                  ? `생존 ${activeRankedRoom.alive_count}명 · 예상 ${activeRankedRoom.current_expected_rank ?? activeRankedRoom.alive_count}위`
+                  : '진행 중'}
               </span>
             </div>
             <p className="text-[11px] text-slate-300 leading-snug">
-              현재 참가 중인 경기가 종료되거나 탈락하기 전까지 새 매칭에 입장할 수 없습니다.
+              현재 경기에 복귀하거나 기권 정산을 완료해야 새 공식 랭크전에 입장할 수 있습니다.
             </p>
-            <button
-              type="button"
-              disabled={isBusy || !isSupabaseConfigured}
-              onClick={() => void onRejoinActiveRankedRoom()}
-              className="w-full min-h-[46px] py-2.5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 shadow-lg shadow-amber-950/60 active:scale-[0.99] disabled:opacity-45 touch-manipulation transition"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>{isBusy ? '복귀 중...' : '진행 중인 랭크 게임 복귀하기'}</span>
-            </button>
+            <div className="flex items-stretch gap-2">
+              <button
+                type="button"
+                disabled={isBusy || !isSupabaseConfigured}
+                onClick={() => void onRejoinActiveRankedRoom()}
+                className="flex-1 min-h-[46px] py-2.5 px-3 rounded-2xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 shadow-lg shadow-amber-950/60 active:scale-[0.99] disabled:opacity-45 touch-manipulation transition whitespace-nowrap"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span>{isBusy ? '복귀 중...' : '진행 중인 랭크전 복귀하기'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isBusy || !isSupabaseConfigured}
+                onClick={() => setIsLobbyForfeitModalOpen(true)}
+                className="min-h-[46px] px-3.5 rounded-2xl font-bold text-xs sm:text-sm bg-rose-950/75 hover:bg-rose-900/80 border border-rose-500/45 text-rose-200 active:scale-[0.98] disabled:opacity-45 touch-manipulation transition shrink-0 whitespace-nowrap"
+              >
+                기권하기
+              </button>
+            </div>
           </div>
         ) : (
           <button
@@ -840,6 +856,83 @@ export function EntryScreen({
         }}
         onClose={() => setIsBadgeCollectionOpen(false)}
       />
+
+      {/* Lobby Active Ranked Match Forfeit Confirmation Modal */}
+      {hasActiveRankedLock && isLobbyForfeitModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 pb-[calc(4rem+env(safe-area-inset-bottom))]"
+          onClick={() => {
+            if (!isBusy) setIsLobbyForfeitModalOpen(false);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lobby-forfeit-modal-title"
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-slate-900 border border-rose-500/45 p-5 shadow-2xl shadow-black/75 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5 text-rose-400" />
+                </div>
+                <h2
+                  id="lobby-forfeit-modal-title"
+                  className="text-base font-extrabold text-slate-100"
+                >
+                  진행 중인 랭크전을 기권하시겠습니까?
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setIsLobbyForfeitModalOpen(false)}
+                aria-label="닫기"
+                className="p-1.5 rounded-xl bg-slate-800/80 text-slate-400 hover:text-slate-200 disabled:opacity-40 touch-manipulation"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs leading-relaxed text-slate-300 bg-slate-950/75 border border-rose-500/25 rounded-2xl p-3.5">
+              지금 기권하면 현재 최하위 등수(
+              <span className="font-extrabold text-rose-300">
+                예상{' '}
+                {activeRankedRoom?.current_expected_rank ??
+                  activeRankedRoom?.alive_count ??
+                  6}
+                위
+              </span>
+              )로 패배가 즉시 확정되며 LP가 차감됩니다. 기권 정산이 끝나면 즉시 새 공식 랭크전을
+              시작할 수 있습니다.
+            </p>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setIsLobbyForfeitModalOpen(false)}
+                className="min-h-[46px] rounded-2xl bg-slate-800 border border-slate-700 text-slate-200 font-bold text-sm active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  void onForfeitActiveRankedRoom().finally(() => {
+                    setIsLobbyForfeitModalOpen(false);
+                  });
+                }}
+                className="min-h-[46px] rounded-2xl bg-rose-600 hover:bg-rose-500 border border-rose-400/50 text-white font-extrabold text-sm shadow-lg shadow-rose-950/60 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+              >
+                {isBusy ? '기권 처리 중...' : '기권하고 나가기'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Trump Card Tier LP Reference Modal */}
       <TierGuideModal

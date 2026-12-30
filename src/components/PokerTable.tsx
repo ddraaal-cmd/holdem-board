@@ -29,6 +29,7 @@ import type {
 import { buildRankedBotPublicMeta } from '../lib/botEngine';
 import { evaluateHand } from '../lib/poker';
 import { getBlindInfo, getRoleSeats, STREET_LABELS } from '../lib/pokerEngine';
+import { computeExpectedForfeitRank, isPlayerSpectatingEliminated } from '../lib/rankedLp';
 import {
   type DeckColorMode,
   loadDeckColorMode,
@@ -75,6 +76,7 @@ interface PokerTableProps {
   onTriggerTurnTimeout: () => Promise<void>;
   onToggleSitOut: (sitOut: boolean) => Promise<void>;
   onRefresh: () => Promise<void>;
+  onForfeitRankedMatch: () => Promise<void>;
   onLeaveRoom: () => Promise<void>;
 }
 
@@ -99,6 +101,7 @@ export function PokerTable({
   onTriggerTurnTimeout,
   onToggleSitOut,
   onRefresh,
+  onForfeitRankedMatch,
   onLeaveRoom,
 }: PokerTableProps) {
   const { soundEnabled } = useSoundEnabled();
@@ -605,8 +608,16 @@ export function PokerTable({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isLeaveModalOpen, isBusy]);
 
+  const isMeEliminatedSpectator = isPlayerSpectatingEliminated(me);
+  const expectedForfeitRank = useMemo(() => computeExpectedForfeitRank(players), [players]);
+
   const confirmLeave = () => {
     if (isOnlineMode) {
+      // Official Ranked: already eliminated spectator exits straight to lobby without forfeit modal
+      if (room.is_ranked && isMeEliminatedSpectator) {
+        void onLeaveRoom();
+        return;
+      }
       setIsLeaveModalOpen(true);
       return;
     }
@@ -622,7 +633,11 @@ export function PokerTable({
   };
 
   const executeOnlineLeave = async () => {
-    await onLeaveRoom();
+    if (isOnlineMode && room.is_ranked && !isMeEliminatedSpectator) {
+      await onForfeitRankedMatch();
+    } else {
+      await onLeaveRoom();
+    }
     setIsLeaveModalOpen(false);
   };
 
@@ -1519,7 +1534,7 @@ export function PokerTable({
         )}
       </footer>
 
-      {/* Online In-Game Leave Confirmation Modal (overlay only — preserves Realtime until confirmed) */}
+      {/* Online In-Game Leave / Official Ranked Forfeit Confirmation Modal */}
       {isOnlineMode && isLeaveModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 pb-[calc(4rem+env(safe-area-inset-bottom))]"
@@ -1543,7 +1558,7 @@ export function PokerTable({
                   id="leave-online-modal-title"
                   className="text-base font-extrabold text-slate-100"
                 >
-                  게임에서 나가시겠습니까?
+                  {room.is_ranked ? '공식 랭크전을 기권하시겠습니까?' : '게임에서 나가시겠습니까?'}
                 </h2>
               </div>
               <button
@@ -1557,10 +1572,21 @@ export function PokerTable({
               </button>
             </div>
 
-            <p className="text-xs leading-relaxed text-slate-300 bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5">
-              진행 중인 게임에서 나가면 자동 폴드 및 자리비움 처리되며, 칩이 소진될 때까지
-              블라인드가 자동 차감됩니다. 정말 나가시겠습니까?
-            </p>
+            {room.is_ranked ? (
+              <p className="text-xs leading-relaxed text-slate-300 bg-slate-950/70 border border-rose-500/25 rounded-2xl p-3.5">
+                지금 기권하면 현재 최하위 등수(
+                <span className="font-extrabold text-rose-300">예상 {expectedForfeitRank}위</span>
+                )로 패배가 즉시 확정되며 LP가 차감됩니다.{' '}
+                <span className="text-slate-400">
+                  (단순히 창을 닫으면 로비에서 복귀할 수 있습니다.)
+                </span>
+              </p>
+            ) : (
+              <p className="text-xs leading-relaxed text-slate-300 bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5">
+                진행 중인 게임에서 나가면 자동 폴드 및 자리비움 처리되며, 칩이 소진될 때까지
+                블라인드가 자동 차감됩니다. 정말 나가시겠습니까?
+              </p>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5">
               <button
@@ -1577,7 +1603,13 @@ export function PokerTable({
                 onClick={() => void executeOnlineLeave()}
                 className="min-h-[46px] rounded-2xl bg-rose-600 hover:bg-rose-500 border border-rose-400/50 text-white font-extrabold text-sm shadow-lg shadow-rose-950/60 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
               >
-                {isBusy ? '나가는 중...' : '나가기'}
+                {room.is_ranked
+                  ? isBusy
+                    ? '기권 처리 중...'
+                    : '기권하고 나가기'
+                  : isBusy
+                    ? '나가는 중...'
+                    : '나가기'}
               </button>
             </div>
           </div>

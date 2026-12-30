@@ -2,6 +2,7 @@ import type { WeeklyBadgeMetadata } from '../constants/badges';
 import type {
   ActiveRankedRoomInfo,
   CommunityStreet,
+  ForfeitRankedMatchResult,
   GameMode,
   GameStateSnapshot,
   HandSettlementPayload,
@@ -106,6 +107,8 @@ function normalizePlayer(raw: Player): Player {
       typeof raw.consecutive_timeouts === 'number' ? raw.consecutive_timeouts : 0,
     is_sitting_out: Boolean(raw.is_sitting_out),
     has_left: Boolean(raw.has_left),
+    is_forfeited: Boolean(raw.is_forfeited),
+    lp_settled: Boolean(raw.lp_settled),
     is_bot: Boolean(raw.is_bot),
     bot_style: validBotStyle,
     bot_lp: typeof raw.bot_lp === 'number' ? raw.bot_lp : null,
@@ -980,23 +983,102 @@ export async function fetchActiveRankedRoom(): Promise<ActiveRankedRoomInfo> {
   const client = requireClient();
   const { data: sessionData } = await client.auth.getSession();
   if (!sessionData.session?.user?.id) {
-    return { has_active_room: false, room_id: null, room_code: null };
+    return {
+      has_active_room: false,
+      room_id: null,
+      room_code: null,
+      alive_count: 0,
+      current_expected_rank: null,
+    };
   }
 
-  const { data, error } = await client.rpc('get_active_ranked_room');
+  const { data, error } = await client.rpc('get_my_active_ranked_room');
   if (error || !data) {
-    return { has_active_room: false, room_id: null, room_code: null };
+    // Graceful fallback if an environment has only the older RPC alias
+    const legacy = await client.rpc('get_active_ranked_room');
+    if (legacy.error || !legacy.data) {
+      return {
+        has_active_room: false,
+        room_id: null,
+        room_code: null,
+        alive_count: 0,
+        current_expected_rank: null,
+      };
+    }
+    const parsedLegacy = legacy.data as Partial<ActiveRankedRoomInfo>;
+    return {
+      has_active_room: Boolean(parsedLegacy.has_active_room && parsedLegacy.room_id),
+      room_id: typeof parsedLegacy.room_id === 'string' ? parsedLegacy.room_id : null,
+      room_code: typeof parsedLegacy.room_code === 'string' ? parsedLegacy.room_code : null,
+      room_status: parsedLegacy.room_status ?? null,
+      alive_count: typeof parsedLegacy.alive_count === 'number' ? parsedLegacy.alive_count : undefined,
+      current_expected_rank:
+        typeof parsedLegacy.current_expected_rank === 'number'
+          ? parsedLegacy.current_expected_rank
+          : null,
+      is_sitting_out: Boolean(parsedLegacy.is_sitting_out),
+      has_left: Boolean(parsedLegacy.has_left),
+      nickname: typeof parsedLegacy.nickname === 'string' ? parsedLegacy.nickname : null,
+    };
   }
 
   const parsed = data as Partial<ActiveRankedRoomInfo>;
+  const aliveCount =
+    typeof parsed.alive_count === 'number' && parsed.alive_count > 0
+      ? Math.floor(parsed.alive_count)
+      : 0;
+  const expectedRank =
+    typeof parsed.current_expected_rank === 'number' && parsed.current_expected_rank > 0
+      ? Math.floor(parsed.current_expected_rank)
+      : aliveCount > 0
+        ? aliveCount
+        : null;
+
   return {
     has_active_room: Boolean(parsed.has_active_room && parsed.room_id),
     room_id: typeof parsed.room_id === 'string' ? parsed.room_id : null,
     room_code: typeof parsed.room_code === 'string' ? parsed.room_code : null,
     room_status: parsed.room_status ?? null,
+    alive_count: aliveCount,
+    current_expected_rank: expectedRank,
     is_sitting_out: Boolean(parsed.is_sitting_out),
     has_left: Boolean(parsed.has_left),
     nickname: typeof parsed.nickname === 'string' ? parsed.nickname : null,
+  };
+}
+
+export async function forfeitRankedMatch(roomId: string): Promise<ForfeitRankedMatchResult> {
+  const client = requireClient();
+  await ensureAnonymousAuth();
+
+  const { data, error } = await client.rpc('forfeit_ranked_match', {
+    p_room_id: roomId,
+  });
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  const raw = data as Partial<ForfeitRankedMatchResult> & { finish_rank?: number | null };
+  const toNullableInt = (v: unknown): number | null => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+    return Number.isFinite(n) ? Math.floor(n) : null;
+  };
+
+  const finalRank = toNullableInt(raw.final_rank ?? raw.finish_rank);
+
+  return {
+    forfeited: Boolean(raw.forfeited),
+    already_settled: Boolean(raw.already_settled),
+    room_id: typeof raw.room_id === 'string' ? raw.room_id : roomId,
+    room_finished: Boolean(raw.room_finished),
+    final_rank: finalRank,
+    lp_before: toNullableInt(raw.lp_before),
+    lp_base_delta: toNullableInt(raw.lp_base_delta),
+    lp_elo_delta: toNullableInt(raw.lp_elo_delta),
+    lp_shield_applied: Boolean(raw.lp_shield_applied),
+    lp_delta: toNullableInt(raw.lp_delta),
+    lp_after: toNullableInt(raw.lp_after),
   };
 }
 
@@ -1060,6 +1142,9 @@ export async function joinRankedQueue(nickname: string): Promise<RankedQueueResp
     wait_seconds: typeof parsed.wait_seconds === 'number' ? parsed.wait_seconds : 0,
     room_id: typeof parsed.room_id === 'string' ? parsed.room_id : null,
     room_code: typeof parsed.room_code === 'string' ? parsed.room_code : null,
+    alive_count: typeof parsed.alive_count === 'number' ? parsed.alive_count : undefined,
+    current_expected_rank:
+      typeof parsed.current_expected_rank === 'number' ? parsed.current_expected_rank : null,
   };
 }
 
@@ -1360,6 +1445,8 @@ function mapRpcError(message?: string): string {
   if (message.includes('NOT_YOUR_TURN'))
     return '이미 차례가 지나갔거나 본인 차례가 아닙니다. 최신 상태로 동기화합니다.';
   if (message.includes('NOT_RANKED_ROOM')) return '랭크 게임 방이 아닙니다.';
+  if (message.includes('USE_FORFEIT_RANKED_MATCH'))
+    return '진행 중인 공식 랭크전은 기권 절차를 통해서만 나갈 수 있습니다.';
   if (message.includes('FRIENDLY_ONLY')) return '친선·연습방에서만 대기실로 복귀할 수 있습니다.';
   if (message.includes('ROOM_NOT_FINISHED')) return '종료된 게임에서만 대기실로 복귀할 수 있습니다.';
   if (message.includes('BOTS_NOT_ALLOWED'))

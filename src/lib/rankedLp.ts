@@ -1,4 +1,4 @@
-import type { GameMode } from '../types/game';
+import type { ForfeitRankedMatchResult, GameMode, Player } from '../types/game';
 
 /**
  * 6인 고정 공개 랭크전 2/2/2 미세차등 제로섬 LP 테이블
@@ -240,4 +240,51 @@ export function isLpFloorProtectedSnapshot(
   const adjustedDelta =
     rank <= 3 ? Math.max(2, baseDelta + safeElo) : Math.min(-2, baseDelta + safeElo);
   return lpBefore + adjustedDelta < 0;
+}
+
+/**
+ * Returns true when a player is already naturally busted or forfeited (spectator state)
+ * and can freely exit to the lobby without triggering a ranked forfeit penalty.
+ */
+export function isPlayerSpectatingEliminated(
+  player: Pick<Player, 'is_eliminated' | 'is_forfeited' | 'finish_rank' | 'chips' | 'total_hand_bet' | 'is_all_in'> | null | undefined,
+): boolean {
+  if (!player) return false;
+  if (player.is_eliminated || player.is_forfeited || player.finish_rank !== null) {
+    return true;
+  }
+  return player.chips <= 0 && player.total_hand_bet <= 0 && !player.is_all_in;
+}
+
+/**
+ * Computes current expected forfeit rank (= total currently alive humans + AI bots).
+ * Example: 5 alive players -> forfeiting right now locks 5th place.
+ */
+export function computeExpectedForfeitRank(
+  players: readonly Pick<
+    Player,
+    'is_eliminated' | 'is_forfeited' | 'finish_rank' | 'chips' | 'total_hand_bet' | 'is_all_in'
+  >[],
+): number {
+  const aliveCount = players.filter((p) => !isPlayerSpectatingEliminated(p)).length;
+  return Math.max(1, aliveCount);
+}
+
+/**
+ * Formats the post-forfeit LP settlement toast message cleanly for table & lobby flows.
+ */
+export function formatForfeitResultToast(res: ForfeitRankedMatchResult): string {
+  const rankLabel = res.final_rank !== null ? `${res.final_rank}위 확정` : '기권 확정';
+  const afterLabel = res.lp_after !== null ? ` · 현재 ${res.lp_after.toLocaleString()} LP` : '';
+
+  if (res.lp_shield_applied) {
+    return `기권 처리 완료 (${rankLabel}) · 초심자 보호막으로 LP 방어 (0 LP${afterLabel})`;
+  }
+
+  if (typeof res.lp_delta === 'number') {
+    const signed = res.lp_delta > 0 ? `+${res.lp_delta}` : `${res.lp_delta}`;
+    return `기권 처리 완료 (${rankLabel}) · ${signed} LP 반영${afterLabel}`;
+  }
+
+  return `기권 처리 완료 (${rankLabel})${afterLabel}`;
 }

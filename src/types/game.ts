@@ -138,6 +138,8 @@ export interface Player {
   is_all_in: boolean;
   has_acted: boolean;
   is_eliminated: boolean;
+  is_forfeited?: boolean;
+  lp_settled?: boolean;
   finish_rank: number | null;
   consecutive_timeouts: number;
   is_sitting_out: boolean;
@@ -306,9 +308,25 @@ export interface ActiveRankedRoomInfo {
   room_id: string | null;
   room_code: string | null;
   room_status?: RoomStatus | null;
+  alive_count?: number;
+  current_expected_rank?: number | null;
   is_sitting_out?: boolean;
   has_left?: boolean;
   nickname?: string | null;
+}
+
+export interface ForfeitRankedMatchResult {
+  forfeited: boolean;
+  already_settled: boolean;
+  room_id: string;
+  room_finished: boolean;
+  final_rank: number | null;
+  lp_before: number | null;
+  lp_base_delta: number | null;
+  lp_elo_delta: number | null;
+  lp_shield_applied: boolean;
+  lp_delta: number | null;
+  lp_after: number | null;
 }
 
 export type RankedQueueStatus =
@@ -325,4 +343,6 @@ export interface RankedQueueResponse {
   wait_seconds: number;
   room_id?: string | null;
   room_code?: string | null;
+  alive_count?: number;
+  current_expected_rank?: number | null;
 }
