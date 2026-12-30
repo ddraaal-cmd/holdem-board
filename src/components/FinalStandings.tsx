@@ -33,7 +33,7 @@ import type {
 import { isLpFloorProtectedSnapshot } from '../lib/rankedLp';
 import { loadDeckColorMode } from '../lib/uiPrefs';
 import { playBadgeUnlock, playMatchWin } from '../utils/soundEngine';
-import { BadgeIcon } from './BadgeMiniPill';
+import { BadgeIcon } from './BadgeIcon';
 import { FriendlyShareCardModal } from './FriendlyShareCardModal';
 import { PlayingCard } from './PlayingCard';
 import { SoundToggleButton } from './SoundToggleButton';
@@ -465,13 +465,23 @@ export function FinalStandings({
                 return (
                   <div
                     key={def.id}
-                    className={`rounded-2xl border p-2.5 flex items-center justify-between gap-2 ${rarity.cardGlowClass}`}
+                    style={{
+                      background: def.theme.cardBg,
+                      borderColor: def.theme.pillBorder,
+                      boxShadow: `0 6px 18px -6px ${def.theme.glowColor}`,
+                    }}
+                    className="rounded-2xl border p-2.5 flex items-center justify-between gap-2.5"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${rarity.pillClass}`}
+                        style={{
+                          backgroundColor: def.theme.pillBg,
+                          borderColor: def.theme.pillBorder,
+                          boxShadow: `0 0 12px ${def.theme.glowColor}`,
+                        }}
+                        className="w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0"
                       >
-                        <BadgeIcon iconKey={def.iconKey} className="w-4 h-4" />
+                        <BadgeIcon badgeId={def.id} size="md" />
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">

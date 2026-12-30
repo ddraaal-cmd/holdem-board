@@ -8,7 +8,7 @@ import {
   RARITY_META,
 } from '../constants/badges';
 import type { RoomPlayerPublicMeta } from '../types/game';
-import { BadgeIcon } from './BadgeMiniPill';
+import { BadgeIcon } from './BadgeIcon';
 import { TierEmblem } from './TierEmblem';
 
 interface PlayerBadgePopoverProps {
@@ -114,18 +114,36 @@ export function PlayerBadgePopover({ meta, displayNickname, onClose }: PlayerBad
           </div>
         </div>
 
-        {/* Equipped Official Badge Detail */}
+        {/* Equipped Official Badge Detail (Bespoke Badge Theme + Custom SVG) */}
         {showBadge && badgeDef && rarityMeta ? (
-          <div className={`rounded-2xl border p-3 space-y-2 ${rarityMeta.cardGlowClass}`}>
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-extrabold shrink-0 ${rarityMeta.pillClass}`}
-                >
-                  <BadgeIcon iconKey={badgeDef.iconKey} className="w-3 h-3" />
-                  <span>{rarityMeta.label}</span>
-                </span>
-                <span className="text-xs font-black text-slate-50 truncate">{badgeDef.name}</span>
+          <div
+            style={{
+              background: badgeDef.theme.cardBg,
+              borderColor: badgeDef.theme.pillBorder,
+              boxShadow: `0 6px 20px -6px ${badgeDef.theme.glowColor}`,
+            }}
+            className="rounded-2xl border p-3 space-y-2.5"
+          >
+            <div className="flex items-center gap-2.5">
+              <span
+                style={{
+                  backgroundColor: badgeDef.theme.pillBg,
+                  borderColor: badgeDef.theme.pillBorder,
+                  boxShadow: `0 0 10px ${badgeDef.theme.glowColor}`,
+                }}
+                className="w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0"
+              >
+                <BadgeIcon badgeId={badgeDef.id} size="sm" className="scale-125" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[9.5px] font-extrabold shrink-0 ${rarityMeta.pillClass}`}
+                  >
+                    {rarityMeta.label}
+                  </span>
+                  <span className="text-sm font-black text-slate-50 truncate">{badgeDef.name}</span>
+                </div>
               </div>
             </div>
 

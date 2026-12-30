@@ -26,6 +26,17 @@ export type BadgeId =
   | 'weekly_top_100'
   | 'royal_blood';
 
+export interface BadgeTheme {
+  accentColor: string;
+  secondaryColor: string;
+  tertiaryColor?: string;
+  pillBg: string;
+  pillBorder: string;
+  pillText: string;
+  glowColor: string;
+  cardBg: string;
+}
+
 export interface BadgeDefinition {
   id: BadgeId;
   name: string;
@@ -35,6 +46,7 @@ export interface BadgeDefinition {
   target: number;
   unitLabel: string;
   iconKey: string;
+  theme: BadgeTheme;
   isWeekly?: boolean;
   /** True for the 7 skill badges gated by Top-Half cut (`finishRank <= ceil(totalPlayers / 2)`) */
   requiresTopHalf?: boolean;
@@ -102,6 +114,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     unitLabel: '회',
     iconKey: 'crown',
     isWeekly: true,
+    theme: {
+      accentColor: '#FDE047',
+      secondaryColor: '#F8FAFC',
+      pillBg: 'rgba(253, 224, 71, 0.16)',
+      pillBorder: 'rgba(253, 224, 71, 0.68)',
+      pillText: '#FEF9C3',
+      glowColor: 'rgba(253, 224, 71, 0.34)',
+      cardBg: 'linear-gradient(145deg, rgba(113, 63, 18, 0.42), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'royal_blood',
@@ -112,6 +133,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     target: 1,
     unitLabel: '회',
     iconKey: 'sparkles',
+    theme: {
+      accentColor: '#F59E0B',
+      secondaryColor: '#7C3AED',
+      pillBg: 'rgba(124, 58, 237, 0.24)',
+      pillBorder: 'rgba(245, 158, 11, 0.68)',
+      pillText: '#FDE68A',
+      glowColor: 'rgba(245, 158, 11, 0.34)',
+      cardBg: 'linear-gradient(145deg, rgba(76, 29, 149, 0.48), rgba(15, 23, 42, 0.94))',
+    },
   },
   // Epic (7)
   {
@@ -125,6 +155,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     unitLabel: '회',
     iconKey: 'eye',
     requiresTopHalf: true,
+    theme: {
+      accentColor: '#3B82F6',
+      secondaryColor: '#E0F2FE',
+      pillBg: 'rgba(59, 130, 246, 0.18)',
+      pillBorder: 'rgba(59, 130, 246, 0.62)',
+      pillText: '#DBEAFE',
+      glowColor: 'rgba(59, 130, 246, 0.3)',
+      cardBg: 'linear-gradient(145deg, rgba(30, 58, 138, 0.45), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'hero_fold',
@@ -137,6 +176,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     unitLabel: '회',
     iconKey: 'shield-check',
     requiresTopHalf: true,
+    theme: {
+      accentColor: '#2DD4BF',
+      secondaryColor: '#CBD5E1',
+      pillBg: 'rgba(45, 212, 191, 0.16)',
+      pillBorder: 'rgba(45, 212, 191, 0.58)',
+      pillText: '#CCFBF1',
+      glowColor: 'rgba(45, 212, 191, 0.28)',
+      cardBg: 'linear-gradient(145deg, rgba(17, 94, 89, 0.42), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'phoenix',
@@ -147,6 +195,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     target: 1,
     unitLabel: '회',
     iconKey: 'flame',
+    theme: {
+      accentColor: '#FB923C',
+      secondaryColor: '#FBBF24',
+      pillBg: 'rgba(251, 146, 60, 0.18)',
+      pillBorder: 'rgba(251, 146, 60, 0.62)',
+      pillText: '#FFEDD5',
+      glowColor: 'rgba(251, 146, 60, 0.32)',
+      cardBg: 'linear-gradient(145deg, rgba(124, 45, 18, 0.46), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'win_streak_3',
@@ -157,6 +214,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     target: 3,
     unitLabel: '연승',
     iconKey: 'zap',
+    theme: {
+      accentColor: '#F43F5E',
+      secondaryColor: '#F59E0B',
+      pillBg: 'rgba(244, 63, 94, 0.18)',
+      pillBorder: 'rgba(244, 63, 94, 0.62)',
+      pillText: '#FFE4E6',
+      glowColor: 'rgba(244, 63, 94, 0.32)',
+      cardBg: 'linear-gradient(145deg, rgba(136, 19, 55, 0.45), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'seven_two_curse',
@@ -169,6 +235,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     unitLabel: '회',
     iconKey: 'skull',
     requiresTopHalf: true,
+    theme: {
+      accentColor: '#10B981',
+      secondaryColor: '#6D28D9',
+      pillBg: 'rgba(16, 185, 129, 0.17)',
+      pillBorder: 'rgba(16, 185, 129, 0.62)',
+      pillText: '#A7F3D0',
+      glowColor: 'rgba(16, 185, 129, 0.3)',
+      cardBg: 'linear-gradient(145deg, rgba(76, 29, 149, 0.38), rgba(6, 78, 59, 0.42), rgba(15, 23, 42, 0.95))',
+    },
   },
   {
     id: 'river_miracle',
@@ -181,6 +256,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     unitLabel: '회',
     iconKey: 'waves',
     requiresTopHalf: true,
+    theme: {
+      accentColor: '#22D3EE',
+      secondaryColor: '#FDE68A',
+      pillBg: 'rgba(34, 211, 238, 0.16)',
+      pillBorder: 'rgba(34, 211, 238, 0.6)',
+      pillText: '#CFFAFE',
+      glowColor: 'rgba(34, 211, 238, 0.3)',
+      cardBg: 'linear-gradient(145deg, rgba(22, 78, 99, 0.48), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'hand_quads',
@@ -191,6 +275,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     target: 3,
     unitLabel: '회',
     iconKey: 'diamond',
+    theme: {
+      accentColor: '#059669',
+      secondaryColor: '#E2E8F0',
+      pillBg: 'rgba(5, 150, 105, 0.18)',
+      pillBorder: 'rgba(52, 211, 153, 0.58)',
+      pillText: '#D1FAE5',
+      glowColor: 'rgba(5, 150, 105, 0.3)',
+      cardBg: 'linear-gradient(145deg, rgba(6, 78, 59, 0.48), rgba(15, 23, 42, 0.94))',
+    },
   },
   // Rare (5)
   {
@@ -204,6 +297,16 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     unitLabel: '회',
     iconKey: 'ghost',
     requiresTopHalf: true,
+    theme: {
+      accentColor: '#A855F7',
+      secondaryColor: '#BEF264',
+      tertiaryColor: '#EC4899',
+      pillBg: 'rgba(168, 85, 247, 0.2)',
+      pillBorder: 'rgba(190, 242, 100, 0.65)',
+      pillText: '#ECFCCB',
+      glowColor: 'rgba(168, 85, 247, 0.38)',
+      cardBg: 'linear-gradient(145deg, rgba(88, 28, 135, 0.54), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'official_badbeat',
@@ -214,6 +317,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     target: 5,
     unitLabel: '회',
     iconKey: 'heart-crack',
+    theme: {
+      accentColor: '#FACC15',
+      secondaryColor: '#64748B',
+      pillBg: 'rgba(250, 204, 21, 0.16)',
+      pillBorder: 'rgba(250, 204, 21, 0.58)',
+      pillText: '#FEF08A',
+      glowColor: 'rgba(250, 204, 21, 0.28)',
+      cardBg: 'linear-gradient(145deg, rgba(71, 85, 105, 0.42), rgba(15, 23, 42, 0.95))',
+    },
   },
   {
     id: 'ice_heart',
@@ -224,6 +336,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     target: 1,
     unitLabel: '회',
     iconKey: 'snowflake',
+    theme: {
+      accentColor: '#67E8F9',
+      secondaryColor: '#0284C7',
+      pillBg: 'rgba(103, 232, 249, 0.16)',
+      pillBorder: 'rgba(103, 232, 249, 0.58)',
+      pillText: '#CFFAFE',
+      glowColor: 'rgba(103, 232, 249, 0.28)',
+      cardBg: 'linear-gradient(145deg, rgba(12, 74, 110, 0.48), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'allin_winner_10',
@@ -235,6 +356,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     unitLabel: '회',
     iconKey: 'swords',
     requiresTopHalf: true,
+    theme: {
+      accentColor: '#EF4444',
+      secondaryColor: '#F97316',
+      pillBg: 'rgba(239, 68, 68, 0.18)',
+      pillBorder: 'rgba(249, 115, 22, 0.62)',
+      pillText: '#FECACA',
+      glowColor: 'rgba(239, 68, 68, 0.32)',
+      cardBg: 'linear-gradient(145deg, rgba(127, 29, 29, 0.48), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'table_reaper',
@@ -247,6 +377,16 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     unitLabel: '회',
     iconKey: 'target',
     requiresTopHalf: true,
+    theme: {
+      accentColor: '#E11D48',
+      secondaryColor: '#334155',
+      tertiaryColor: '#CBD5E1',
+      pillBg: 'rgba(225, 29, 72, 0.19)',
+      pillBorder: 'rgba(225, 29, 72, 0.64)',
+      pillText: '#FECDD3',
+      glowColor: 'rgba(225, 29, 72, 0.34)',
+      cardBg: 'linear-gradient(145deg, rgba(136, 19, 55, 0.48), rgba(15, 23, 42, 0.95))',
+    },
   },
   // Common (4)
   {
@@ -258,6 +398,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     target: 1,
     unitLabel: '판',
     iconKey: 'shield',
+    theme: {
+      accentColor: '#60A5FA',
+      secondaryColor: '#94A3B8',
+      pillBg: 'rgba(96, 165, 250, 0.16)',
+      pillBorder: 'rgba(96, 165, 250, 0.54)',
+      pillText: '#DBEAFE',
+      glowColor: 'rgba(96, 165, 250, 0.25)',
+      cardBg: 'linear-gradient(145deg, rgba(30, 58, 138, 0.36), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'first_win',
@@ -268,6 +417,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     target: 1,
     unitLabel: '승',
     iconKey: 'trophy',
+    theme: {
+      accentColor: '#FBBF24',
+      secondaryColor: '#F59E0B',
+      pillBg: 'rgba(251, 191, 36, 0.16)',
+      pillBorder: 'rgba(251, 191, 36, 0.58)',
+      pillText: '#FEF3C7',
+      glowColor: 'rgba(251, 191, 36, 0.28)',
+      cardBg: 'linear-gradient(145deg, rgba(120, 53, 15, 0.42), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'games_20',
@@ -278,6 +436,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     target: 20,
     unitLabel: '판',
     iconKey: 'award',
+    theme: {
+      accentColor: '#16A34A',
+      secondaryColor: '#EAB308',
+      pillBg: 'rgba(22, 163, 74, 0.17)',
+      pillBorder: 'rgba(74, 222, 128, 0.54)',
+      pillText: '#DCFCE7',
+      glowColor: 'rgba(22, 163, 74, 0.28)',
+      cardBg: 'linear-gradient(145deg, rgba(20, 83, 45, 0.45), rgba(15, 23, 42, 0.94))',
+    },
   },
   {
     id: 'hand_full_house',
@@ -288,6 +455,15 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     target: 1,
     unitLabel: '회',
     iconKey: 'layers',
+    theme: {
+      accentColor: '#D97706',
+      secondaryColor: '#FCD34D',
+      pillBg: 'rgba(217, 119, 6, 0.17)',
+      pillBorder: 'rgba(252, 211, 77, 0.56)',
+      pillText: '#FEF3C7',
+      glowColor: 'rgba(217, 119, 6, 0.28)',
+      cardBg: 'linear-gradient(145deg, rgba(120, 53, 15, 0.42), rgba(15, 23, 42, 0.94))',
+    },
   },
 ] as const;
 

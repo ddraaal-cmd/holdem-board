@@ -16,7 +16,7 @@ import type {
   UserBadge,
   UserBadgeProgress,
 } from '../types/game';
-import { BadgeIcon } from './BadgeMiniPill';
+import { BadgeIcon } from './BadgeIcon';
 import { TierEmblem } from './TierEmblem';
 import { TierGuideModal, TierProgressBar } from './TierGuideModal';
 
@@ -292,60 +292,149 @@ export function BadgeCollectionModal({
                     isWeekly ? 'col-span-2 md:col-span-3' : ''
                   } ${
                     isEquippable
-                      ? rarity.cardGlowClass
-                      : 'bg-slate-950/75 border-slate-800/90 opacity-85'
+                      ? ''
+                      : 'bg-slate-950/85 border-slate-800/90'
                   }`}
+                  style={
+                    isEquippable
+                      ? {
+                          background: def.theme.cardBg,
+                          borderColor: def.theme.pillBorder,
+                          boxShadow: `0 8px 22px -10px ${def.theme.glowColor}`,
+                        }
+                      : undefined
+                  }
                 >
-                  {/* Top: Icon + Rarity + Name + Description */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-start justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 ${
-                            isEquippable
-                              ? rarity.pillClass
-                              : 'bg-slate-900 border-slate-800 text-slate-600'
-                          }`}
-                        >
-                          {isEquippable ? (
-                            <BadgeIcon iconKey={def.iconKey} className="w-3.5 h-3.5" />
-                          ) : (
-                            <Lock className="w-3.5 h-3.5" />
-                          )}
-                        </span>
+                  {/* Top: Custom 56px SVG Medallion (monochrome silhouette when locked) + Rarity + Name + Description */}
+                  {isWeekly ? (
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={`relative w-16 h-16 rounded-2xl border flex items-center justify-center shrink-0 ${
+                          isEquippable ? '' : 'bg-slate-900/90 border-slate-800'
+                        }`}
+                        style={
+                          isEquippable
+                            ? {
+                                backgroundColor: def.theme.pillBg,
+                                borderColor: def.theme.pillBorder,
+                                boxShadow: `0 0 18px -4px ${def.theme.glowColor}`,
+                              }
+                            : undefined
+                        }
+                      >
+                        <BadgeIcon badgeId={def.id} size="lg" locked={!isEquippable} />
+                        {!isEquippable && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-slate-900 border border-slate-700 text-slate-400 flex items-center justify-center"
+                          >
+                            <Lock className="w-2.5 h-2.5" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-full border shrink-0 ${
+                              isEquippable ? '' : 'bg-slate-900 border-slate-700 text-slate-400'
+                            }`}
+                            style={
+                              isEquippable
+                                ? {
+                                    backgroundColor: def.theme.pillBg,
+                                    borderColor: def.theme.pillBorder,
+                                    color: def.theme.pillText,
+                                  }
+                                : undefined
+                            }
+                          >
+                            {rarity.label}
+                          </span>
+                          <h3
+                            className={`text-sm font-black leading-tight ${
+                              isEquippable ? 'text-slate-50' : 'text-slate-300'
+                            }`}
+                          >
+                            {def.name}
+                          </h3>
+                        </div>
+                        <p className="text-[10.5px] text-slate-400 mt-1 leading-snug">
+                          {def.description}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-1">
                         <span
                           className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-full border shrink-0 ${
-                            isEquippable
-                              ? rarity.pillClass
-                              : 'bg-slate-900 border-slate-700 text-slate-400'
+                            isEquippable ? '' : 'bg-slate-900 border-slate-700 text-slate-400'
                           }`}
+                          style={
+                            isEquippable
+                              ? {
+                                  backgroundColor: def.theme.pillBg,
+                                  borderColor: def.theme.pillBorder,
+                                  color: def.theme.pillText,
+                                }
+                              : undefined
+                          }
                         >
                           {rarity.label}
                         </span>
+
+                        {isEquippable && owned && def.displayMode !== 'milestone' ? (
+                          <span
+                            className="text-[9.5px] font-mono font-extrabold px-1.5 py-0.5 rounded-md border shrink-0"
+                            style={{
+                              backgroundColor: def.theme.pillBg,
+                              borderColor: def.theme.pillBorder,
+                              color: def.theme.pillText,
+                            }}
+                          >
+                            {unlockedCountChip}
+                          </span>
+                        ) : !isEquippable ? (
+                          <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-slate-500 shrink-0">
+                            <Lock className="w-2.5 h-2.5" />
+                            <span>미획득</span>
+                          </span>
+                        ) : null}
                       </div>
 
-                      {!isWeekly && isEquippable && owned && def.displayMode !== 'milestone' && (
-                        <span
-                          className={`text-[9.5px] font-mono font-extrabold px-1.5 py-0.5 rounded-md bg-slate-950/70 border border-white/10 shrink-0 ${rarity.accentTextClass}`}
+                      <div className="flex justify-center py-0.5">
+                        <div
+                          className={`relative w-16 h-16 rounded-2xl border flex items-center justify-center transition ${
+                            isEquippable ? '' : 'bg-slate-900/90 border-slate-800/90'
+                          }`}
+                          style={
+                            isEquippable
+                              ? {
+                                  backgroundColor: def.theme.pillBg,
+                                  borderColor: def.theme.pillBorder,
+                                  boxShadow: `0 0 18px -4px ${def.theme.glowColor}`,
+                                }
+                              : undefined
+                          }
                         >
-                          {unlockedCountChip}
-                        </span>
-                      )}
-                    </div>
+                          <BadgeIcon badgeId={def.id} size="lg" locked={!isEquippable} />
+                        </div>
+                      </div>
 
-                    <div>
-                      <h3
-                        className={`text-xs sm:text-[13px] font-black leading-tight ${
-                          isEquippable ? 'text-slate-50' : 'text-slate-300'
-                        }`}
-                      >
-                        {def.name}
-                      </h3>
-                      <p className="text-[10px] text-slate-400 mt-1 leading-snug">
-                        {def.description}
-                      </p>
+                      <div className="text-center">
+                        <h3
+                          className={`text-xs sm:text-[13px] font-black leading-tight ${
+                            isEquippable ? 'text-slate-50' : 'text-slate-300'
+                          }`}
+                        >
+                          {def.name}
+                        </h3>
+                        <p className="text-[10px] text-slate-400 mt-1 leading-snug text-left">
+                          {def.description}
+                        </p>
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* Bottom: Weekly Special / Unlocked Record + Equip CTA / Locked Progress Bar */}
                   {isWeekly ? (
@@ -422,7 +511,10 @@ export function BadgeCollectionModal({
                           <span className="truncate">{formatUnlockedDate(owned.unlocked_at)}</span>
                         </span>
                         {def.displayMode === 'milestone' && (
-                          <span className={`font-bold shrink-0 ${rarity.accentTextClass}`}>
+                          <span
+                            className="font-bold shrink-0"
+                            style={{ color: def.theme.accentColor }}
+                          >
                             달성 완료
                           </span>
                         )}
@@ -458,8 +550,11 @@ export function BadgeCollectionModal({
                       </div>
                       <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden">
                         <div
-                          className={`h-full rounded-full transition-all ${rarity.progressBarClass}`}
-                          style={{ width: `${progressPct}%` }}
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${progressPct}%`,
+                            background: `linear-gradient(90deg, ${def.theme.accentColor}, ${def.theme.secondaryColor})`,
+                          }}
                         />
                       </div>
                     </div>

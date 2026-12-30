@@ -28,6 +28,11 @@ describe('Step 3-5 Final: 18 Official Badges, Trump Card Tiers & Formatting', ()
       counts[b.rarity] += 1;
       modeCounts[b.displayMode] += 1;
       expect(BADGE_BY_ID[b.id]).toBe(b);
+      expect(b.theme.accentColor).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      expect(b.theme.secondaryColor).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      expect(b.theme.pillBg).toBeTruthy();
+      expect(b.theme.pillBorder).toBeTruthy();
+      expect(b.theme.glowColor).toBeTruthy();
     }
     expect(counts).toEqual({ common: 4, rare: 5, epic: 7, legendary: 2 });
     expect(modeCounts).toEqual({ milestone: 2, cumulative: 14, best_record: 1, weekly: 1 });
