@@ -38,13 +38,15 @@ export function LeaderboardModal({
     }
   }, [initialMyStanding]);
 
+  const hasProfileNickname = Boolean(myProfile?.nickname?.trim());
+
   const loadLeaderboard = async () => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
       const [leaderboardRes, standingRes] = await Promise.all([
         fetchRankedLeaderboard(100),
-        fetchMyRankedStanding().catch(() => null),
+        hasProfileNickname ? fetchMyRankedStanding().catch(() => null) : Promise.resolve(null),
       ]);
       setData(leaderboardRes);
       if (standingRes) {

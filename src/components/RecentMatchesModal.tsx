@@ -31,21 +31,32 @@ import { GodEyeReportModal } from './GodEyeReportModal';
 
 interface RecentMatchesModalProps {
   isOpen: boolean;
+  /** True when the user has a valid Supabase Auth session (`authState.userId !== null`). */
+  hasAuthSession?: boolean;
+  /** True when the user has finished setting a profile nickname. */
+  hasProfileNickname?: boolean;
   fallbackTickets?: number;
   serverClockOffsetMs?: number;
   myNickname?: string | null;
   onStoredTicketsSynced?: (storedTickets: number) => void;
+  onOpenNicknameSetup?: () => void;
   onClose: () => void;
 }
 
 export function RecentMatchesModal({
   isOpen,
+  hasAuthSession,
+  hasProfileNickname,
   fallbackTickets = 0,
   serverClockOffsetMs = 0,
   myNickname = null,
   onStoredTicketsSynced,
+  onOpenNicknameSetup,
   onClose,
 }: RecentMatchesModalProps) {
+  const hasNicknameReady = hasProfileNickname ?? Boolean(myNickname?.trim());
+  const hasSessionReady = hasAuthSession ?? hasNicknameReady;
+  const canLoadRecentMatches = hasSessionReady && hasNicknameReady;
   const [matches, setMatches] = useState<RecentMatchSummary[]>([]);
   const [quota, setQuota] = useState<GodEyeQuota | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -70,6 +81,14 @@ export function RecentMatchesModal({
   }, [toastMsg]);
 
   const loadData = useCallback(async () => {
+    if (!canLoadRecentMatches) {
+      setMatches([]);
+      setQuota(null);
+      setLoadError(null);
+      setIsLoading(false);
+      return;
+    }
+
     setIsLoading(true);
     setLoadError(null);
     try {
@@ -87,7 +106,7 @@ export function RecentMatchesModal({
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [canLoadRecentMatches, onStoredTicketsSynced]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -227,7 +246,7 @@ export function RecentMatchesModal({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                disabled={isLoading}
+                disabled={isLoading || !canLoadRecentMatches}
                 onClick={() => void loadData()}
                 aria-label="새로고침"
                 className="w-8 h-8 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-300 flex items-center justify-center active:scale-95 disabled:opacity-40 touch-manipulation transition"
@@ -274,7 +293,35 @@ export function RecentMatchesModal({
 
           {/* Scrollable Matches List (with Mobile Safe-Zone bottom clearance) */}
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-2.5">
-            {isLoading && matches.length === 0 ? (
+            {!canLoadRecentMatches ? (
+              <div className="rounded-3xl bg-slate-950/75 border border-cyan-500/25 px-5 py-10 text-center space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center mx-auto">
+                  <ScrollText className="w-5 h-5 text-cyan-300" />
+                </div>
+                <p className="text-sm font-extrabold text-slate-100 leading-snug break-keep">
+                  닉네임을 설정하고 한 판 플레이하면 최근 전적이 기록됩니다.
+                </p>
+                <p className="text-[11.5px] text-slate-400 leading-relaxed break-keep">
+                  공식 랭크전이나 친선전을 3핸드 이상 플레이하고 종료하면
+                  <br />
+                  이곳에서 최근 10판의 명장면을 AI 신의 시선으로 복기할 수 있어요.
+                </p>
+                {onOpenNicknameSetup && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenNicknameSetup();
+                      }}
+                      className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs active:scale-95 touch-manipulation transition"
+                    >
+                      닉네임 설정하기
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : isLoading && matches.length === 0 ? (
               <div className="space-y-2.5 py-2">
                 {[0, 1, 2, 3].map((i) => (
                   <div

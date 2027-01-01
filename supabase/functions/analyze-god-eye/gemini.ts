@@ -5,6 +5,7 @@ import {
   formatSingleCardKoreanSpeech,
   formatTablePosKoreanSpeech,
 } from './cardSpeech.ts';
+import { buildRuleBasedFallbackAiJson } from './fallback.ts';
 import type {
   GodEyeAiHighlight,
   GodEyeAiJson,
@@ -124,12 +125,14 @@ function formatStreetPromptSpeech(street: string | null): string | null {
  *   into spoken Korean so Gemini stays 100% faithful to voice-caster narration style.
  */
 export function buildGeminiPromptPayload(facts: GodEyeFactsJson): Record<string, unknown> {
+  const focusNickname = facts.match_summary.focus_player?.nickname ?? null;
   return {
     match_summary: {
       match_type: facts.match_summary.match_type === 'ranked' ? '공식 랭크전' : '친선전',
       total_hands: facts.match_summary.total_hands,
       valid_hands: facts.match_summary.valid_hands,
       biggest_pot_hand_no: facts.match_summary.biggest_pot_hand_no,
+      ...(focusNickname ? { focus_player_nickname: focusNickname } : {}),
       players: facts.match_summary.players.map((p) => ({
         nickname: p.nickname,
         final_rank: p.final_rank,
@@ -140,6 +143,7 @@ export function buildGeminiPromptPayload(facts: GodEyeFactsJson): Record<string,
       highlight_id: h.highlight_id,
       hand_no: h.hand_no,
       category_code: h.category_code,
+      requester_participated: Boolean(h.requester_participated),
       pot_chips: Math.round(h.pot_size),
       is_showdown: h.is_showdown,
       board_cards_speech: h.board_cards.map(formatSingleCardKoreanSpeech),
@@ -183,7 +187,27 @@ export function buildGeminiPromptPayload(facts: GodEyeFactsJson): Record<string,
 }
 
 /**
+ * Builds the exact user prompt text sent to Gemini, embedding the mandatory
+ * Focus Player (coupon requester) hard rule across both solo and multiplayer matches.
+ */
+export function buildGeminiUserPromptText(facts: GodEyeFactsJson): string {
+  const focusNickname = facts.match_summary.focus_player?.nickname?.trim() ?? '';
+  const focusRuleBlock = focusNickname
+    ? `\n\nFocus Player(쿠폰 사용 요청자): ${focusNickname}\n[개인 맞춤 복기 강제 규칙]\n이 리포트는 '${focusNickname}' 님이 쿠폰을 사용해 확인하는 개인 맞춤 복기다. 선정하는 명장면 3개 중 최소 2개 이상(가능하면 3개 모두)은 반드시 '${focusNickname}' 님이 팟에 적극 참여한 핸드(requester_participated: true)에서 선정하고, 경기 제목·한줄평·해설을 '${focusNickname}' 님 중심 서사로 찰지게 중계하라. 단, 요청자가 경기 전체에서 참여한 핸드가 2개 미만인 예외적인 경우에만 요청자 참여 핸드를 전부 포함하고 남는 자리를 테이블 최고 명장면으로 채워라.`
+    : '';
+
+  return `아래 경기 팩트 JSON을 바탕으로 실제 캐스터가 소리 내어 중계하는 한국어 예능 심판 해설 JSON을 작성해 줘.${focusRuleBlock}\n\n${JSON.stringify(
+    buildGeminiPromptPayload(facts),
+  )}`;
+}
+
+/**
  * Validates parsed Gemini JSON strictly against the required schema and 1:1 `highlight_id` coverage.
+ * Server post-validation safeguard (Step 4-6):
+ *   - Guarantees Base 3 highlights cover >= 2 requester-participated highlights whenever
+ *     `facts.highlights` contains >= 2 requester-participated slots; if Gemini omitted a
+ *     requester slot (prompt ignored), repairs that slot deterministically from the
+ *     highest-scoring requester highlight rather than silently serving < 2 requester scenes.
  */
 export function validateAndNormalizeAiJson(
   raw: unknown,
@@ -221,16 +245,43 @@ export function validateAndNormalizeAiJson(
     }
   }
 
+  // Server post-validation: repair any requester highlight dropped by Gemini instead of allowing < 2
+  const focusNickname = facts.match_summary.focus_player?.nickname ?? null;
+  const base3Facts = facts.highlights.slice(0, 3);
+  const expectedBase3RequesterCount = base3Facts.filter((f) => f.requester_participated).length;
+  const matchedBase3RequesterCount = base3Facts.filter(
+    (f) => f.requester_participated && byId.has(f.highlight_id),
+  ).length;
+
+  let fallbackById: Map<string, GodEyeAiHighlight> | null = null;
+  if (
+    focusNickname &&
+    expectedBase3RequesterCount >= 2 &&
+    matchedBase3RequesterCount < 2 &&
+    byId.size > 0
+  ) {
+    const fb = buildRuleBasedFallbackAiJson(facts, 'UNAVAILABLE');
+    fallbackById = new Map(fb.highlights.map((item) => [item.highlight_id, item]));
+  }
+
   const orderedHighlights: GodEyeAiHighlight[] = [];
   for (const fact of facts.highlights) {
     const matched = byId.get(fact.highlight_id);
-    if (!matched) {
-      throw new GeminiCommentaryError(
-        `AI_JSON_MISSING_HIGHLIGHT_${fact.highlight_id}`,
-        'UNAVAILABLE',
-      );
+    if (matched) {
+      orderedHighlights.push(matched);
+      continue;
     }
-    orderedHighlights.push(matched);
+    if (fallbackById && fact.requester_participated) {
+      const repaired = fallbackById.get(fact.highlight_id);
+      if (repaired) {
+        orderedHighlights.push(repaired);
+        continue;
+      }
+    }
+    throw new GeminiCommentaryError(
+      `AI_JSON_MISSING_HIGHLIGHT_${fact.highlight_id}`,
+      'UNAVAILABLE',
+    );
   }
 
   return {
@@ -283,9 +334,7 @@ export async function generateGeminiGodEyeCommentary(
         role: 'user',
         parts: [
           {
-            text: `아래 경기 팩트 JSON을 바탕으로 실제 캐스터가 소리 내어 중계하는 한국어 예능 심판 해설 JSON을 작성해 줘.\n\n${JSON.stringify(
-              buildGeminiPromptPayload(facts),
-            )}`,
+            text: buildGeminiUserPromptText(facts),
           },
         ],
       },

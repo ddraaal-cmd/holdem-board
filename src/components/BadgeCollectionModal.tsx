@@ -108,6 +108,10 @@ export function BadgeCollectionModal({
     filter === 'all' ? OFFICIAL_BADGES : OFFICIAL_BADGES.filter((b) => b.rarity === filter);
 
   const handleToggleEquip = async (badgeId: string) => {
+    if (!myProfile) {
+      setFeedbackError('닉네임을 설정하고 공식 랭크전을 플레이하면 훈장을 장착할 수 있습니다.');
+      return;
+    }
     setFeedbackError(null);
     setBusyBadgeId(badgeId);
     try {

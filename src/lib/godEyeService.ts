@@ -187,11 +187,34 @@ export const INSUFFICIENT_HANDS_LABEL = '3핸드 이상 진행한 경기부터 �
 
 export const CARD_PEEL_REVEAL_THRESHOLD_PCT = 55;
 
+function mapGodEyeRpcErrorKo(message?: string): string {
+  const normalized = (message ?? '').toLowerCase();
+  if (
+    normalized.includes('permission denied') ||
+    normalized.includes('42501') ||
+    normalized.includes('auth_required')
+  ) {
+    return '닉네임을 설정하고 한 판 플레이하면 최근 전적이 기록됩니다.';
+  }
+  return message || '최근 전적을 불러오지 못했습니다.';
+}
+
 export async function fetchMyGodEyeQuota(): Promise<GodEyeQuota> {
   const client = requireClient();
+  const { data: sessionData } = await client.auth.getSession();
+  if (!sessionData.session?.user?.id) {
+    return {
+      daily_free_limit: 2,
+      daily_free_used: 0,
+      daily_free_remaining: 2,
+      stored_tickets: 0,
+      next_reset_at: '',
+    };
+  }
+
   const { data, error } = await client.rpc('get_my_god_eye_quota');
   if (error) {
-    throw new Error(error.message || '신의 시선 이용 횟수를 불러오지 못했습니다.');
+    throw new Error(mapGodEyeRpcErrorKo(error.message));
   }
 
   const raw = (data ?? {}) as Partial<GodEyeQuota>;
@@ -211,12 +234,17 @@ export async function fetchMyGodEyeQuota(): Promise<GodEyeQuota> {
 
 export async function fetchMyRecentMatches(limit = 10): Promise<RecentMatchSummary[]> {
   const client = requireClient();
+  const { data: sessionData } = await client.auth.getSession();
+  if (!sessionData.session?.user?.id) {
+    return [];
+  }
+
   const safeLimit = Math.max(1, Math.min(10, Math.floor(limit)));
   const { data, error } = await client.rpc('get_my_recent_matches', {
     p_limit: safeLimit,
   });
   if (error) {
-    throw new Error(error.message || '최근 전적을 불러오지 못했습니다.');
+    throw new Error(mapGodEyeRpcErrorKo(error.message));
   }
 
   if (!Array.isArray(data)) return [];

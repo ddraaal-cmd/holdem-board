@@ -28,7 +28,7 @@ const AUDIO_ZOMBIE_LOCK_MS = 45_000;
 const AUDIO_SIGNED_URL_EXPIRES_SEC = 3600;
 const MAX_FREE_RETRIES = 3;
 const REPORT_BASE_SELECT_COLUMNS =
-  'room_id, status, facts_json, ai_json, model_used, retry_count, started_at, completed_at, updated_at';
+  'room_id, user_id, status, facts_json, ai_json, model_used, retry_count, started_at, completed_at, updated_at';
 const REPORT_SELECT_COLUMNS = `${REPORT_BASE_SELECT_COLUMNS}, audio_status, audio_paths`;
 
 type AnalyzeMode = 'open' | 'poll' | 'retry';
@@ -158,6 +158,7 @@ function scheduleBackground(task: Promise<unknown>): void {
 async function runAiCommentary(
   adminClient: SupabaseClient,
   roomId: string,
+  userId: string,
   factsJson: GodEyeFactsJson,
   expectedStartedAt: string | null,
 ): Promise<void> {
@@ -192,6 +193,7 @@ async function runAiCommentary(
         .from('match_god_eye_reports')
         .update(payload)
         .eq('room_id', roomId)
+        .eq('user_id', userId)
         .eq('status', 'generating');
       if (expectedStartedAt) {
         q = q.eq('started_at', expectedStartedAt);
@@ -213,6 +215,7 @@ async function runAiCommentary(
     if (readyErr) {
       console.error('[analyze-god-eye] SAVE_READY_ERROR:', {
         roomId,
+        userId,
         code: readyErr.code,
         message: readyErr.message,
       });
@@ -222,10 +225,11 @@ async function runAiCommentary(
     if (savedRow && ttsEnabled && !audioSchemaMissing) {
       try {
         await synthesizeAndCacheReportAudio(adminClient, roomId, aiJson, {
+          requesterUserId: userId,
           requireGeneratingStatus: true,
         });
       } catch (ttsErr) {
-        console.error('[analyze-god-eye] READY_TTS_ISOLATED_ERROR:', { roomId, ttsErr });
+        console.error('[analyze-god-eye] READY_TTS_ISOLATED_ERROR:', { roomId, userId, ttsErr });
       }
     }
   } catch (err) {
@@ -238,6 +242,7 @@ async function runAiCommentary(
 
     console.error('[analyze-god-eye] GEMINI_FAILED_FALLBACK:', {
       roomId,
+      userId,
       model,
       fallbackReason,
       message: err instanceof Error ? err.message : String(err),
@@ -263,6 +268,7 @@ async function runAiCommentary(
           .from('match_god_eye_reports')
           .update(payload)
           .eq('room_id', roomId)
+          .eq('user_id', userId)
           .eq('status', 'generating');
         if (expectedStartedAt) {
           q = q.eq('started_at', expectedStartedAt);
@@ -284,6 +290,7 @@ async function runAiCommentary(
       if (fbErr) {
         console.error('[analyze-god-eye] SAVE_FALLBACK_ERROR:', {
           roomId,
+          userId,
           code: fbErr.code,
           message: fbErr.message,
         });
@@ -293,15 +300,17 @@ async function runAiCommentary(
       if (savedFallbackRow && ttsEnabled && !audioSchemaMissing) {
         try {
           await synthesizeAndCacheReportAudio(adminClient, roomId, fallbackJson, {
+            requesterUserId: userId,
             requireGeneratingStatus: true,
           });
         } catch (ttsErr) {
-          console.error('[analyze-god-eye] FALLBACK_TTS_ISOLATED_ERROR:', { roomId, ttsErr });
+          console.error('[analyze-god-eye] FALLBACK_TTS_ISOLATED_ERROR:', { roomId, userId, ttsErr });
         }
       }
     } catch (innerErr) {
       console.error('[analyze-god-eye] FALLBACK_UNEXPECTED_ERROR:', {
         roomId,
+        userId,
         err: innerErr,
       });
     }
@@ -315,6 +324,7 @@ async function runAiCommentary(
 async function tryRecoverZombieLock(
   adminClient: SupabaseClient,
   roomId: string,
+  userId: string,
   currentStartedAt: string | null,
 ): Promise<HydratedReportRow | null> {
   if (!isZombieLockExpired(currentStartedAt)) return null;
@@ -330,6 +340,7 @@ async function tryRecoverZombieLock(
         updated_at: nowIso,
       })
       .eq('room_id', roomId)
+      .eq('user_id', userId)
       .eq('status', 'generating');
 
     const guarded = currentStartedAt
@@ -348,6 +359,7 @@ async function tryRecoverZombieLock(
     if (fallbackRes.error) {
       console.error('[analyze-god-eye] ZOMBIE_RECOVERY_ERROR:', {
         roomId,
+        userId,
         code: fallbackRes.error.code,
         message: fallbackRes.error.message,
       });
@@ -359,6 +371,7 @@ async function tryRecoverZombieLock(
   if (error) {
     console.error('[analyze-god-eye] ZOMBIE_RECOVERY_ERROR:', {
       roomId,
+      userId,
       code: error.code,
       message: error.message,
     });
@@ -371,11 +384,13 @@ async function tryRecoverZombieLock(
 async function fetchReportRow(
   adminClient: SupabaseClient,
   roomId: string,
+  userId: string,
 ): Promise<HydratedReportRow | null> {
   const { data, error } = await adminClient
     .from('match_god_eye_reports')
     .select(REPORT_SELECT_COLUMNS)
     .eq('room_id', roomId)
+    .eq('user_id', userId)
     .limit(1)
     .maybeSingle();
 
@@ -387,6 +402,7 @@ async function fetchReportRow(
       .from('match_god_eye_reports')
       .select(REPORT_BASE_SELECT_COLUMNS)
       .eq('room_id', roomId)
+      .eq('user_id', userId)
       .limit(1)
       .maybeSingle();
 
@@ -411,6 +427,7 @@ async function fetchReportRow(
 async function maybeBackfillLegacyAudio(
   adminClient: SupabaseClient,
   report: HydratedReportRow,
+  userId: string,
 ): Promise<HydratedReportRow> {
   if (report._audioSchemaMissing) {
     return { ...report, audio_status: 'unavailable', audio_paths: null };
@@ -432,6 +449,7 @@ async function maybeBackfillLegacyAudio(
           .from('match_god_eye_reports')
           .update({ audio_status: 'unavailable', updated_at: nowIso })
           .eq('room_id', report.room_id)
+          .eq('user_id', userId)
           .eq('audio_status', 'generating')
           .select(REPORT_SELECT_COLUMNS)
           .maybeSingle();
@@ -455,6 +473,7 @@ async function maybeBackfillLegacyAudio(
         .from('match_god_eye_reports')
         .update({ audio_status: 'unavailable', updated_at: nowIso })
         .eq('room_id', report.room_id)
+        .eq('user_id', userId)
         .eq('audio_status', 'pending')
         .select(REPORT_SELECT_COLUMNS)
         .maybeSingle();
@@ -471,6 +490,7 @@ async function maybeBackfillLegacyAudio(
       .from('match_god_eye_reports')
       .update({ audio_status: 'generating', updated_at: nowIso })
       .eq('room_id', report.room_id)
+      .eq('user_id', userId)
       .eq('audio_status', 'pending')
       .select(REPORT_SELECT_COLUMNS)
       .maybeSingle();
@@ -478,6 +498,7 @@ async function maybeBackfillLegacyAudio(
     if (claimErr) {
       console.error('[analyze-god-eye] AUDIO_BACKFILL_CLAIM_ERROR:', {
         roomId: report.room_id,
+        userId,
         code: claimErr.code,
         message: claimErr.message,
       });
@@ -492,6 +513,7 @@ async function maybeBackfillLegacyAudio(
       if (updatedRow.ai_json) {
         scheduleBackground(
           synthesizeAndCacheReportAudio(adminClient, updatedRow.room_id, updatedRow.ai_json, {
+            requesterUserId: userId,
             requireGeneratingStatus: true,
           }),
         );
@@ -499,11 +521,12 @@ async function maybeBackfillLegacyAudio(
       return updatedRow;
     }
 
-    const latest = await fetchReportRow(adminClient, report.room_id);
+    const latest = await fetchReportRow(adminClient, report.room_id, userId);
     return latest ?? { ...report, audio_status: 'unavailable' };
   } catch (err) {
     console.error('[analyze-god-eye] AUDIO_BACKFILL_ISOLATED_ERROR:', {
       roomId: report.room_id,
+      userId,
       message: err instanceof Error ? err.message : String(err),
     });
     return { ...report, audio_status: 'unavailable', audio_paths: null };
@@ -712,7 +735,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     });
 
     // ========================================================================
-    // MODE B: `poll` (Zero-Trust unlock check -> status poll + 45s zombie recovery)
+    // MODE B: `poll` (Zero-Trust unlock check -> per-user status poll + 45s zombie recovery)
     // ========================================================================
     if (mode === 'poll') {
       const unlocked = await hasUserUnlockedReport(adminClient, roomId, user.id);
@@ -720,22 +743,27 @@ Deno.serve(async (req: Request): Promise<Response> => {
         return jsonResponse({ ok: false, error: 'FORBIDDEN' }, 403);
       }
 
-      const report = await fetchReportRow(adminClient, roomId);
+      const report = await fetchReportRow(adminClient, roomId, user.id);
       if (!report) {
         return jsonResponse({ ok: false, error: 'REPORT_NOT_FOUND' }, 404);
       }
 
       if (report.status === 'generating' && isZombieLockExpired(report.started_at)) {
-        const recovered = await tryRecoverZombieLock(adminClient, roomId, report.started_at);
+        const recovered = await tryRecoverZombieLock(
+          adminClient,
+          roomId,
+          user.id,
+          report.started_at,
+        );
         if (recovered) {
           scheduleBackground(
-            runAiCommentary(adminClient, roomId, recovered.facts_json, recovered.started_at),
+            runAiCommentary(adminClient, roomId, user.id, recovered.facts_json, recovered.started_at),
           );
           return jsonResponse(await formatReportPayload(adminClient, recovered), 200);
         }
       }
 
-      const hydratedReport = await maybeBackfillLegacyAudio(adminClient, report);
+      const hydratedReport = await maybeBackfillLegacyAudio(adminClient, report, user.id);
       return jsonResponse(await formatReportPayload(adminClient, hydratedReport), 200);
     }
 
@@ -748,13 +776,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
         return jsonResponse({ ok: false, error: 'FORBIDDEN' }, 403);
       }
 
-      const report = await fetchReportRow(adminClient, roomId);
+      const report = await fetchReportRow(adminClient, roomId, user.id);
       if (!report) {
         return jsonResponse({ ok: false, error: 'REPORT_NOT_FOUND' }, 404);
       }
 
       if (report.status === 'ready') {
-        const hydrated = await maybeBackfillLegacyAudio(adminClient, report);
+        const hydrated = await maybeBackfillLegacyAudio(adminClient, report, user.id);
         return jsonResponse(await formatReportPayload(adminClient, hydrated), 200);
       }
 
@@ -793,6 +821,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             .from('match_god_eye_reports')
             .update(payload)
             .eq('room_id', roomId)
+            .eq('user_id', user.id)
             .eq('status', report.status)
             .eq('retry_count', curRetryCount)
             .lt('retry_count', MAX_FREE_RETRIES);
@@ -823,6 +852,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         if (lockErr) {
           console.error('[analyze-god-eye] RETRY_LOCK_ERROR:', {
             roomId,
+            userId: user.id,
             code: lockErr.code,
             message: lockErr.message,
           });
@@ -835,13 +865,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
             retrySchemaMissing,
           )!;
           scheduleBackground(
-            runAiCommentary(adminClient, roomId, updated.facts_json, updated.started_at),
+            runAiCommentary(adminClient, roomId, user.id, updated.facts_json, updated.started_at),
           );
           return jsonResponse(await formatReportPayload(adminClient, updated), 200);
         }
 
         // Another concurrent request won the CAS lock -> re-read & return without duplicate Gemini call
-        const latest = await fetchReportRow(adminClient, roomId);
+        const latest = await fetchReportRow(adminClient, roomId, user.id);
         if (latest) {
           return jsonResponse(await formatReportPayload(adminClient, latest), 200);
         }
@@ -852,7 +882,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     // ========================================================================
-    // MODE A: `open` (Atomic quota/unlock -> cached OR 0.3s facts + bg AI)
+    // MODE A: `open` (Atomic quota/unlock -> per-user cached OR 0.3s facts + bg AI)
     // ========================================================================
     const { data: accessData, error: accessErr } = await adminClient.rpc(
       'consume_god_eye_access',
@@ -877,11 +907,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse(access, mapConsumeErrorStatus(access.error));
     }
 
-    // Check shared per-room report cache first
-    const existingReport = await fetchReportRow(adminClient, roomId);
+    // Check per-requester `(room_id, user_id)` report cache first (zero duplicate billing!)
+    const existingReport = await fetchReportRow(adminClient, roomId, user.id);
     if (existingReport) {
       if (existingReport.status === 'ready') {
-        const hydrated = await maybeBackfillLegacyAudio(adminClient, existingReport);
+        const hydrated = await maybeBackfillLegacyAudio(adminClient, existingReport, user.id);
         return jsonResponse(await formatReportPayload(adminClient, hydrated, access), 200);
       }
 
@@ -890,11 +920,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
           const recovered = await tryRecoverZombieLock(
             adminClient,
             roomId,
+            user.id,
             existingReport.started_at,
           );
           if (recovered) {
             scheduleBackground(
-              runAiCommentary(adminClient, roomId, recovered.facts_json, recovered.started_at),
+              runAiCommentary(adminClient, roomId, user.id, recovered.facts_json, recovered.started_at),
             );
             return jsonResponse(await formatReportPayload(adminClient, recovered, access), 200);
           }
@@ -903,11 +934,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
 
       // `status === 'fallback'`
-      const hydratedFallback = await maybeBackfillLegacyAudio(adminClient, existingReport);
+      const hydratedFallback = await maybeBackfillLegacyAudio(adminClient, existingReport, user.id);
       return jsonResponse(await formatReportPayload(adminClient, hydratedFallback, access), 200);
     }
 
-    // First-ever generation for this room: build deterministic `facts_json` synchronously (< 0.3s)
+    // First-ever personalized generation for `(room_id, user_id)`: build deterministic `facts_json` (< 0.3s)
     let factsJson: GodEyeFactsJson;
     try {
       const [roomRes, playersRes, handLogsRes] = await Promise.all([
@@ -919,7 +950,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           .maybeSingle(),
         adminClient
           .from('players')
-          .select('seat_index, nickname, is_bot, finish_rank, lp_delta')
+          .select('user_id, seat_index, nickname, is_bot, finish_rank, lp_delta')
           .eq('room_id', roomId)
           .order('seat_index', { ascending: true }),
         adminClient
@@ -941,11 +972,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
         throw new Error('HAND_LOGS_FETCH_FAILED');
       }
 
+      const standingPlayers = playersRes.data as RoomPlayerStandingInput[];
+      const requesterPlayer =
+        standingPlayers.find((p) => !p.is_bot && p.user_id === user.id) ?? null;
+
       factsJson = buildGodEyeFactsJson({
         roomId,
         matchType: roomRes.data.is_ranked ? 'ranked' : 'friendly',
         handLogs: handLogsRes.data as MatchHandLogDbRow[],
-        players: playersRes.data as RoomPlayerStandingInput[],
+        players: standingPlayers,
+        requesterUserId: user.id,
+        requesterSeat: requesterPlayer?.seat_index ?? null,
+        requesterNickname: requesterPlayer?.nickname ?? null,
       });
     } catch (factsErr) {
       const errCode =
@@ -965,11 +1003,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
       );
     }
 
-    // Atomic room lock via `ON CONFLICT (room_id) DO NOTHING` (`ignoreDuplicates: true`)
+    // Atomic per-user lock via `ON CONFLICT (room_id, user_id) DO NOTHING` (`ignoreDuplicates: true`)
     const nowIso = new Date().toISOString();
     const runInitialUpsert = async (includeAudioCols: boolean) => {
       const payload: Record<string, unknown> = {
         room_id: roomId,
+        user_id: user.id,
         status: 'generating',
         facts_json: factsJson,
         ai_json: null,
@@ -986,7 +1025,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return await adminClient
         .from('match_god_eye_reports')
         .upsert(payload, {
-          onConflict: 'room_id',
+          onConflict: 'room_id,user_id',
           ignoreDuplicates: true,
         })
         .select(includeAudioCols ? REPORT_SELECT_COLUMNS : REPORT_BASE_SELECT_COLUMNS);
@@ -1007,6 +1046,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (insertErr) {
       console.error('[analyze-god-eye] REPORT_INSERT_ERROR:', {
         roomId,
+        userId: user.id,
         code: insertErr.code,
         message: insertErr.message,
       });
@@ -1021,15 +1061,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
         insertSchemaMissing,
       )!;
       scheduleBackground(
-        runAiCommentary(adminClient, roomId, created.facts_json, created.started_at),
+        runAiCommentary(adminClient, roomId, user.id, created.facts_json, created.started_at),
       );
       return jsonResponse(await formatReportPayload(adminClient, created, access), 200);
     }
 
-    // Concurrent request created the report row first -> re-read & return cleanly (0 duplicate Gemini calls!)
-    const racedReport = await fetchReportRow(adminClient, roomId);
+    // Concurrent request created this user's report row first -> re-read & return cleanly (0 duplicate Gemini calls!)
+    const racedReport = await fetchReportRow(adminClient, roomId, user.id);
     if (racedReport) {
-      const hydrated = await maybeBackfillLegacyAudio(adminClient, racedReport);
+      const hydrated = await maybeBackfillLegacyAudio(adminClient, racedReport, user.id);
       return jsonResponse(await formatReportPayload(adminClient, hydrated, access), 200);
     }
 

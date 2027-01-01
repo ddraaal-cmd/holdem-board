@@ -224,11 +224,18 @@ function pickKeyActions(
   }));
 }
 
+interface RequesterContext {
+  userId: string | null;
+  seat: number | null;
+  nickname: string | null;
+}
+
 interface ScoredCandidate {
   handNo: number;
   category: GodEyeCategoryCode;
   baseScore: number;
   potInBb: number;
+  requesterParticipated: boolean;
   hasIceHeartSnipe: boolean;
   allInSeatCount: number;
   bustedCount: number;
@@ -265,7 +272,86 @@ function qualifiesForBonusHighlight(
   return false;
 }
 
-function scoreSingleHand(row: MatchHandLogDbRow): ScoredCandidate | null {
+function evaluateRequesterEngagement(
+  row: MatchHandLogDbRow,
+  requester: RequesterContext | null,
+  winnerSeatSet: ReadonlySet<number>,
+  allInSeats: ReadonlySet<number>,
+  snipeSeats: readonly number[],
+  bigBlind: number,
+): {
+  requesterPlayer: PlayerSnapshotEntry | null;
+  activelyParticipated: boolean;
+  engagementBonus: number;
+} {
+  if (!requester || (requester.userId === null && requester.seat === null)) {
+    return { requesterPlayer: null, activelyParticipated: false, engagementBonus: 0 };
+  }
+
+  const players = Array.isArray(row.players_snapshot) ? row.players_snapshot : [];
+  const actions = Array.isArray(row.actions_timeline) ? row.actions_timeline : [];
+
+  const reqPlayer =
+    players.find(
+      (p) =>
+        (!p.is_bot && requester.userId !== null && p.user_id === requester.userId) ||
+        (requester.seat !== null && p.seat === requester.seat),
+    ) ?? null;
+
+  if (!reqPlayer) {
+    return { requesterPlayer: null, activelyParticipated: false, engagementBonus: 0 };
+  }
+
+  const reachedShowdown = Boolean(row.is_showdown && reqPlayer.folded_street === null);
+  const wonPot = Boolean(reqPlayer.is_winner || winnerSeatSet.has(reqPlayer.seat));
+  const wentAllIn =
+    allInSeats.has(reqPlayer.seat) ||
+    (reqPlayer.starting_chips > 0 && reqPlayer.ending_chips === 0);
+  const snipedIceHeart = snipeSeats.includes(reqPlayer.seat);
+  const foldedPostflop =
+    reqPlayer.folded_street !== null && reqPlayer.folded_street !== 'preflop';
+  const voluntaryActions = actions.filter(
+    (a) =>
+      a.seat === reqPlayer.seat &&
+      (a.action === 'bet' || a.action === 'raise' || a.action === 'call' || a.action === 'all_in' || a.is_all_in),
+  );
+  const hadVoluntaryAction = voluntaryActions.length > 0;
+  const chipSwing = Math.abs(Number(reqPlayer.chip_delta) || 0);
+  const hadMeaningfulChipSwing = chipSwing > bigBlind;
+
+  const activelyParticipated =
+    reachedShowdown ||
+    wonPot ||
+    wentAllIn ||
+    snipedIceHeart ||
+    foldedPostflop ||
+    hadVoluntaryAction ||
+    hadMeaningfulChipSwing;
+
+  if (!activelyParticipated) {
+    return { requesterPlayer: reqPlayer, activelyParticipated: false, engagementBonus: 0 };
+  }
+
+  let engagementBonus = 34;
+  if (reachedShowdown) engagementBonus += 10;
+  if (wentAllIn) engagementBonus += 10;
+  if (wonPot || chipSwing >= bigBlind * 8) engagementBonus += 8;
+  if (snipedIceHeart || foldedPostflop) engagementBonus += 6;
+  if (voluntaryActions.some((a) => a.action === 'bet' || a.action === 'raise' || a.is_all_in)) {
+    engagementBonus += 4;
+  }
+
+  return {
+    requesterPlayer: reqPlayer,
+    activelyParticipated: true,
+    engagementBonus,
+  };
+}
+
+function scoreSingleHand(
+  row: MatchHandLogDbRow,
+  requester: RequesterContext | null = null,
+): ScoredCandidate | null {
   const players = Array.isArray(row.players_snapshot) ? row.players_snapshot : [];
   if (players.length < 2) return null;
 
@@ -371,11 +457,22 @@ function scoreSingleHand(row: MatchHandLogDbRow): ScoredCandidate | null {
       (isRiverReversal && maxLoserRank >= 2 && maxWinnerRank >= 2) ||
       (maxLoserRank >= 2 && potInBb >= 25));
 
+  // Evaluate requester-specific engagement (applies identically to solo & multiplayer)
+  const requesterEval = evaluateRequesterEngagement(
+    row,
+    requester,
+    winnerSeatSet,
+    allInSeats,
+    snipeSeats,
+    bigBlind,
+  );
+
   // Score each category candidate cleanly and pick the highest-signal primary category
   const potBase = Math.min(42, potInBb * 1.35);
   const humanBoost = row.has_human_participation ? 26 : 0;
   const featuredHumanBoost =
     !primaryWinner.is_bot || (primaryVillain !== null && !primaryVillain.is_bot) ? 6 : 0;
+  const requesterBoost = requesterEval.engagementBonus;
 
   const categoryScores: Array<{ code: GodEyeCategoryCode; score: number }> = [
     { code: 'BIG_POT', score: potBase + (row.is_showdown ? 8 : 2) },
@@ -436,7 +533,8 @@ function scoreSingleHand(row: MatchHandLogDbRow): ScoredCandidate | null {
 
   categoryScores.sort((a, b) => b.score - a.score);
   const topCat = categoryScores[0];
-  const dramaScore = Math.round((topCat.score + humanBoost + featuredHumanBoost) * 10) / 10;
+  const dramaScore =
+    Math.round((topCat.score + humanBoost + featuredHumanBoost + requesterBoost) * 10) / 10;
 
   // Choose hero: for ICE_HEART_SNIPE prefer sniper; for HERO_FOLD prefer winner or hero-folder clearly
   let heroPlayer = primaryWinner;
@@ -489,6 +587,22 @@ function scoreSingleHand(row: MatchHandLogDbRow): ScoredCandidate | null {
     pushPeelTarget(villainPlayer, row.is_showdown ? '맞대결 상대' : '폴드한 상대');
   }
 
+  // If the requester actively participated in this hand, ensure they are spotlighted in peel_targets
+  if (
+    requesterEval.activelyParticipated &&
+    requesterEval.requesterPlayer &&
+    !addedPeelSeats.has(requesterEval.requesterPlayer.seat) &&
+    requesterEval.requesterPlayer.hole_cards.length === 2
+  ) {
+    if (!villainPlayer && requesterEval.requesterPlayer.seat !== heroPlayer.seat) {
+      villainPlayer = requesterEval.requesterPlayer;
+    }
+    pushPeelTarget(
+      requesterEval.requesterPlayer,
+      requesterEval.requesterPlayer.folded_street ? '승부에 참여했던 나' : '승부에 맞선 나',
+    );
+  }
+
   // Include a 3rd peel target if multiway showdown or busted 3rd seat had cards
   if (peelTargets.length < 3) {
     const extra = (row.is_showdown ? showdownPlayers : bustedPlayers).find(
@@ -506,12 +620,14 @@ function scoreSingleHand(row: MatchHandLogDbRow): ScoredCandidate | null {
     category: topCat.code,
     baseScore: dramaScore,
     potInBb,
+    requesterParticipated: requesterEval.activelyParticipated,
     hasIceHeartSnipe: isIceHeartSnipe,
     allInSeatCount: allInSeats.size,
     bustedCount: bustedPlayers.length,
     isFullHouseOrBetter,
     isMajorCooler,
     factWithoutId: {
+      requester_participated: requesterEval.activelyParticipated,
       hand_no: row.hand_no,
       category_code: topCat.code,
       drama_score: dramaScore,
@@ -556,15 +672,78 @@ export interface BuildGodEyeFactsInput {
   matchType: 'ranked' | 'friendly';
   handLogs: readonly MatchHandLogDbRow[];
   players: readonly RoomPlayerStandingInput[];
+  /** Authenticated coupon requester's user_id (guarantees >= 2 requester highlights in solo & multiplayer). */
+  requesterUserId?: string | null;
+  /** Optional explicit seat index fallback for requester matching. */
+  requesterSeat?: number | null;
+  /** Optional explicit nickname fallback for requester matching. */
+  requesterNickname?: string | null;
+}
+
+export const MIN_REQUESTER_HIGHLIGHTS_IN_BASE_3 = 2;
+
+function resolveRequesterContext(input: BuildGodEyeFactsInput): RequesterContext | null {
+  const { players, requesterUserId, requesterSeat, requesterNickname } = input;
+  const humans = players.filter((p) => !p.is_bot);
+
+  if (requesterUserId) {
+    const matchedByUid = humans.find((p) => p.user_id === requesterUserId);
+    if (matchedByUid) {
+      return {
+        userId: requesterUserId,
+        seat: matchedByUid.seat_index,
+        nickname: normalizeTelemetryNickname(matchedByUid.nickname),
+      };
+    }
+  }
+
+  if (typeof requesterSeat === 'number') {
+    const matchedBySeat = players.find((p) => p.seat_index === requesterSeat);
+    if (matchedBySeat) {
+      return {
+        userId: matchedBySeat.user_id ?? requesterUserId ?? null,
+        seat: matchedBySeat.seat_index,
+        nickname: normalizeTelemetryNickname(matchedBySeat.nickname),
+      };
+    }
+  }
+
+  if (requesterNickname) {
+    const targetNorm = normalizeTelemetryNickname(requesterNickname);
+    const matchedByNick = humans.find(
+      (p) => normalizeTelemetryNickname(p.nickname) === targetNorm,
+    );
+    if (matchedByNick) {
+      return {
+        userId: matchedByNick.user_id ?? requesterUserId ?? null,
+        seat: matchedByNick.seat_index,
+        nickname: normalizeTelemetryNickname(matchedByNick.nickname),
+      };
+    }
+  }
+
+  // Solo match fallback when caller didn't specify requesterUserId explicitly
+  if (humans.length === 1) {
+    return {
+      userId: humans[0].user_id ?? requesterUserId ?? null,
+      seat: humans[0].seat_index,
+      nickname: normalizeTelemetryNickname(humans[0].nickname),
+    };
+  }
+
+  return null;
 }
 
 /**
- * Pure deterministic highlight scoring engine (Step 4-2).
- * Filters out BB walks, scores every valid hand, selects top 3~4 highlights with
- * category diversity balancing, and returns the exact `facts_json` payload.
+ * Pure deterministic highlight scoring engine (Step 4-2 / Step 4-4 / Step 4-6).
+ * Filters out BB walks, scores every valid hand with strong requester priority,
+ * guarantees >= 2 highlights where the coupon requester actively participated in
+ * Base 3 (across both solo & multiplayer whenever >= 2 requester-active hands exist),
+ * and returns the exact `facts_json` payload.
  */
 export function buildGodEyeFactsJson(input: BuildGodEyeFactsInput): GodEyeFactsJson {
   const { roomId, matchType, handLogs, players } = input;
+  const requesterCtx = resolveRequesterContext(input);
 
   const validLogs = handLogs.filter((row) => !row.is_bb_walk);
   if (validLogs.length < 3) {
@@ -582,7 +761,7 @@ export function buildGodEyeFactsJson(input: BuildGodEyeFactsInput): GodEyeFactsJ
       biggestPotHandNo = row.hand_no;
     }
 
-    const candidate = scoreSingleHand(row);
+    const candidate = scoreSingleHand(row, requesterCtx);
     if (candidate) {
       scored.push(candidate);
     }
@@ -592,34 +771,89 @@ export function buildGodEyeFactsJson(input: BuildGodEyeFactsInput): GodEyeFactsJ
     throw new Error('INSUFFICIENT_HANDS');
   }
 
+  // Step 4-6: Guarantee >= 2 requester-active highlights in Base 3 (both solo & multiplayer!)
+  const totalRequesterActive = scored.filter((c) => c.requesterParticipated).length;
+  const minRequesterInBase3 = requesterCtx
+    ? Math.min(MIN_REQUESTER_HIGHLIGHTS_IN_BASE_3, totalRequesterActive)
+    : 0;
+
   // Step 4-4: Base 3 (`is_bonus: false`) + Super-Special Bonus 1 (`is_bonus: true`, max 4)
-  // Greedy diversity selection: penalize repeated category codes gently so diverse highlights surface
+  // Greedy diversity selection with hard requester floor enforcement
   const remaining = [...scored];
   const selected: Array<{ candidate: ScoredCandidate; isBonus: boolean }> = [];
   const categoryCount = new Map<GodEyeCategoryCode, number>();
 
-  const sortRemaining = () => {
-    remaining.sort((a, b) => {
-      const penA = (categoryCount.get(a.category) ?? 0) * 14;
-      const penB = (categoryCount.get(b.category) ?? 0) * 14;
-      const effA = a.baseScore - penA;
-      const effB = b.baseScore - penB;
-      if (effB !== effA) return effB - effA;
-      if (b.potInBb !== a.potInBb) return b.potInBb - a.potInBb;
-      return b.handNo - a.handNo;
-    });
+  const compareCandidates = (a: ScoredCandidate, b: ScoredCandidate) => {
+    const penA = (categoryCount.get(a.category) ?? 0) * 14;
+    const penB = (categoryCount.get(b.category) ?? 0) * 14;
+    const effA = a.baseScore - penA;
+    const effB = b.baseScore - penB;
+    if (effB !== effA) return effB - effA;
+    if (b.potInBb !== a.potInBb) return b.potInBb - a.potInBb;
+    return b.handNo - a.handNo;
   };
 
+  let pickedRequesterCount = 0;
+
   while (selected.length < 3 && remaining.length > 0) {
-    sortRemaining();
-    const picked = remaining.shift()!;
+    const slotsLeft = 3 - selected.length;
+    const requesterNeeded = Math.max(0, minRequesterInBase3 - pickedRequesterCount);
+
+    let pool = remaining;
+    if (requesterNeeded >= slotsLeft) {
+      const reqOnly = remaining.filter((c) => c.requesterParticipated);
+      if (reqOnly.length > 0) {
+        pool = reqOnly;
+      }
+    }
+
+    pool.sort(compareCandidates);
+    const picked = pool[0];
+    const removeIdx = remaining.indexOf(picked);
+    if (removeIdx >= 0) {
+      remaining.splice(removeIdx, 1);
+    }
+
     selected.push({ candidate: picked, isBonus: false });
+    if (picked.requesterParticipated) {
+      pickedRequesterCount += 1;
+    }
     categoryCount.set(picked.category, (categoryCount.get(picked.category) ?? 0) + 1);
+  }
+
+  // Hard Post-Verification Safety Net: verify Base 3 strictly meets requester minimum
+  if (minRequesterInBase3 > 0) {
+    let baseReqCount = selected.filter((item) => item.candidate.requesterParticipated).length;
+    while (baseReqCount < minRequesterInBase3) {
+      const unusedReq = remaining
+        .filter((c) => c.requesterParticipated)
+        .sort((a, b) => b.baseScore - a.baseScore || b.potInBb - a.potInBb);
+      if (unusedReq.length === 0) break;
+
+      let worstNonReqIdx = -1;
+      for (let i = 0; i < selected.length; i += 1) {
+        if (selected[i].candidate.requesterParticipated) continue;
+        if (
+          worstNonReqIdx === -1 ||
+          selected[i].candidate.baseScore < selected[worstNonReqIdx].candidate.baseScore
+        ) {
+          worstNonReqIdx = i;
+        }
+      }
+      if (worstNonReqIdx === -1) break;
+
+      const replacement = unusedReq[0];
+      const remIdx = remaining.indexOf(replacement);
+      if (remIdx >= 0) remaining.splice(remIdx, 1);
+      remaining.push(selected[worstNonReqIdx].candidate);
+      selected[worstNonReqIdx] = { candidate: replacement, isBonus: false };
+      baseReqCount += 1;
+    }
   }
 
   // Evaluate 4th candidate strictly against Super-Special Bonus criteria
   if (selected.length === 3 && remaining.length > 0) {
-    sortRemaining();
+    remaining.sort(compareCandidates);
     const fourthCandidate = remaining[0];
     const thirdSelected = selected[2].candidate;
     if (qualifiesForBonusHighlight(fourthCandidate, thirdSelected)) {
@@ -655,6 +889,10 @@ export function buildGodEyeFactsJson(input: BuildGodEyeFactsInput): GodEyeFactsJ
       total_hands: handLogs.length,
       valid_hands: validLogs.length,
       biggest_pot_hand_no: biggestPotHandNo,
+      focus_player:
+        requesterCtx && requesterCtx.seat !== null && requesterCtx.nickname
+          ? { seat: requesterCtx.seat, nickname: requesterCtx.nickname }
+          : null,
       players: sortedStandings,
     },
     highlights,

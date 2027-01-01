@@ -1559,6 +1559,13 @@ export async function fetchRoomPlayerPublicMeta(
 
 function mapRpcError(message?: string): string {
   if (!message) return '요청 처리 중 오류가 발생했습니다.';
+  if (
+    message.toLowerCase().includes('permission denied') ||
+    message.includes('42501') ||
+    message.includes('AUTH_REQUIRED')
+  ) {
+    return '먼저 닉네임을 설정하거나 로그인한 뒤 다시 시도해 주세요.';
+  }
   if (message.includes('ROOM_NOT_FOUND')) return '존재하지 않는 방 코드입니다.';
   if (message.includes('INVALID_ROOM_MODE') || message.includes('RANKED_ROOM_JOIN_FORBIDDEN'))
     return INVALID_ROOM_CODE_MODE_ERROR;

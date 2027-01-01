@@ -1006,10 +1006,13 @@ export function EntryScreen({
       {/* Recent 10 Finished Matches & AI God's Eye Archive Modal */}
       <RecentMatchesModal
         isOpen={isRecentMatchesOpen}
+        hasAuthSession={Boolean(authState.userId)}
+        hasProfileNickname={Boolean(effectiveNickname)}
         fallbackTickets={syncedStoredTickets ?? myProfile?.god_eye_tickets ?? 0}
         serverClockOffsetMs={serverClockOffsetMs}
         myNickname={myProfile?.nickname ?? null}
         onStoredTicketsSynced={setSyncedStoredTickets}
+        onOpenNicknameSetup={handleOpenNicknameModal}
         onClose={() => setIsRecentMatchesOpen(false)}
       />
     </div>

@@ -54,6 +54,8 @@ export interface SynthesizeAndCacheOptions {
   voiceName?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+  /** Requester user_id for per-user Storage path (`{roomId}/{userId}/{highlightId}.mp3`) and DB key. */
+  requesterUserId?: string;
   /** Optional guard: only persist if row still has `audio_status === 'generating'`. */
   requireGeneratingStatus?: boolean;
   /** Override monthly free-tier safety cap for testing (defaults to 1,200). */
@@ -607,8 +609,9 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
   );
 
   // --------------------------------------------------------------------------
-  // Step 7: Remaining poker abbreviations, stray `-`/`~` -> single space,
-  //   whitespace/comma polish, and Step 0 nickname restoration
+  // Step 7: Remaining poker abbreviations, compound hand-rank articulation
+  //   spacing (prevents Leda from slurring `풀하우스` -> `프라우스`),
+  //   stray `-`/`~` -> single space, whitespace polish & Step 0 nickname restore
   // --------------------------------------------------------------------------
   text = text
     .replace(/\s*%/g, ' 퍼센트')
@@ -617,6 +620,12 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
     .replace(/(?<![A-Za-z])MVP(?![A-Za-z])/gi, ' 엠브이피')
     .replace(/(?<![A-Za-z])AI(?![A-Za-z])/gi, ' 에이아이')
     .replace(/(?<![A-Za-z])vs(?![A-Za-z])/gi, ' 대 ')
+    // Compound Korean hand-rank articulation spacing (strictly outside masked Step 0 nicknames)
+    .replace(/(?<![가-힣])로열\s*스트레이트\s*플러시/g, '로열 스트레이트 플러시')
+    .replace(/(?<![가-힣])로열\s*플러시/g, '로열 플러시')
+    .replace(/(?<![가-힣])스트레이트\s*플러시/g, '스트레이트 플러시')
+    .replace(/(?<![가-힣])풀\s*하우스/g, '풀 하우스')
+    .replace(/(?<![가-힣])포\s*카드/g, '포 카드')
     // Remaining hyphens/dashes/tildes -> single space (NEVER "마이너스", NEVER awkward extra comma)
     .replace(/\s*[-–—−~]\s*/g, ' ')
     .replace(/\s*\/\s*/g, ' ');
@@ -763,6 +772,7 @@ export async function synthesizeAndCacheReportAudio(
   const apiKey = (options.apiKey ?? readEnv('GOOGLE_TTS_API_KEY')).trim();
   const voiceName = (options.voiceName ?? readEnv('GOOGLE_TTS_VOICE')) || DEFAULT_TTS_VOICE;
   const requireGenerating = options.requireGeneratingStatus ?? true;
+  const requesterUserId = options.requesterUserId?.trim() || undefined;
 
   const persistAudioState = async (
     audioStatus: GodEyeAudioStatus,
@@ -777,6 +787,10 @@ export async function synthesizeAndCacheReportAudio(
           updated_at: new Date().toISOString(),
         })
         .eq('room_id', roomId);
+
+      if (requesterUserId) {
+        query = query.eq('user_id', requesterUserId);
+      }
 
       if (requireGenerating) {
         query = query.eq('audio_status', 'generating');
@@ -864,7 +878,9 @@ export async function synthesizeAndCacheReportAudio(
           fetchImpl: options.fetchImpl,
         });
 
-        const objectPath = `${roomId}/${highlightId}.mp3`;
+        const objectPath = requesterUserId
+          ? `${roomId}/${requesterUserId}/${highlightId}.mp3`
+          : `${roomId}/${highlightId}.mp3`;
         const { error: uploadErr } = await supabaseAdmin.storage
           .from(TTS_BUCKET_NAME)
           .upload(objectPath, mp3Bytes, {

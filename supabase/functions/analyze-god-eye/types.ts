@@ -39,11 +39,17 @@ export interface MatchHandLogDbRow {
 }
 
 export interface RoomPlayerStandingInput {
+  user_id?: string | null;
   seat_index: number;
   nickname: string;
   is_bot: boolean;
   finish_rank: number | null;
   lp_delta: number | null;
+}
+
+export interface GodEyeFocusPlayer {
+  seat: number;
+  nickname: string;
 }
 
 export interface GodEyeMatchSummaryPlayer {
@@ -60,6 +66,7 @@ export interface GodEyeMatchSummary {
   total_hands: number;
   valid_hands: number;
   biggest_pot_hand_no: number | null;
+  focus_player?: GodEyeFocusPlayer | null;
   players: GodEyeMatchSummaryPlayer[];
 }
 
@@ -105,6 +112,7 @@ export interface GodEyeKeyAction {
 export interface GodEyeHighlightFact {
   highlight_id: string;
   is_bonus: boolean;
+  requester_participated?: boolean;
   hand_no: number;
   category_code: GodEyeCategoryCode;
   drama_score: number;
@@ -158,6 +166,7 @@ export interface ConsumeGodEyeAccessResult {
 
 export interface MatchGodEyeReportRow {
   room_id: string;
+  user_id?: string;
   status: GodEyeReportStatus;
   facts_json: GodEyeFactsJson;
   ai_json: GodEyeAiJson | null;

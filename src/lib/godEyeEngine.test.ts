@@ -10,6 +10,7 @@ import {
   GeminiCommentaryError,
   SYSTEM_INSTRUCTION,
   buildGeminiPromptPayload,
+  buildGeminiUserPromptText,
   buildThinkingConfigForModel,
   generateGeminiGodEyeCommentary,
   validateAndNormalizeAiJson,
@@ -700,5 +701,258 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     expect(SYSTEM_INSTRUCTION).toContain('킹 칠 이 보드');
     expect(SYSTEM_INSTRUCTION).toContain('오십 대 백 블라인드');
     expect(SYSTEM_INSTRUCTION).toContain('일 대 일 대결');
+  });
+
+  it('Step 4-6: guarantees >= 2 requester highlights in BOTH solo and multiplayer, embeds Focus Player hard rule, post-validates Gemini output & isolates per-user audio paths', async () => {
+    const multiStandings: RoomPlayerStandingInput[] = [
+      { user_id: 'u-alice', seat_index: 0, nickname: '앨리스', is_bot: false, finish_rank: 1, lp_delta: 28 },
+      { user_id: 'u-bob', seat_index: 1, nickname: '밥', is_bot: false, finish_rank: 2, lp_delta: 14 },
+      { user_id: null, seat_index: 2, nickname: '샤크봇', is_bot: true, finish_rank: 3, lp_delta: null },
+      { user_id: null, seat_index: 3, nickname: '루키봇', is_bot: true, finish_rank: 4, lp_delta: null },
+    ];
+
+    const makeBotMonsterHand = (handNo: number, potSize: number): MatchHandLogDbRow => ({
+      room_id: ROOM_ID,
+      hand_no: handNo,
+      is_bb_walk: false,
+      is_showdown: true,
+      has_human_participation: false,
+      pot_size: potSize,
+      small_blind: 10,
+      big_blind: 20,
+      board_cards: ['Kh', 'Kd', '9s', '2c', 'Ah'],
+      winners: [{ seat: 2, user_id: null, nickname: '샤크봇', is_bot: true, amount_won: potSize, uncalled_refund: 0, total_return: potSize }],
+      ice_heart_snipe_seats: [],
+      players_snapshot: [
+        { seat: 0, user_id: 'u-alice', nickname: '앨리스', is_bot: false, table_pos: 'UTG', starting_chips: 1000, ending_chips: 1000, chip_delta: 0, hole_cards: ['7c', '3d'], folded_street: 'preflop', final_hand_rank: null, final_hand_name: null, is_winner: false },
+        { seat: 1, user_id: 'u-bob', nickname: '밥', is_bot: false, table_pos: 'CO', starting_chips: 1000, ending_chips: 1000, chip_delta: 0, hole_cards: ['8c', '4d'], folded_street: 'preflop', final_hand_rank: null, final_hand_name: null, is_winner: false },
+        { seat: 2, user_id: null, nickname: '샤크봇', is_bot: true, table_pos: 'BTN', starting_chips: 1200, ending_chips: 1200 + potSize / 2, chip_delta: potSize / 2, hole_cards: ['As', 'Ac'], folded_street: null, final_hand_rank: 6, final_hand_name: '풀하우스 (A)', is_winner: true },
+        { seat: 3, user_id: null, nickname: '루키봇', is_bot: true, table_pos: 'BB', starting_chips: 1200, ending_chips: 1200 - potSize / 2, chip_delta: -potSize / 2, hole_cards: ['Ks', '9c'], folded_street: null, final_hand_rank: 6, final_hand_name: '풀하우스 (K)', is_winner: false },
+      ],
+      actions_timeline: [
+        { street: 'preflop', seat: 0, action: 'fold', amount: 0, pot_before: 30, pot_ratio_pct: 0, is_all_in: false },
+        { street: 'preflop', seat: 1, action: 'fold', amount: 0, pot_before: 30, pot_ratio_pct: 0, is_all_in: false },
+        { street: 'river', seat: 2, action: 'all_in', amount: potSize / 2, pot_before: potSize / 2, pot_ratio_pct: 100, is_all_in: true },
+        { street: 'river', seat: 3, action: 'call', amount: potSize / 2, pot_before: potSize, pot_ratio_pct: 50, is_all_in: true },
+      ],
+    });
+
+    const makeHumanModestHand = (
+      handNo: number,
+      humanSeat: 0 | 1,
+      humanUid: string,
+      humanNick: string,
+    ): MatchHandLogDbRow => ({
+      room_id: ROOM_ID,
+      hand_no: handNo,
+      is_bb_walk: false,
+      is_showdown: true,
+      has_human_participation: true,
+      pot_size: 160,
+      small_blind: 10,
+      big_blind: 20,
+      board_cards: ['Qh', '7d', '4s', '2c', '9h'],
+      winners: [{ seat: humanSeat, user_id: humanUid, nickname: humanNick, is_bot: false, amount_won: 160, uncalled_refund: 0, total_return: 160 }],
+      ice_heart_snipe_seats: [],
+      players_snapshot: [
+        {
+          seat: 0,
+          user_id: 'u-alice',
+          nickname: '앨리스',
+          is_bot: false,
+          table_pos: 'BTN',
+          starting_chips: 1000,
+          ending_chips: humanSeat === 0 ? 1080 : 1000,
+          chip_delta: humanSeat === 0 ? 80 : 0,
+          hole_cards: ['Qs', 'Jd'],
+          folded_street: humanSeat === 0 ? null : 'preflop',
+          final_hand_rank: humanSeat === 0 ? 1 : null,
+          final_hand_name: humanSeat === 0 ? '원페어 (Q)' : null,
+          is_winner: humanSeat === 0,
+        },
+        {
+          seat: 1,
+          user_id: 'u-bob',
+          nickname: '밥',
+          is_bot: false,
+          table_pos: 'CO',
+          starting_chips: 1000,
+          ending_chips: humanSeat === 1 ? 1080 : 1000,
+          chip_delta: humanSeat === 1 ? 80 : 0,
+          hole_cards: ['Qd', 'Ts'],
+          folded_street: humanSeat === 1 ? null : 'preflop',
+          final_hand_rank: humanSeat === 1 ? 1 : null,
+          final_hand_name: humanSeat === 1 ? '원페어 (Q)' : null,
+          is_winner: humanSeat === 1,
+        },
+        {
+          seat: 2,
+          user_id: null,
+          nickname: '샤크봇',
+          is_bot: true,
+          table_pos: 'BB',
+          starting_chips: 1000,
+          ending_chips: 920,
+          chip_delta: -80,
+          hole_cards: ['9c', '8d'],
+          folded_street: null,
+          final_hand_rank: 1,
+          final_hand_name: '원페어 (9)',
+          is_winner: false,
+        },
+      ],
+      actions_timeline: [
+        { street: 'flop', seat: humanSeat, action: 'bet', amount: 60, pot_before: 40, pot_ratio_pct: 150, is_all_in: false },
+        { street: 'flop', seat: 2, action: 'call', amount: 60, pot_before: 100, pot_ratio_pct: 60, is_all_in: false },
+      ],
+    });
+
+    // 3 huge bot-vs-bot monster coolers + 2 modest Alice hands + 2 modest Bob hands
+    const logs: MatchHandLogDbRow[] = [
+      makeBotMonsterHand(1, 1800),
+      makeBotMonsterHand(2, 2000),
+      makeBotMonsterHand(3, 2200),
+      makeHumanModestHand(4, 0, 'u-alice', '앨리스'),
+      makeHumanModestHand(5, 0, 'u-alice', '앨리스'),
+      makeHumanModestHand(6, 1, 'u-bob', '밥'),
+      makeHumanModestHand(7, 1, 'u-bob', '밥'),
+    ];
+
+    // 1. Multiplayer requester = Alice -> Base 3 MUST contain >= 2 Alice hands even against 2,200-chip bot coolers!
+    const aliceFacts = buildGodEyeFactsJson({
+      roomId: ROOM_ID,
+      matchType: 'ranked',
+      handLogs: logs,
+      players: multiStandings,
+      requesterUserId: 'u-alice',
+    });
+    expect(aliceFacts.match_summary.focus_player).toEqual({ seat: 0, nickname: '앨리스' });
+    const aliceBase3ReqCount = aliceFacts.highlights
+      .slice(0, 3)
+      .filter((h) => h.requester_participated).length;
+    expect(aliceBase3ReqCount).toBeGreaterThanOrEqual(2);
+    expect(aliceFacts.highlights.slice(0, 3).map((h) => h.hand_no)).toEqual(
+      expect.arrayContaining([4, 5]),
+    );
+
+    // 2. Multiplayer requester = Bob in the SAME room -> Base 3 MUST contain >= 2 Bob hands!
+    const bobFacts = buildGodEyeFactsJson({
+      roomId: ROOM_ID,
+      matchType: 'ranked',
+      handLogs: logs,
+      players: multiStandings,
+      requesterUserId: 'u-bob',
+    });
+    expect(bobFacts.match_summary.focus_player).toEqual({ seat: 1, nickname: '밥' });
+    const bobBase3ReqCount = bobFacts.highlights
+      .slice(0, 3)
+      .filter((h) => h.requester_participated).length;
+    expect(bobBase3ReqCount).toBeGreaterThanOrEqual(2);
+    expect(bobFacts.highlights.slice(0, 3).map((h) => h.hand_no)).toEqual(
+      expect.arrayContaining([6, 7]),
+    );
+
+    // 3. Exception case: requester participated in only 1 hand -> includes that 1 + 2 best table scenes
+    const aliceOneHandFacts = buildGodEyeFactsJson({
+      roomId: ROOM_ID,
+      matchType: 'ranked',
+      handLogs: [makeBotMonsterHand(1, 1800), makeBotMonsterHand(2, 2000), makeHumanModestHand(4, 0, 'u-alice', '앨리스')],
+      players: multiStandings,
+      requesterUserId: 'u-alice',
+    });
+    expect(aliceOneHandFacts.highlights.slice(0, 3).filter((h) => h.requester_participated)).toHaveLength(1);
+    expect(aliceOneHandFacts.highlights.map((h) => h.hand_no)).toContain(4);
+
+    // 4. Gemini prompt embeds Focus Player hard rule cleanly
+    const promptText = buildGeminiUserPromptText(aliceFacts);
+    expect(promptText).toContain('Focus Player(쿠폰 사용 요청자): 앨리스');
+    expect(promptText).toContain('최소 2개 이상');
+
+    // 5. Server post-validation repairs dropped requester highlight if Gemini omitted a requester slot
+    const nonReqIds = aliceFacts.highlights
+      .filter((h) => !h.requester_participated)
+      .map((h) => h.highlight_id);
+    const partialGeminiResponse = {
+      match_headline: '앨리스의 짜릿한 승리!',
+      match_one_liner: '치열한 테이블 승부였네요.',
+      highlights: nonReqIds.map((id) => ({
+        highlight_id: id,
+        witty_title: '빅팟 승부',
+        spoiler_teaser: '과연 승자는?',
+        commentary: '치열한 대결이 펼쳐졌습니다.',
+        mvp_reaction: '빅팟 격돌',
+      })),
+    };
+    const repaired = validateAndNormalizeAiJson(partialGeminiResponse, aliceFacts);
+    expect(repaired.highlights).toHaveLength(aliceFacts.highlights.length);
+    const repairedBase3ReqCount = aliceFacts.highlights
+      .slice(0, 3)
+      .filter(
+        (fact) =>
+          fact.requester_participated &&
+          repaired.highlights.some((h) => h.highlight_id === fact.highlight_id),
+      ).length;
+    expect(repairedBase3ReqCount).toBeGreaterThanOrEqual(2);
+
+    // 6. Per-user Private Storage path `{roomId}/{userId}/{highlightId}.mp3`
+    const uploadedPaths: string[] = [];
+    const perUserMock: TtsAdminClientLike = {
+      from: () => ({
+        select: () => {
+          const chain = {
+            eq: () => chain,
+            gte: () => chain,
+            then: (resolve: (v: { count: number; error: null }) => void) => resolve({ count: 0, error: null }),
+          };
+          return chain;
+        },
+        update: () => {
+          const chain = {
+            eq: () => chain,
+            then: (resolve: (v: { error: null }) => void) => resolve({ error: null }),
+          };
+          return chain;
+        },
+      }),
+      storage: {
+        from: () => ({
+          upload: async (path: string) => {
+            uploadedPaths.push(path);
+            return { data: { path }, error: null };
+          },
+        }),
+      },
+    };
+    const ttsRes = await synthesizeAndCacheReportAudio(perUserMock, ROOM_ID, repaired, {
+      apiKey: 'fake-key',
+      requesterUserId: 'u-alice',
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ audioContent: btoa('MP3_OK') }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })) as typeof fetch,
+    });
+    expect(ttsRes.audio_status).toBe('ready');
+    expect(uploadedPaths[0]).toBe(`${ROOM_ID}/u-alice/h1.mp3`);
+  });
+
+  it('Step 4-6: normalizes compound Korean poker hand names (풀 하우스, 포 카드, 로열/스트레이트 플러시) while keeping masked nicknames untouched', () => {
+    expect(normalizeTextForKoreanTTS('텐 풀하우스를 완성했습니다!')).toBe(
+      '텐 풀 하우스를 완성했습니다!',
+    );
+    expect(normalizeTextForKoreanTTS('10 풀하우스로 완벽하게 역전했습니다!')).toBe(
+      '텐 풀 하우스로 완벽하게 역전했습니다!',
+    );
+    expect(normalizeTextForKoreanTTS('풀하우스가 떴고 이미 띄운 풀 하우스도 깔끔합니다.')).toBe(
+      '풀 하우스가 떴고 이미 띄운 풀 하우스도 깔끔합니다.',
+    );
+    expect(normalizeTextForKoreanTTS('풀하우스왕 님이 풀하우스로 승리했습니다!')).toBe(
+      '풀하우스왕 님이 풀 하우스로 승리했습니다!',
+    );
+    expect(
+      normalizeTextForKoreanTTS(
+        '킹 포카드로 올인! 로열플러시와 스트레이트플러시, 로열스트레이트플러시까지!',
+      ),
+    ).toBe('킹 포 카드로 올인! 로열 플러시와 스트레이트 플러시, 로열 스트레이트 플러시까지!');
   });
 });
