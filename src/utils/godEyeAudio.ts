@@ -24,6 +24,7 @@ export function getSharedGodEyeAudio(): HTMLAudioElement | null {
     const audio = new Audio();
     audio.preload = 'auto';
     audio.setAttribute('playsinline', 'true');
+    audio.setAttribute('webkit-playsinline', 'true');
     sharedAudioInstance = audio;
   }
   return sharedAudioInstance;
@@ -38,11 +39,15 @@ export function unlockGodEyeAudio(): HTMLAudioElement | null {
   const audio = getSharedGodEyeAudio();
   if (!audio) return null;
 
+  // Never interrupt an active real highlight narration already playing
+  if (!audio.paused && audio.src && audio.src !== SILENT_WAV_DATA_URI) {
+    return audio;
+  }
+
   try {
     audio.pause();
-    audio.muted = true;
+    audio.muted = false;
     audio.src = SILENT_WAV_DATA_URI;
-    audio.load();
     const playResult = audio.play();
     if (playResult && typeof playResult.then === 'function') {
       playResult
@@ -56,17 +61,15 @@ export function unlockGodEyeAudio(): HTMLAudioElement | null {
               // Ignore seek errors on unseekable data URI
             }
           }
-          audio.muted = false;
         })
         .catch(() => {
-          audio.muted = false;
+          // Fail silently; actual playback path handles fallback gracefully
         });
-    } else {
+    } else if (audio.src === SILENT_WAV_DATA_URI) {
       audio.pause();
-      audio.muted = false;
     }
   } catch {
-    audio.muted = false;
+    // Ignore synchronous media errors in restricted environments
   }
 
   return audio;

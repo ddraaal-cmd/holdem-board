@@ -5,11 +5,34 @@ const LEGACY_UI_PREFS_KEY = 'holdem_ui_prefs';
 
 type SoundListener = () => void;
 
+interface NavigatorWithAudioSession extends Navigator {
+  audioSession?: {
+    type: 'auto' | 'playback' | 'transient' | 'transient-solo' | 'ambient' | 'play-and-record';
+  };
+}
+
+export interface EnsureAudioRunningOptions {
+  /** True when invoked synchronously inside a user gesture (touchstart/touchend/pointerdown/click/keydown/toggle) */
+  fromUserGesture?: boolean;
+  /** Forces closing and recreating the AudioContext immediately */
+  forceRecreate?: boolean;
+}
+
+const ZOMBIE_CLOCK_STALL_MS = 250;
+const POST_RESUME_VERIFY_MS = 160;
+
 const listeners = new Set<SoundListener>();
 let soundEnabledState: boolean = readInitialSoundEnabled();
 let sharedAudioCtx: AudioContext | null = null;
 let cachedNoiseBuffer: AudioBuffer | null = null;
 let unlockListenersInstalled = false;
+let uninstallListenersFn: (() => void) | null = null;
+let needsAudioRecovery = false;
+let wasDocumentHidden = false;
+let lastObservedTime = -1;
+let lastObservedPerfNow = 0;
+let postResumeCheckTimer: ReturnType<typeof setTimeout> | null = null;
+let inFlightResumeCtx: AudioContext | null = null;
 
 function readInitialSoundEnabled(): boolean {
   if (typeof window === 'undefined') return true;
@@ -59,9 +82,15 @@ export function isSoundEnabled(): boolean {
   return soundEnabledState;
 }
 
+export function isSoundMuted(): boolean {
+  return !soundEnabledState;
+}
+
 /**
  * Sets global app sound ON/OFF (`pocket_arena_sound_enabled`).
- * Plays 1 crisp confirmation click when transitioning OFF -> ON.
+ * Single Source of Truth (SSOT): immediately persists to localStorage and notifies subscribers.
+ * When transitioning OFF -> ON, synchronously runs `ensureAudioRunning({ forceRecreate: true })`
+ * inside the click gesture as a hard-reset escape hatch and plays 1 crisp confirmation click.
  */
 export function setSoundEnabled(next: boolean): void {
   const prev = soundEnabledState;
@@ -70,17 +99,49 @@ export function setSoundEnabled(next: boolean): void {
   notifyListeners();
 
   if (!prev && soundEnabledState) {
-    const ctx = getAudioContext(true);
-    if (ctx && ctx.state === 'suspended') {
-      void ctx
-        .resume()
-        .then(() => {
-          playToggleConfirmClick();
-        })
-        .catch(() => {});
-    } else {
+    const ctx = ensureAudioRunning({ fromUserGesture: true, forceRecreate: true });
+    if (!ctx) return;
+
+    if ((ctx.state as string) === 'running') {
       playToggleConfirmClick();
+      return;
     }
+
+    const playAfterResume = (targetCtx: AudioContext, allowRetryRecreate: boolean) => {
+      try {
+        const result = targetCtx.resume();
+        if (result && typeof result.then === 'function') {
+          void result
+            .then(() => {
+              if (!soundEnabledState || targetCtx !== sharedAudioCtx) return;
+              if ((targetCtx.state as string) === 'running') {
+                playToggleConfirmClick();
+              } else if (allowRetryRecreate) {
+                const fresh = recreateAudioContext(true);
+                if (!fresh) return;
+                if ((fresh.state as string) === 'running') {
+                  playToggleConfirmClick();
+                } else {
+                  playAfterResume(fresh, false);
+                }
+              }
+            })
+            .catch(() => {
+              if (!soundEnabledState || !allowRetryRecreate) return;
+              const fresh = recreateAudioContext(true);
+              if (fresh && (fresh.state as string) === 'running') {
+                playToggleConfirmClick();
+              }
+            });
+        } else if (soundEnabledState && (targetCtx.state as string) === 'running') {
+          playToggleConfirmClick();
+        }
+      } catch {
+        // Ignore resume errors in restricted environments
+      }
+    };
+
+    playAfterResume(ctx, true);
   }
 }
 
@@ -111,87 +172,448 @@ export function useSoundEnabled(): {
   };
 }
 
-/** Test-only helper to re-hydrate state from localStorage */
+/** Test-only helper to re-hydrate state from localStorage and reset AudioContext/recovery state */
 export function __resetSoundStoreForTest(): void {
+  clearPostResumeCheckTimer();
+  if (uninstallListenersFn) {
+    uninstallListenersFn();
+    uninstallListenersFn = null;
+  }
+  unlockListenersInstalled = false;
+  closeAudioContextSafely(sharedAudioCtx);
+  sharedAudioCtx = null;
+  cachedNoiseBuffer = null;
+  needsAudioRecovery = false;
+  wasDocumentHidden = false;
+  lastObservedTime = -1;
+  lastObservedPerfNow = 0;
+  inFlightResumeCtx = null;
   soundEnabledState = readInitialSoundEnabled();
   notifyListeners();
 }
 
-// ----------------------------------------------------------------------------
-// Web Audio Context Management & Mobile Auto-Unlock (iOS Safari / Android Chrome)
-// ----------------------------------------------------------------------------
-
-function getAudioContext(allowCreate = true): AudioContext | null {
-  if (typeof window === 'undefined') return null;
-  const Ctor =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctor) return null;
-
-  if (!sharedAudioCtx && allowCreate) {
-    try {
-      sharedAudioCtx = new Ctor();
-    } catch {
-      return null;
-    }
-  }
-  return sharedAudioCtx;
+/** Test-only inspection helper for iOS recovery diagnostics */
+export function __getAudioDiagnosticsForTest(): {
+  hasContext: boolean;
+  contextState: string | null;
+  needsAudioRecovery: boolean;
+  listenersInstalled: boolean;
+} {
+  return {
+    hasContext: sharedAudioCtx !== null,
+    contextState: sharedAudioCtx ? (sharedAudioCtx.state as string) : null,
+    needsAudioRecovery,
+    listenersInstalled: unlockListenersInstalled,
+  };
 }
 
-export function unlockAudioContext(): void {
-  const ctx = getAudioContext(true);
+// ----------------------------------------------------------------------------
+// Web Audio Context Management, iOS/Android Background Recovery & Zombie Recreation
+// ----------------------------------------------------------------------------
+
+function getNowMs(): number {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now();
+  }
+  return Date.now();
+}
+
+function getAudioContextConstructor(): typeof AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  return (
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext ||
+    null
+  );
+}
+
+/**
+ * Configures iOS 16.4+ Safari `navigator.audioSession.type = 'playback'` so in-game SFX
+ * and TTS stay consistent even when the hardware mute switch is toggled.
+ * In-app mute is strictly enforced at the top of every playback function via `soundEnabledState`.
+ */
+function configureAudioSession(): void {
+  if (typeof navigator === 'undefined') return;
+  try {
+    const nav = navigator as NavigatorWithAudioSession;
+    if (nav.audioSession && nav.audioSession.type !== 'playback') {
+      nav.audioSession.type = 'playback';
+    }
+  } catch {
+    // Ignore on browsers where audioSession is unsupported or read-only
+  }
+}
+
+function clearPostResumeCheckTimer(): void {
+  if (postResumeCheckTimer !== null) {
+    clearTimeout(postResumeCheckTimer);
+    postResumeCheckTimer = null;
+  }
+}
+
+function safeCurrentTime(ctx: AudioContext): number {
+  try {
+    const ct = ctx.currentTime;
+    return typeof ct === 'number' && Number.isFinite(ct) ? ct : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function closeAudioContextSafely(ctx: AudioContext | null): void {
   if (!ctx) return;
-  if (ctx.state === 'suspended') {
-    void ctx.resume().catch(() => {
-      // Autoplay may still be blocked until next gesture; fail silently
-    });
+  try {
+    // Detach listener first so async 'closed' transition never flags the replacement context
+    ctx.onstatechange = null;
+  } catch {
+    // ignore
+  }
+  try {
+    const res = ctx.close();
+    if (res && typeof res.catch === 'function') {
+      void res.catch(() => {});
+    }
+  } catch {
+    // ignore close errors on already-closed or broken iOS WebKit contexts
+  }
+}
+
+function attachStateChangeListener(ctx: AudioContext): void {
+  try {
+    ctx.onstatechange = () => {
+      if (ctx !== sharedAudioCtx) return;
+      const state = ctx.state as string;
+      if (state === 'interrupted' || state === 'closed' || state === 'suspended') {
+        needsAudioRecovery = true;
+      } else if (state === 'running') {
+        lastObservedTime = safeCurrentTime(ctx);
+        lastObservedPerfNow = getNowMs();
+      }
+    };
+  } catch {
+    // ignore if environment doesn't support onstatechange assignment
   }
 }
 
 /**
- * Installs one-shot gesture listeners so iOS Safari / Android Chrome smoothly unlock
- * the shared AudioContext on the player's very first tap or keypress.
+ * Schedules a 1-sample silent buffer on iOS WebKit inside a user gesture to immediately
+ * wake the native audio render thread without producing any audible sound.
+ */
+function kickAudioContext(ctx: AudioContext): void {
+  if (!soundEnabledState) return;
+  try {
+    if (typeof ctx.createBuffer !== 'function' || typeof ctx.createBufferSource !== 'function') {
+      return;
+    }
+    const sampleRate =
+      typeof ctx.sampleRate === 'number' && ctx.sampleRate >= 8000 ? ctx.sampleRate : 22050;
+    const buffer = ctx.createBuffer(1, 1, sampleRate);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.start(0);
+  } catch {
+    // Ignore in restricted or mocked AudioContext environments
+  }
+}
+
+/**
+ * Tracks `ctx.currentTime` progress against wall-clock time to detect iOS WebKit "zombie"
+ * AudioContexts that report `state === 'running'` while their audio clock stays frozen.
+ */
+function isAudioClockFrozen(ctx: AudioContext): boolean {
+  const nowMs = getNowMs();
+  const ct = safeCurrentTime(ctx);
+
+  if (lastObservedTime < 0 || lastObservedPerfNow <= 0) {
+    lastObservedTime = ct;
+    lastObservedPerfNow = nowMs;
+    return false;
+  }
+
+  if (ct > lastObservedTime) {
+    lastObservedTime = ct;
+    lastObservedPerfNow = nowMs;
+    return false;
+  }
+
+  return nowMs - lastObservedPerfNow >= ZOMBIE_CLOCK_STALL_MS;
+}
+
+/**
+ * Verifies shortly after a resume/recreate that `ctx.state === 'running'` AND `ctx.currentTime`
+ * actually advanced. If frozen or stuck non-running, marks `needsAudioRecovery = true` and
+ * closes/recreates the zombie context.
+ */
+function schedulePostResumeHealthCheck(ctx: AudioContext): void {
+  clearPostResumeCheckTimer();
+  const baselineTime = safeCurrentTime(ctx);
+
+  postResumeCheckTimer = setTimeout(() => {
+    postResumeCheckTimer = null;
+    if (ctx !== sharedAudioCtx || !soundEnabledState) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+    const state = ctx.state as string;
+    const currentTime = safeCurrentTime(ctx);
+    if (state !== 'running' || currentTime <= baselineTime) {
+      needsAudioRecovery = true;
+      const fresh = recreateAudioContext(false);
+      // If recreated outside a user gesture and still not running, keep recovery armed for next tap
+      if (!fresh || (fresh.state as string) !== 'running') {
+        needsAudioRecovery = true;
+      }
+    } else {
+      lastObservedTime = currentTime;
+      lastObservedPerfNow = getNowMs();
+    }
+  }, POST_RESUME_VERIFY_MS);
+}
+
+/**
+ * Destroys the current AudioContext (ignoring close errors), clears cached buffers,
+ * and constructs a brand-new AudioContext instance ready for immediate playback.
+ */
+function recreateAudioContext(fromUserGesture: boolean): AudioContext | null {
+  configureAudioSession();
+  clearPostResumeCheckTimer();
+
+  const Ctor = getAudioContextConstructor();
+  if (!Ctor) return null;
+
+  const oldCtx = sharedAudioCtx;
+  sharedAudioCtx = null;
+  cachedNoiseBuffer = null;
+  inFlightResumeCtx = null;
+  closeAudioContextSafely(oldCtx);
+
+  let nextCtx: AudioContext;
+  try {
+    nextCtx = new Ctor();
+  } catch {
+    needsAudioRecovery = true;
+    return null;
+  }
+
+  sharedAudioCtx = nextCtx;
+  const nextState = nextCtx.state as string;
+  // Keep recovery armed whenever the context is not yet confirmed `'running'`
+  needsAudioRecovery = nextState !== 'running';
+  lastObservedTime = safeCurrentTime(nextCtx);
+  lastObservedPerfNow = getNowMs();
+  attachStateChangeListener(nextCtx);
+
+  if (fromUserGesture) {
+    kickAudioContext(nextCtx);
+  }
+
+  if (nextState !== 'running') {
+    try {
+      inFlightResumeCtx = nextCtx;
+      const resumeResult = nextCtx.resume();
+      if (resumeResult && typeof resumeResult.then === 'function') {
+        void resumeResult
+          .then(() => {
+            if (inFlightResumeCtx === nextCtx) inFlightResumeCtx = null;
+            if (nextCtx !== sharedAudioCtx) return;
+            if ((nextCtx.state as string) !== 'running') {
+              needsAudioRecovery = true;
+            } else {
+              needsAudioRecovery = false;
+              schedulePostResumeHealthCheck(nextCtx);
+            }
+          })
+          .catch(() => {
+            if (inFlightResumeCtx === nextCtx) inFlightResumeCtx = null;
+            if (nextCtx === sharedAudioCtx) {
+              needsAudioRecovery = true;
+            }
+          });
+      } else {
+        inFlightResumeCtx = null;
+      }
+    } catch {
+      inFlightResumeCtx = null;
+      needsAudioRecovery = true;
+    }
+  } else if (fromUserGesture) {
+    schedulePostResumeHealthCheck(nextCtx);
+  }
+
+  return nextCtx;
+}
+
+/**
+ * Synchronously ensures the shared AudioContext is alive and running.
+ * - Handles `state !== 'running'` broadly (including iOS `'interrupted'`, Android `'suspended'`, `'closed'`).
+ * - Never pre-creates a locked AudioContext before the user's first gesture.
+ * - When `needsAudioRecovery` is set, or state is `'interrupted'`/`'closed'`, or `currentTime`
+ *   is frozen (zombie context), closes the broken context and replaces it with a fresh instance.
+ */
+export function ensureAudioRunning(options: EnsureAudioRunningOptions = {}): AudioContext | null {
+  const fromUserGesture = options.fromUserGesture ?? true;
+  const forceRecreate = options.forceRecreate ?? false;
+
+  configureAudioSession();
+
+  const Ctor = getAudioContextConstructor();
+  if (!Ctor) return null;
+
+  // Never pre-create a locked AudioContext before the user's first gesture
+  if (!sharedAudioCtx && !fromUserGesture) return null;
+
+  if (forceRecreate || !sharedAudioCtx) {
+    return recreateAudioContext(fromUserGesture);
+  }
+
+  const ctx = sharedAudioCtx;
+  const state = ctx.state as string;
+  const clockFrozen = state === 'running' && isAudioClockFrozen(ctx);
+
+  const mustRecreate =
+    state === 'interrupted' ||
+    state === 'closed' ||
+    clockFrozen ||
+    (needsAudioRecovery && fromUserGesture);
+
+  if (mustRecreate) {
+    return recreateAudioContext(fromUserGesture);
+  }
+
+  if (state !== 'running') {
+    if (inFlightResumeCtx === ctx && !fromUserGesture) {
+      return sharedAudioCtx;
+    }
+    if (fromUserGesture) {
+      kickAudioContext(ctx);
+    }
+    try {
+      inFlightResumeCtx = ctx;
+      const resumeResult = ctx.resume();
+      if (resumeResult && typeof resumeResult.then === 'function') {
+        void resumeResult
+          .then(() => {
+            if (inFlightResumeCtx === ctx) inFlightResumeCtx = null;
+            if (ctx !== sharedAudioCtx) return;
+            if ((ctx.state as string) !== 'running') {
+              needsAudioRecovery = true;
+              const fresh = recreateAudioContext(fromUserGesture);
+              if (!fresh || (fresh.state as string) !== 'running') {
+                needsAudioRecovery = true;
+              }
+            } else {
+              schedulePostResumeHealthCheck(ctx);
+            }
+          })
+          .catch(() => {
+            if (inFlightResumeCtx === ctx) inFlightResumeCtx = null;
+            if (ctx !== sharedAudioCtx) return;
+            needsAudioRecovery = true;
+            if (fromUserGesture) {
+              const fresh = recreateAudioContext(true);
+              if (!fresh || (fresh.state as string) !== 'running') {
+                needsAudioRecovery = true;
+              }
+            }
+          });
+      } else {
+        inFlightResumeCtx = null;
+      }
+    } catch {
+      inFlightResumeCtx = null;
+      needsAudioRecovery = true;
+      if (fromUserGesture) {
+        return recreateAudioContext(true);
+      }
+    }
+  }
+
+  return sharedAudioCtx;
+}
+
+export function unlockAudioContext(): void {
+  if (!soundEnabledState) return;
+  ensureAudioRunning({ fromUserGesture: true });
+}
+
+/**
+ * Installs persistent app-lifecycle & gesture recovery listeners so iOS Safari / in-app WKWebView /
+ * Android Chrome recover cleanly after backgrounding, app switching, Siri/calls, or BFCache restore.
  */
 export function installAudioUnlockListeners(): void {
   if (typeof window === 'undefined' || unlockListenersInstalled) return;
   unlockListenersInstalled = true;
 
-  const handleFirstGesture = () => {
-    const ctx = getAudioContext(true);
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      void ctx
-        .resume()
-        .then(() => {
-          if (ctx.state === 'running') {
-            cleanup();
-          }
-        })
-        .catch(() => {});
-    } else if (ctx.state === 'running') {
-      cleanup();
+  configureAudioSession();
+
+  const handleVisibilityChange = () => {
+    if (typeof document === 'undefined') return;
+    if (document.visibilityState === 'hidden') {
+      wasDocumentHidden = true;
+      needsAudioRecovery = true;
+      clearPostResumeCheckTimer();
+    } else if (document.visibilityState === 'visible') {
+      configureAudioSession();
+      if (wasDocumentHidden || sharedAudioCtx !== null) {
+        needsAudioRecovery = true;
+      }
+      wasDocumentHidden = false;
     }
   };
 
-  const cleanup = () => {
-    window.removeEventListener('pointerdown', handleFirstGesture, true);
-    window.removeEventListener('touchstart', handleFirstGesture, true);
-    window.removeEventListener('keydown', handleFirstGesture, true);
+  const handlePageShow = (event: PageTransitionEvent) => {
+    configureAudioSession();
+    if (event.persisted || wasDocumentHidden || sharedAudioCtx !== null) {
+      needsAudioRecovery = true;
+    }
+    wasDocumentHidden = false;
   };
 
-  window.addEventListener('pointerdown', handleFirstGesture, { capture: true, passive: true });
-  window.addEventListener('touchstart', handleFirstGesture, { capture: true, passive: true });
-  window.addEventListener('keydown', handleFirstGesture, { capture: true, passive: true });
+  const handleUserGesture = () => {
+    // Strictly respect in-game mute toggle: keep recovery pending until unmuted
+    if (!soundEnabledState) return;
+
+    // Fast path on healthy running context: check clock only, avoid unnecessary allocations
+    if (
+      sharedAudioCtx &&
+      !needsAudioRecovery &&
+      (sharedAudioCtx.state as string) === 'running' &&
+      !isAudioClockFrozen(sharedAudioCtx)
+    ) {
+      return;
+    }
+
+    ensureAudioRunning({ fromUserGesture: true });
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
+  window.addEventListener('pageshow', handlePageShow);
+  window.addEventListener('touchstart', handleUserGesture, { capture: true, passive: true });
+  window.addEventListener('touchend', handleUserGesture, { capture: true, passive: true });
+  window.addEventListener('pointerdown', handleUserGesture, { capture: true, passive: true });
+  window.addEventListener('click', handleUserGesture, { capture: true, passive: true });
+  window.addEventListener('keydown', handleUserGesture, { capture: true, passive: true });
+
+  uninstallListenersFn = () => {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+    window.removeEventListener('pageshow', handlePageShow);
+    window.removeEventListener('touchstart', handleUserGesture, true);
+    window.removeEventListener('touchend', handleUserGesture, true);
+    window.removeEventListener('pointerdown', handleUserGesture, true);
+    window.removeEventListener('click', handleUserGesture, true);
+    window.removeEventListener('keydown', handleUserGesture, true);
+  };
 }
 
 function getPlayableContext(): AudioContext | null {
   if (!soundEnabledState) return null;
-  const ctx = getAudioContext(true);
+  const ctx = ensureAudioRunning({ fromUserGesture: false });
   if (!ctx) return null;
-  if (ctx.state === 'suspended') {
-    void ctx.resume().catch(() => {});
-  }
-  if (ctx.state !== 'running') return null;
+  if ((ctx.state as string) !== 'running') return null;
   return ctx;
 }
 
@@ -371,6 +793,7 @@ function scheduleCardFlick(
 
 /** Subtle confirmation click when user switches global sound OFF -> ON */
 export function playToggleConfirmClick(): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -389,6 +812,7 @@ export function playToggleConfirmClick(): void {
 
 /** Preserved 5..1s turn countdown warning beep (unified under global sound ON/OFF) */
 export function playTimerWarningBeep(secondsLeft: number): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -407,6 +831,7 @@ export function playTimerWarningBeep(secondsLeft: number): void {
 
 /** 1. Receiving my 2 private hole cards: 2 rapid felt card slides (~95ms apart) */
 export function playDealHoleCards(): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -420,6 +845,7 @@ export function playDealHoleCards(): void {
 
 /** 2. Community board reveal: Flop (3x @ 85ms), Turn (crisp 1x), River (resonant 1x) */
 export function playDealCommunity(street: 'flop' | 'turn' | 'river'): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -441,6 +867,7 @@ export function playDealCommunity(street: 'flop' | 'turn' | 'river'): void {
 
 /** 3A. Bet / Call ceramic chip click (2 micro-clinks) */
 export function playChipBet(): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -454,6 +881,7 @@ export function playChipBet(): void {
 
 /** 3B. Raise ceramic chip cascade (4 crisp staggered clicks) */
 export function playChipRaise(): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -469,6 +897,7 @@ export function playChipRaise(): void {
 
 /** 4. Check: double wooden table finger knock ("톡-톡", ~110ms apart) */
 export function playCheck(): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -500,6 +929,7 @@ export function playCheck(): void {
 
 /** 5. Fold: smooth low-pass card slide to muck ("스윽") */
 export function playFold(): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -519,6 +949,7 @@ export function playFold(): void {
 
 /** 6. All-In: cascading chip stack push + deep felt impact */
 export function playAllIn(): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -545,6 +976,7 @@ export function playAllIn(): void {
 
 /** 7. My Turn notification: gentle 2-note chime distinct from timer warning beep */
 export function playMyTurn(): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -568,6 +1000,7 @@ export function playMyTurn(): void {
 
 /** 8A. Pot Win: ceramic chip sweep + warm major chord */
 export function playPotWin(): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -589,6 +1022,7 @@ export function playPotWin(): void {
 
 /** 8B. Match 1st-Place Victory: refined gold triad fanfare (< 0.6s) */
 export function playMatchWin(): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
@@ -634,6 +1068,7 @@ export function classifyActionSound(lastActionText: string | null | undefined): 
 }
 
 export function playActionSoundByText(lastActionText: string | null | undefined): void {
+  if (!soundEnabledState) return;
   const kind = classifyActionSound(lastActionText);
   switch (kind) {
     case 'allin':
@@ -656,6 +1091,7 @@ export function playActionSoundByText(lastActionText: string | null | undefined)
   }
 }
 export function playBadgeUnlock(): void {
+  if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;

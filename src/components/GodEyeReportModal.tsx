@@ -39,6 +39,7 @@ import {
   isAutoPlayBlockedError,
   shouldAutoPlayHighlightAudio,
   stopGodEyeAudio,
+  unlockGodEyeAudio,
 } from '../utils/godEyeAudio';
 import { isSoundEnabled, playBadgeUnlock } from '../utils/soundEngine';
 import { CardPeelReveal } from './CardPeelReveal';
@@ -111,6 +112,7 @@ export function GodEyeReportModal({
     if (audio) {
       audio.onended = null;
       audio.onerror = null;
+      audio.onpause = null;
       stopGodEyeAudio(audio);
     }
     setPlayingHighlightId(null);
@@ -143,6 +145,7 @@ export function GodEyeReportModal({
       if (audio) {
         audio.onended = null;
         audio.onerror = null;
+        audio.onpause = null;
         stopGodEyeAudio(audio);
       }
       for (const url of Object.values(blobUrlsRef.current)) {
@@ -297,8 +300,12 @@ export function GodEyeReportModal({
       void fetch(signedUrl)
         .then(async (res) => {
           if (!res.ok) throw new Error(`HTTP_${res.status}`);
-          const blob = await res.blob();
-          const objectUrl = URL.createObjectURL(blob);
+          const rawBlob = await res.blob();
+          const audioBlob =
+            rawBlob.type && rawBlob.type.startsWith('audio/')
+              ? rawBlob
+              : new Blob([rawBlob], { type: 'audio/mpeg' });
+          const objectUrl = URL.createObjectURL(audioBlob);
 
           if (preloadSessionIdRef.current !== sessionId) {
             URL.revokeObjectURL(objectUrl);
@@ -351,10 +358,47 @@ export function GodEyeReportModal({
 
       audio.onended = null;
       audio.onerror = null;
+      audio.onpause = null;
       stopGodEyeAudio(audio);
 
       audio.muted = false;
       audio.src = src;
+
+      let usedSignedUrlFallback = false;
+      const attemptSignedUrlFallback = async (): Promise<boolean> => {
+        const fallbackSignedUrl = safeAudioUrls[highlightId];
+        const currentSrc = audio.currentSrc || audio.src || src;
+        if (
+          usedSignedUrlFallback ||
+          !currentSrc.startsWith('blob:') ||
+          !fallbackSignedUrl ||
+          fallbackSignedUrl.startsWith('blob:')
+        ) {
+          return false;
+        }
+        usedSignedUrlFallback = true;
+        audio.src = fallbackSignedUrl;
+        try {
+          await audio.play();
+          if (playbackTokenRef.current !== token) {
+            stopGodEyeAudio(audio);
+            return false;
+          }
+          setIsSpeaking(true);
+          setIsPaused(false);
+          setAutoplayBlockedHighlightId(null);
+          return true;
+        } catch (fallbackErr) {
+          if (playbackTokenRef.current !== token) return false;
+          setIsSpeaking(false);
+          setIsPaused(false);
+          setPlayingHighlightId(null);
+          if (isAutoPlayBlockedError(fallbackErr)) {
+            setAutoplayBlockedHighlightId(highlightId);
+          }
+          return false;
+        }
+      };
 
       audio.onended = () => {
         if (playbackTokenRef.current !== token) return;
@@ -363,8 +407,27 @@ export function GodEyeReportModal({
         setPlayingHighlightId(null);
       };
 
+      audio.onpause = () => {
+        if (playbackTokenRef.current !== token) return;
+        if (!audio.ended) {
+          setIsSpeaking(false);
+          setIsPaused(true);
+        }
+      };
+
       audio.onerror = () => {
         if (playbackTokenRef.current !== token) return;
+        const fallbackSignedUrl = safeAudioUrls[highlightId];
+        const currentSrc = audio.currentSrc || audio.src || src;
+        if (
+          !usedSignedUrlFallback &&
+          currentSrc.startsWith('blob:') &&
+          fallbackSignedUrl &&
+          !fallbackSignedUrl.startsWith('blob:')
+        ) {
+          void attemptSignedUrlFallback();
+          return;
+        }
         setIsSpeaking(false);
         setIsPaused(false);
         setPlayingHighlightId(null);
@@ -384,6 +447,11 @@ export function GodEyeReportModal({
         return true;
       } catch (err) {
         if (playbackTokenRef.current !== token) return false;
+        if (!isAutoPlayBlockedError(err) && src.startsWith('blob:')) {
+          const recovered = await attemptSignedUrlFallback();
+          if (recovered) return true;
+          if (usedSignedUrlFallback) return false;
+        }
         setIsSpeaking(false);
         setIsPaused(false);
         setPlayingHighlightId(null);
@@ -435,22 +503,25 @@ export function GodEyeReportModal({
   );
 
   const handleToggleVoiceEnabled = useCallback(() => {
-    setVoiceEnabled((prev) => {
-      const next = !prev;
-      if (!next) {
-        stopCurrentPlayback();
-      }
-      return next;
-    });
-  }, [stopCurrentPlayback]);
+    const next = !voiceEnabled;
+    setVoiceEnabled(next);
+    if (!next) {
+      stopCurrentPlayback();
+    } else {
+      unlockGodEyeAudio();
+    }
+  }, [voiceEnabled, stopCurrentPlayback]);
 
   const handleSelectTab = useCallback(
     (idx: number) => {
       if (idx === activeIdx) return;
       stopCurrentPlayback();
+      if (voiceEnabled) {
+        unlockGodEyeAudio();
+      }
       setActiveIdx(idx);
     },
-    [activeIdx, stopCurrentPlayback],
+    [activeIdx, voiceEnabled, stopCurrentPlayback],
   );
 
   const handleManualRefreshPoll = async () => {
@@ -610,7 +681,10 @@ export function GodEyeReportModal({
     const remainingAfter = getUnpeeledCount(highlightId, activePeelTargets, nextKeys);
 
     if (remainingAfter > 0) {
-      // 1 of 2+ hidden cards revealed -> NEVER play audio yet!
+      // 1 of 2+ hidden cards revealed -> keep audio unlocked for final reveal, NEVER play yet!
+      if (voiceEnabled) {
+        unlockGodEyeAudio();
+      }
       return;
     }
 

@@ -18,11 +18,15 @@ export function SoundToggleButton({
   const { soundEnabled, toggleSoundEnabled } = useSoundEnabled();
   const label = soundEnabled ? '전체 소리 끄기' : '전체 소리 켜기';
 
+  const handleToggleClick = () => {
+    toggleSoundEnabled();
+  };
+
   if (variant === 'pill') {
     return (
       <button
         type="button"
-        onClick={() => toggleSoundEnabled()}
+        onClick={handleToggleClick}
         title={label}
         aria-label={label}
         aria-pressed={soundEnabled}
@@ -45,7 +49,7 @@ export function SoundToggleButton({
   return (
     <button
       type="button"
-      onClick={() => toggleSoundEnabled()}
+      onClick={handleToggleClick}
       title={label}
       aria-label={label}
       aria-pressed={soundEnabled}

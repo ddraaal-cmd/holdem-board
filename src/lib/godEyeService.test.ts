@@ -15,8 +15,10 @@ import {
 } from './godEyeService';
 import {
   SILENT_WAV_DATA_URI,
+  getSharedGodEyeAudio,
   isAutoPlayBlockedError,
   shouldAutoPlayHighlightAudio,
+  unlockGodEyeAudio,
 } from '../utils/godEyeAudio';
 
 describe('Step 4-3: AI God Eye Frontend State, Card Peeling & Quota Helpers', () => {
@@ -287,5 +289,73 @@ describe('Step 4-3: AI God Eye Frontend State, Card Peeling & Quota Helpers', ()
     expect(resolveCardPeelBadgeKind('h1', oppHiddenTarget, fullKeys, 0, '주성이')).toBe(
       'hidden_revealed',
     );
+  });
+
+  it('hardens shared HTMLAudioElement unlock for iOS WebKit (webkit-playsinline, unmuted silent WAV, no load(), active-playback guard)', () => {
+    const attrs = new Map<string, string>();
+    let loadCalls = 0;
+    let playCalls = 0;
+    let pauseCalls = 0;
+
+    class MockHtmlAudio {
+      preload = '';
+      muted = true;
+      paused = true;
+      src = '';
+      currentTime = 0;
+      setAttribute(name: string, value: string) {
+        attrs.set(name, value);
+      }
+      load() {
+        loadCalls += 1;
+      }
+      pause() {
+        pauseCalls += 1;
+        this.paused = true;
+      }
+      play() {
+        playCalls += 1;
+        this.paused = false;
+        return Promise.resolve();
+      }
+    }
+
+    const prevAudio = (globalThis as unknown as { Audio?: unknown }).Audio;
+    Object.defineProperty(globalThis, 'Audio', {
+      value: MockHtmlAudio,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const audio = getSharedGodEyeAudio() as unknown as MockHtmlAudio;
+      expect(audio).toBeTruthy();
+      expect(attrs.get('playsinline')).toBe('true');
+      expect(attrs.get('webkit-playsinline')).toBe('true');
+
+      // Unlock plays silent WAV with muted = false and ZERO audio.load() calls
+      unlockGodEyeAudio();
+      expect(audio.muted).toBe(false);
+      expect(audio.src).toBe(SILENT_WAV_DATA_URI);
+      expect(loadCalls).toBe(0);
+      expect(playCalls).toBe(1);
+
+      // Simulate active real highlight MP3 playing -> unlockGodEyeAudio MUST NOT interrupt it
+      audio.src = 'https://signed.example/h1.mp3';
+      audio.paused = false;
+      const pauseBefore = pauseCalls;
+      const playBefore = playCalls;
+
+      unlockGodEyeAudio();
+      expect(audio.src).toBe('https://signed.example/h1.mp3');
+      expect(pauseCalls).toBe(pauseBefore);
+      expect(playCalls).toBe(playBefore);
+    } finally {
+      Object.defineProperty(globalThis, 'Audio', {
+        value: prevAudio,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });
