@@ -35,6 +35,11 @@ import {
   isIdentityAlreadyExistsError,
   savePendingLinkProvider,
 } from '../utils/authHelper';
+import {
+  type FriendlyTurnTimerSeconds,
+  resolveRoomTurnTimerSeconds,
+  sanitizeFriendlyTurnTimer,
+} from './turnTimer';
 import { supabase } from './supabase';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -65,10 +70,13 @@ function normalizeRoom(raw: Room): Room {
       ? raw.blind_up_reason
       : null;
 
+  const normalizedGameMode: GameMode = raw.game_mode === 'online' ? 'online' : 'offline';
+  const normalizedIsRanked = Boolean(raw.is_ranked);
+
   return {
     ...raw,
-    game_mode: raw.game_mode === 'online' ? 'online' : 'offline',
-    is_ranked: Boolean(raw.is_ranked),
+    game_mode: normalizedGameMode,
+    is_ranked: normalizedIsRanked,
     blind_level:
       typeof raw.blind_level === 'number' && raw.blind_level >= 1
         ? Math.min(8, Math.floor(raw.blind_level))
@@ -92,10 +100,12 @@ function normalizeRoom(raw: Room): Room {
     final_turbo_triggered_at:
       typeof raw.final_turbo_triggered_at === 'string' ? raw.final_turbo_triggered_at : null,
     community_cards: Array.isArray(raw.community_cards) ? raw.community_cards : [],
-    turn_timer_seconds:
-      typeof raw.turn_timer_seconds === 'number' && raw.turn_timer_seconds > 0
-        ? raw.turn_timer_seconds
-        : null,
+    turn_timer_seconds: resolveRoomTurnTimerSeconds({
+      game_mode: normalizedGameMode,
+      is_ranked: normalizedIsRanked,
+      turn_timer_seconds:
+        typeof raw.turn_timer_seconds === 'number' ? raw.turn_timer_seconds : null,
+    }),
     turn_deadline_at: typeof raw.turn_deadline_at === 'string' ? raw.turn_deadline_at : null,
     solo_active_hands:
       typeof raw.solo_active_hands === 'number' && raw.solo_active_hands >= 0
@@ -432,6 +442,7 @@ export async function fetchServerClockOffsetMs(): Promise<number> {
 export async function createRoom(
   nickname: string,
   gameMode: GameMode = 'offline',
+  turnTimerSeconds?: number,
 ): Promise<{ room: Room; player: Player; profile: PlayerProfile | null }> {
   const client = requireClient();
   const userId = await ensureAnonymousAuth();
@@ -448,8 +459,9 @@ export async function createRoom(
     // Do not block room creation if Step 3-1 migration has not been executed yet
   }
 
-  // Mandatory 25s timer for ALL online rooms; strictly NULL for offline mode
-  const effectiveTimer = gameMode === 'online' ? 25 : null;
+  // Friendly online rooms: validated 25 / 45 (default) / 60s; strictly NULL for offline mode
+  const effectiveTimer =
+    gameMode === 'online' ? sanitizeFriendlyTurnTimer(turnTimerSeconds) : null;
 
   // Try up to 5 times in the extremely unlikely event of a 6-char code collision
   let createdRoom: Room | null = null;
@@ -577,6 +589,121 @@ export async function joinRoomByCode(
   }
 
   return { room: normalizedRoom, player, profile };
+}
+
+export interface FriendlyRoomInvitePreview {
+  code: string;
+  status: Room['status'];
+  turn_timer_seconds: FriendlyTurnTimerSeconds;
+  player_count: number;
+  max_players: number;
+}
+
+/**
+ * Fetches lightweight public preview info (turn timer & occupancy) for a 6-char Friendly room code.
+ * Ranked & offline codes strictly return `null` (zero information leakage).
+ */
+export async function fetchFriendlyRoomInvitePreview(
+  code: string,
+): Promise<FriendlyRoomInvitePreview | null> {
+  const cleanCode = code.trim().replace(/\s+/g, '').toUpperCase();
+  if (cleanCode.length !== 6) return null;
+
+  const client = requireClient();
+
+  const { data, error } = await client.rpc('get_friendly_room_invite_info', {
+    p_code: cleanCode,
+  });
+
+  if (!error && data && typeof data === 'object') {
+    const parsed = data as {
+      found?: boolean;
+      code?: string;
+      status?: string;
+      turn_timer_seconds?: number | null;
+      player_count?: number;
+      max_players?: number;
+    };
+    if (!parsed.found) return null;
+    const resolved = resolveRoomTurnTimerSeconds({
+      game_mode: 'online',
+      is_ranked: false,
+      turn_timer_seconds:
+        typeof parsed.turn_timer_seconds === 'number' ? parsed.turn_timer_seconds : null,
+    });
+    return {
+      code: typeof parsed.code === 'string' ? parsed.code : cleanCode,
+      status:
+        parsed.status === 'playing' || parsed.status === 'finished' ? parsed.status : 'waiting',
+      turn_timer_seconds: sanitizeFriendlyTurnTimer(resolved),
+      player_count: typeof parsed.player_count === 'number' ? parsed.player_count : 0,
+      max_players: typeof parsed.max_players === 'number' ? parsed.max_players : 6,
+    };
+  }
+
+  // Graceful fallback when Step 4-9 RPC is not yet deployed (authenticated sessions only)
+  const { data: sessionData } = await client.auth.getSession();
+  if (!sessionData.session?.user?.id) {
+    return null;
+  }
+
+  const { data: roomRow } = await client
+    .from('rooms')
+    .select('id, code, game_mode, is_ranked, status, turn_timer_seconds')
+    .eq('code', cleanCode)
+    .maybeSingle();
+
+  if (!roomRow || roomRow.game_mode !== 'online' || roomRow.is_ranked) {
+    return null;
+  }
+
+  const resolved = resolveRoomTurnTimerSeconds({
+    game_mode: 'online',
+    is_ranked: false,
+    turn_timer_seconds:
+      typeof roomRow.turn_timer_seconds === 'number' ? roomRow.turn_timer_seconds : null,
+  });
+
+  const { count } = await client
+    .from('players')
+    .select('id', { count: 'exact', head: true })
+    .eq('room_id', roomRow.id);
+
+  return {
+    code: roomRow.code,
+    status:
+      roomRow.status === 'playing' || roomRow.status === 'finished' ? roomRow.status : 'waiting',
+    turn_timer_seconds: sanitizeFriendlyTurnTimer(resolved),
+    player_count: typeof count === 'number' ? count : 0,
+    max_players: 6,
+  };
+}
+
+/**
+ * Host-only RPC to update the turn timer (25 / 45 / 60s) of a waiting Friendly online room.
+ */
+export async function updateFriendlyRoomTurnTimer(
+  roomId: string,
+  turnTimerSeconds: number,
+): Promise<{ ok: boolean; turn_timer_seconds: FriendlyTurnTimerSeconds }> {
+  const client = requireClient();
+  await ensureAnonymousAuth();
+
+  const safeTimer = sanitizeFriendlyTurnTimer(turnTimerSeconds);
+  const { data, error } = await client.rpc('update_friendly_room_turn_timer', {
+    p_room_id: roomId,
+    p_turn_timer_seconds: safeTimer,
+  });
+
+  if (error || !data) {
+    throw new Error(mapRpcError(error?.message));
+  }
+
+  const parsed = data as { ok?: boolean; turn_timer_seconds?: number };
+  return {
+    ok: Boolean(parsed.ok),
+    turn_timer_seconds: sanitizeFriendlyTurnTimer(parsed.turn_timer_seconds),
+  };
 }
 
 export async function fetchRoomSnapshotByCode(code: string): Promise<GameStateSnapshot | null> {
@@ -1593,6 +1720,11 @@ function mapRpcError(message?: string): string {
   if (message.includes('NOT_RANKED_ROOM')) return '랭크 게임 방이 아닙니다.';
   if (message.includes('USE_FORFEIT_RANKED_MATCH'))
     return '진행 중인 공식 랭크전은 기권 절차를 통해서만 나갈 수 있습니다.';
+  if (message.includes('TIMER_FRIENDLY_ONLY'))
+    return '턴 제한 시간은 친선·연습방에서만 변경할 수 있습니다.';
+  if (message.includes('TIMER_HOST_ONLY')) return '방장만 턴 제한 시간을 변경할 수 있습니다.';
+  if (message.includes('TIMER_WAITING_ONLY'))
+    return '게임 시작 전 대기실에서만 턴 제한 시간을 변경할 수 있습니다.';
   if (message.includes('FRIENDLY_ONLY')) return '친선·연습방에서만 대기실로 복귀할 수 있습니다.';
   if (message.includes('ROOM_NOT_FINISHED')) return '종료된 게임에서만 대기실로 복귀할 수 있습니다.';
   if (message.includes('BOTS_NOT_ALLOWED'))

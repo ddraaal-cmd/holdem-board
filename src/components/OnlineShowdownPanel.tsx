@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowRight, ChevronDown, ChevronUp, Loader2, RotateCcw, Timer, Trophy } from 'lucide-react';
 import type { HandSettlementRecord, Player, Room } from '../types/game';
 import { getNextHandBlindPreview } from '../lib/pokerEngine';
+import { resolveRoomTurnTimerSeconds } from '../lib/turnTimer';
 import type { DeckColorMode } from '../lib/uiPrefs';
 import { PlayingCard } from './PlayingCard';
 
@@ -41,11 +42,12 @@ export function OnlineShowdownPanel({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const survivorsCount = players.filter((p) => !p.is_eliminated && p.chips > 0).length;
+  const effectiveTurnTimer = resolveRoomTurnTimerSeconds(room);
   const isAutoNextEnabled = Boolean(
     settlement &&
       room.game_mode === 'online' &&
-      typeof room.turn_timer_seconds === 'number' &&
-      room.turn_timer_seconds > 0 &&
+      effectiveTurnTimer !== null &&
+      effectiveTurnTimer > 0 &&
       room.status === 'playing' &&
       survivorsCount >= 2,
   );

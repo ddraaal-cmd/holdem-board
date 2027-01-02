@@ -30,6 +30,11 @@ import { evaluateHand } from '../lib/poker';
 import { getBlindInfoFromRoom, getRoleSeats, STREET_LABELS } from '../lib/pokerEngine';
 import { computeExpectedForfeitRank, isPlayerSpectatingEliminated } from '../lib/rankedLp';
 import {
+  formatTurnTimerLabel,
+  getFriendlyTurnTimerMeta,
+  resolveRoomTurnTimerSeconds,
+} from '../lib/turnTimer';
+import {
   type DeckColorMode,
   loadDeckColorMode,
   saveDeckColorMode,
@@ -215,8 +220,12 @@ export function PokerTable({
     room.final_turbo_triggered_at,
   ]);
   const isOnlineMode = room.game_mode === 'online';
+  const effectiveTurnTimer = resolveRoomTurnTimerSeconds(room);
+  const effectiveTurnTimerLabel = formatTurnTimerLabel(effectiveTurnTimer);
+  const friendlyTurnTimerMeta =
+    isOnlineMode && !room.is_ranked ? getFriendlyTurnTimerMeta(effectiveTurnTimer) : null;
   const isTimedOnlineRoom =
-    isOnlineMode && typeof room.turn_timer_seconds === 'number' && room.turn_timer_seconds > 0;
+    isOnlineMode && effectiveTurnTimer !== null && effectiveTurnTimer > 0;
   const communityCards = room.community_cards ?? [];
 
   const myHoleRow = me ? holeCardsByPlayerId[me.id] : undefined;
@@ -364,7 +373,7 @@ export function PokerTable({
     const remainingMs = deadlineMs - estimatedServerNow;
     const totalSeconds = currentTurnPlayer?.is_sitting_out
       ? 2
-      : (room.turn_timer_seconds ?? 25);
+      : (effectiveTurnTimer ?? 25);
     const totalMs = Math.max(1000, totalSeconds * 1000);
     const secondsLeft = Math.max(0, Math.ceil(remainingMs / 1000));
     const progressPercent = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
@@ -382,7 +391,7 @@ export function PokerTable({
   }, [
     isTimerActiveNow,
     room.turn_deadline_at,
-    room.turn_timer_seconds,
+    effectiveTurnTimer,
     timerTickNowMs,
     serverClockOffsetMs,
     currentTurnPlayer?.is_sitting_out,
@@ -830,7 +839,7 @@ export function PokerTable({
     ) : null;
 
     const timerBar =
-      isTurn && turnTimerMeta.state.active ? (
+      isTurn && turnTimerMeta.state.active && !showAiBadge ? (
         <div className="mt-1 h-1 w-full rounded-full bg-slate-800/90 overflow-hidden">
           <div
             className={`h-full rounded-full transition-[width] duration-100 ease-linear ${
@@ -1314,6 +1323,19 @@ export function PokerTable({
                 </span>
               );
             })()}
+            {isTimedOnlineRoom && effectiveTurnTimerLabel && (
+              <span
+                title={
+                  friendlyTurnTimerMeta
+                    ? `턴 제한 시간 ${friendlyTurnTimerMeta.label}`
+                    : `턴 제한 시간 ${effectiveTurnTimer}초`
+                }
+                className="hidden sm:inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded bg-amber-500/15 border border-amber-400/45 text-amber-200 whitespace-nowrap shrink-0"
+              >
+                <Timer className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                <span>{effectiveTurnTimerLabel}</span>
+              </span>
+            )}
           </div>
 
           {/* Right Utility Controls: Hand Rankings (Both Modes) + 4-Color (Online ONLY) + Sync + Leave */}
@@ -1366,15 +1388,28 @@ export function PokerTable({
           </div>
         </div>
 
-        {/* Mobile-only compact permanent Final Turbo badge strip (avoids overflowing Row 1 on 360px screens) */}
-        {blind.isFinalTurbo && (
-          <div className="sm:hidden flex items-center justify-between gap-2 px-2 py-0.5 rounded-lg bg-gradient-to-r from-amber-500/20 via-orange-500/15 to-amber-500/20 border border-amber-400/55 text-[10px] font-extrabold text-amber-200">
-            <span className="whitespace-nowrap">🔥 파이널 터보 · 5핸드 업</span>
-            <span className="font-mono text-amber-100/90 whitespace-nowrap">
-              {blind.isMaxLevel
-                ? `MAX ${blind.sb}/${blind.bb}`
-                : `다음 업까지 ${blind.handsRemaining}핸드`}
-            </span>
+        {/* Mobile-only compact top info strip: Turn Timer Setting (+ Final Turbo when active) */}
+        {(blind.isFinalTurbo || (isTimedOnlineRoom && effectiveTurnTimerLabel)) && (
+          <div className="sm:hidden flex items-center justify-between gap-2">
+            {isTimedOnlineRoom && effectiveTurnTimerLabel && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-400/45 text-[10px] font-extrabold text-amber-200 whitespace-nowrap shrink-0">
+                <Timer className="w-3 h-3 text-amber-300 shrink-0" />
+                <span>
+                  {effectiveTurnTimerLabel}
+                  {friendlyTurnTimerMeta ? ` · ${friendlyTurnTimerMeta.tag}` : ''}
+                </span>
+              </span>
+            )}
+            {blind.isFinalTurbo && (
+              <div className="flex-1 flex items-center justify-between gap-1.5 px-2 py-0.5 rounded-lg bg-gradient-to-r from-amber-500/20 via-orange-500/15 to-amber-500/20 border border-amber-400/55 text-[10px] font-extrabold text-amber-200 min-w-0">
+                <span className="whitespace-nowrap truncate">🔥 파이널 터보 · 5핸드 업</span>
+                <span className="font-mono text-amber-100/90 whitespace-nowrap shrink-0">
+                  {blind.isMaxLevel
+                    ? `MAX ${blind.sb}/${blind.bb}`
+                    : `${blind.handsRemaining}핸드`}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </header>
@@ -1460,10 +1495,10 @@ export function PokerTable({
                     헤즈업
                   </span>
                 )}
-                {isTimedOnlineRoom && (
-                  <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1 py-0.5 rounded bg-slate-900/80 border border-emerald-600/35 text-emerald-200 shrink-0">
+                {isTimedOnlineRoom && effectiveTurnTimerLabel && (
+                  <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-900/80 border border-emerald-600/35 text-emerald-200 shrink-0">
                     <Timer className="w-2.5 h-2.5 text-amber-300" />
-                    {room.turn_timer_seconds}s
+                    {effectiveTurnTimerLabel}
                   </span>
                 )}
                 {isOnlineMode && showdownHighlight.isActive && (

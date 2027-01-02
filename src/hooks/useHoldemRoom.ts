@@ -77,8 +77,14 @@ import {
   signInWithSocialOAuth,
   signOutSocialAccount,
   triggerTurnTimeout,
+  updateFriendlyRoomTurnTimer,
   updateNickname,
 } from '../lib/roomService';
+import {
+  type FriendlyTurnTimerSeconds,
+  resolveRoomTurnTimerSeconds,
+  sanitizeFriendlyTurnTimer,
+} from '../lib/turnTimer';
 import {
   clearStoredSession,
   loadStoredSession,
@@ -1788,34 +1794,45 @@ export function useHoldemRoom() {
     [refreshMyProfile],
   );
 
-  const handleCreateRoom = useCallback(async (nickname: string, gameMode: GameMode = 'offline') => {
-    setError(null);
-    setIsBusy(true);
-    try {
-      const { room: createdRoom, player, profile } = await createRoom(nickname, gameMode);
-      if (player.user_id) {
-        setUserId(player.user_id);
-        saveStoredSession({
-          roomCode: createdRoom.code,
-          nickname: player.nickname,
-          userId: player.user_id,
-        });
+  const handleCreateRoom = useCallback(
+    async (
+      nickname: string,
+      gameMode: GameMode = 'offline',
+      turnTimerSeconds?: FriendlyTurnTimerSeconds,
+    ) => {
+      setError(null);
+      setIsBusy(true);
+      try {
+        const { room: createdRoom, player, profile } = await createRoom(
+          nickname,
+          gameMode,
+          gameMode === 'online' ? sanitizeFriendlyTurnTimer(turnTimerSeconds) : undefined,
+        );
+        if (player.user_id) {
+          setUserId(player.user_id);
+          saveStoredSession({
+            roomCode: createdRoom.code,
+            nickname: player.nickname,
+            userId: player.user_id,
+          });
+        }
+        if (profile) setMyProfile(profile);
+        const snap = await fetchRoomSnapshotById(createdRoom.id);
+        if (snap) {
+          setRoom(snap.room);
+          setPlayers(snap.players);
+        }
+        if (window.location.search) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '방 생성에 실패했습니다.');
+      } finally {
+        setIsBusy(false);
       }
-      if (profile) setMyProfile(profile);
-      const snap = await fetchRoomSnapshotById(createdRoom.id);
-      if (snap) {
-        setRoom(snap.room);
-        setPlayers(snap.players);
-      }
-      if (window.location.search) {
-        window.history.replaceState({}, '', window.location.pathname);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '방 생성에 실패했습니다.');
-    } finally {
-      setIsBusy(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   const handleJoinRankedQueue = useCallback(
     async (nickname: string) => {
@@ -2026,6 +2043,38 @@ export function useHoldemRoom() {
     [],
   );
 
+  const handleUpdateFriendlyTurnTimer = useCallback(
+    async (nextSeconds: FriendlyTurnTimerSeconds) => {
+      const currentRoom = roomRef.current;
+      if (
+        !currentRoom ||
+        currentRoom.status !== 'waiting' ||
+        currentRoom.game_mode !== 'online' ||
+        currentRoom.is_ranked
+      ) {
+        return;
+      }
+
+      const safeSeconds = sanitizeFriendlyTurnTimer(nextSeconds);
+      if (resolveRoomTurnTimerSeconds(currentRoom) === safeSeconds) {
+        return;
+      }
+
+      setError(null);
+      setIsBusy(true);
+      try {
+        await updateFriendlyRoomTurnTimer(currentRoom.id, safeSeconds);
+        await syncByRoomId(currentRoom.id);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '턴 제한 시간 변경에 실패했습니다.');
+        await syncByRoomId(currentRoom.id);
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [syncByRoomId],
+  );
+
   const handleAddBot = useCallback(async () => {
     const currentRoom = roomRef.current;
     if (
@@ -2203,10 +2252,11 @@ export function useHoldemRoom() {
   const handleAutoStartNextHand = useCallback(
     async (expectedHandNumber: number) => {
       const currentRoom = roomRef.current;
+      const effectiveTurnTimer = currentRoom ? resolveRoomTurnTimerSeconds(currentRoom) : null;
       if (
         !currentRoom ||
         currentRoom.game_mode !== 'online' ||
-        !currentRoom.turn_timer_seconds ||
+        !effectiveTurnTimer ||
         currentRoom.status !== 'playing' ||
         currentRoom.street !== 'showdown' ||
         currentRoom.hand_number !== expectedHandNumber
@@ -2434,6 +2484,7 @@ export function useHoldemRoom() {
     refreshProfile: refreshMyProfile,
     createRoom: handleCreateRoom,
     joinRoom: handleJoinRoom,
+    updateFriendlyTurnTimer: handleUpdateFriendlyTurnTimer,
     addBot: handleAddBot,
     removeBot: handleRemoveBot,
     joinRankedQueue: handleJoinRankedQueue,

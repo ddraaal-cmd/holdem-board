@@ -54,6 +54,7 @@ export function App() {
     equipBadge,
     createRoom,
     joinRoom,
+    updateFriendlyTurnTimer,
     addBot,
     removeBot,
     joinRankedQueue,
@@ -196,6 +197,7 @@ export function App() {
       isHost={isHost}
       isBusy={isBusy}
       error={error}
+      onUpdateTurnTimer={updateFriendlyTurnTimer}
       onAddBot={addBot}
       onRemoveBot={removeBot}
       onStartGame={startGame}

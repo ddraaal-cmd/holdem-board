@@ -41,7 +41,18 @@ import type {
 import type { RankedQueueViewState } from '../hooks/useHoldemRoom';
 import { formatCooldownMMSS } from '../lib/rankedLp';
 import type { JoinRoomExpectedMode } from '../lib/roomAccess';
+import {
+  type FriendlyRoomInvitePreview,
+  fetchFriendlyRoomInvitePreview,
+} from '../lib/roomService';
 import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  DEFAULT_FRIENDLY_TURN_TIMER_SECONDS,
+  FRIENDLY_TURN_TIMER_OPTION_META,
+  type FriendlyTurnTimerSeconds,
+  formatTurnTimerLabel,
+  getFriendlyTurnTimerMeta,
+} from '../lib/turnTimer';
 import { formatProviderLabel } from '../utils/authHelper';
 import type { AccountLinkModalMode } from './AccountLinkModal';
 import { BadgeCollectionModal } from './BadgeCollectionModal';
@@ -70,7 +81,11 @@ interface EntryScreenProps {
   error: string | null;
   onUpdateNickname: (nickname: string) => Promise<UpdateNicknameResult>;
   onEquipBadge: (badgeId: string | null) => Promise<{ ok: boolean; error?: string }>;
-  onCreateRoom: (nickname: string, gameMode: GameMode) => Promise<void>;
+  onCreateRoom: (
+    nickname: string,
+    gameMode: GameMode,
+    turnTimerSeconds?: FriendlyTurnTimerSeconds,
+  ) => Promise<void>;
   onJoinRoom: (
     code: string,
     nickname: string,
@@ -87,7 +102,7 @@ interface EntryScreenProps {
 
 type PendingAction =
   | { type: 'ranked' }
-  | { type: 'create_friendly' }
+  | { type: 'create_friendly'; turnTimerSeconds: FriendlyTurnTimerSeconds }
   | { type: 'join_friendly'; code: string }
   | { type: 'create_offline' }
   | { type: 'join_offline'; code: string };
@@ -124,9 +139,15 @@ export function EntryScreen({
   const [friendlyTab, setFriendlyTab] = useState<'create' | 'join'>(
     initialRoomCode && initialJoinMode === 'friendly' ? 'join' : 'create',
   );
+  const [friendlyTurnTimer, setFriendlyTurnTimer] = useState<FriendlyTurnTimerSeconds>(
+    DEFAULT_FRIENDLY_TURN_TIMER_SECONDS,
+  );
   const [friendlyCode, setFriendlyCode] = useState(() =>
     initialJoinMode === 'friendly' ? sanitizeRoomCode(initialRoomCode) : '',
   );
+  const [friendlyInvitePreview, setFriendlyInvitePreview] =
+    useState<FriendlyRoomInvitePreview | null>(null);
+  const [isLoadingInvitePreview, setIsLoadingInvitePreview] = useState(false);
 
   // Tier 3: Offline Chip Board accordion — collapsed by default (opens only for explicit offline invite)
   const [isOfflineOpen, setIsOfflineOpen] = useState(
@@ -155,7 +176,48 @@ export function EntryScreen({
 
   const normalizedFriendlyCode = sanitizeRoomCode(friendlyCode);
   const normalizedOfflineCode = sanitizeRoomCode(offlineCode);
+  const isFromFriendlyInviteLink = Boolean(
+    initialRoomCode &&
+      initialJoinMode === 'friendly' &&
+      normalizedFriendlyCode === sanitizeRoomCode(initialRoomCode),
+  );
   const effectiveNickname = myProfile?.nickname?.trim() ?? '';
+
+  // Live preview of invited/entered Friendly room's turn timer & occupancy (ranked/offline strictly hidden)
+  useEffect(() => {
+    if (!isSupabaseConfigured || friendlyTab !== 'join' || normalizedFriendlyCode.length !== 6) {
+      setFriendlyInvitePreview(null);
+      setIsLoadingInvitePreview(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingInvitePreview(true);
+
+    const timer = window.setTimeout(() => {
+      void fetchFriendlyRoomInvitePreview(normalizedFriendlyCode)
+        .then((preview) => {
+          if (!cancelled) {
+            setFriendlyInvitePreview(preview);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setFriendlyInvitePreview(null);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setIsLoadingInvitePreview(false);
+          }
+        });
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [friendlyTab, normalizedFriendlyCode]);
   const hasActiveRankedLock = Boolean(activeRankedRoom?.has_active_room && activeRankedRoom.room_id);
   const rankedGamesPlayed = myProfile?.games_played ?? 0;
   const beginnerShieldRemaining = Math.max(0, 3 - rankedGamesPlayed);
@@ -201,7 +263,7 @@ export function EntryScreen({
         void onJoinRankedQueue(nick);
         break;
       case 'create_friendly':
-        void onCreateRoom(nick, 'online');
+        void onCreateRoom(nick, 'online', action.turnTimerSeconds);
         break;
       case 'join_friendly':
         setFriendlyCode(action.code);
@@ -663,58 +725,137 @@ export function EntryScreen({
         </div>
 
         {friendlyTab === 'create' ? (
-          <div className="space-y-1.5">
+          <div className="space-y-2.5">
+            {/* Friendly-Only Turn Timer Selector (25s / 45s Default / 60s) */}
+            <div className="rounded-2xl bg-slate-950/75 border border-slate-800/90 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-200">
+                  <Timer className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>턴 제한 시간</span>
+                </span>
+                <span className="text-[10px] font-semibold text-slate-400">
+                  대기실에서도 변경 가능
+                </span>
+              </div>
+              <div
+                className="grid grid-cols-3 gap-1.5"
+                role="radiogroup"
+                aria-label="친선전 턴 제한 시간"
+              >
+                {FRIENDLY_TURN_TIMER_OPTION_META.map((opt) => {
+                  const isSelected = friendlyTurnTimer === opt.seconds;
+                  return (
+                    <button
+                      key={opt.seconds}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      disabled={isBusy}
+                      onClick={() => setFriendlyTurnTimer(opt.seconds)}
+                      className={`min-h-[40px] px-1.5 py-1.5 rounded-xl border text-[11px] sm:text-xs font-extrabold whitespace-nowrap active:scale-[0.98] disabled:opacity-50 touch-manipulation transition ${
+                        isSelected
+                          ? 'bg-emerald-500/20 border-emerald-400/75 text-emerald-100 shadow-sm shadow-emerald-950/60'
+                          : 'bg-slate-900/90 border-slate-700/80 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <button
               type="button"
               disabled={isBusy || !isSupabaseConfigured}
-              onClick={() => ensureNickAndRun({ type: 'create_friendly' })}
+              onClick={() =>
+                ensureNickAndRun({
+                  type: 'create_friendly',
+                  turnTimerSeconds: friendlyTurnTimer,
+                })
+              }
               className="w-full min-h-[44px] py-2.5 rounded-2xl font-bold text-sm bg-emerald-700 hover:bg-emerald-600 text-white shadow-md shadow-emerald-950/50 active:scale-[0.99] disabled:opacity-45 touch-manipulation transition"
             >
-              {isBusy ? '연결 중...' : '친선방 만들기'}
+              {isBusy ? '연결 중...' : `친선방 만들기 (${formatTurnTimerLabel(friendlyTurnTimer)})`}
             </button>
             <p className="text-[11px] text-slate-400 px-0.5 leading-snug">
               혼자 방을 만든 뒤 대기실에서 AI 봇을 초대해 바로 연습할 수 있어요.
             </p>
           </div>
         ) : (
-          <form onSubmit={handleFriendlyJoinSubmit} className="flex items-stretch gap-2">
-            <input
-              type="text"
-              inputMode="text"
-              autoCapitalize="characters"
-              autoCorrect="off"
-              autoComplete="off"
-              spellCheck={false}
-              value={friendlyCode}
-              onCompositionStart={() => {
-                isComposingFriendlyRef.current = true;
-              }}
-              onCompositionEnd={(e) => {
-                isComposingFriendlyRef.current = false;
-                setFriendlyCode(sanitizeRoomCode(e.currentTarget.value));
-              }}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (isComposingFriendlyRef.current) {
-                  setFriendlyCode(val);
-                } else {
-                  setFriendlyCode(sanitizeRoomCode(val));
-                }
-              }}
-              onPaste={handleFriendlyPaste}
-              maxLength={6}
-              placeholder="방 코드 6자리"
-              aria-label="친선방 코드 6자리"
-              className="flex-1 min-w-0 rounded-2xl bg-slate-950/90 border border-slate-700/80 px-3 py-2.5 text-center text-base font-mono font-bold uppercase tracking-[0.22em] text-amber-300 placeholder:text-slate-500 placeholder:normal-case placeholder:tracking-normal placeholder:font-sans placeholder:text-xs focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
-            />
-            <button
-              type="submit"
-              disabled={isBusy || !isSupabaseConfigured || normalizedFriendlyCode.length !== 6}
-              className="min-h-[44px] px-4 rounded-2xl font-bold text-sm bg-emerald-700 hover:bg-emerald-600 text-white shadow-md shadow-emerald-950/50 active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none touch-manipulation transition shrink-0"
-            >
-              입장
-            </button>
-          </form>
+          <div className="space-y-2">
+            {/* Friendly Invite / Code Preview Banner showing current turn timer setting */}
+            {friendlyInvitePreview ? (
+              <div className="rounded-2xl bg-emerald-950/45 border border-emerald-600/45 px-3 py-2 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-extrabold text-emerald-200 truncate">
+                      {isFromFriendlyInviteLink ? '친선방 초대' : '친선방 확인됨'}
+                    </span>
+                    <span className="text-[10px] font-mono font-bold text-slate-300 shrink-0">
+                      {friendlyInvitePreview.status === 'waiting'
+                        ? `대기 중 · ${friendlyInvitePreview.player_count}/${friendlyInvitePreview.max_players}명`
+                        : friendlyInvitePreview.status === 'playing'
+                          ? '이미 시작됨'
+                          : '종료된 방'}
+                    </span>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-[10.5px] font-extrabold text-amber-200 whitespace-nowrap shrink-0">
+                  <Timer className="w-3 h-3 text-amber-300 shrink-0" />
+                  <span>
+                    {formatTurnTimerLabel(friendlyInvitePreview.turn_timer_seconds)}
+                    {getFriendlyTurnTimerMeta(friendlyInvitePreview.turn_timer_seconds)?.tag
+                      ? ` · ${getFriendlyTurnTimerMeta(friendlyInvitePreview.turn_timer_seconds)?.tag}`
+                      : ''}
+                  </span>
+                </span>
+              </div>
+            ) : isFromFriendlyInviteLink && isLoadingInvitePreview ? (
+              <div className="rounded-2xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-[11px] text-slate-400">
+                초대받은 친선방의 턴 시간 설정을 확인 중...
+              </div>
+            ) : null}
+
+            <form onSubmit={handleFriendlyJoinSubmit} className="flex items-stretch gap-2">
+              <input
+                type="text"
+                inputMode="text"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                autoComplete="off"
+                spellCheck={false}
+                value={friendlyCode}
+                onCompositionStart={() => {
+                  isComposingFriendlyRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  isComposingFriendlyRef.current = false;
+                  setFriendlyCode(sanitizeRoomCode(e.currentTarget.value));
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (isComposingFriendlyRef.current) {
+                    setFriendlyCode(val);
+                  } else {
+                    setFriendlyCode(sanitizeRoomCode(val));
+                  }
+                }}
+                onPaste={handleFriendlyPaste}
+                maxLength={6}
+                placeholder="방 코드 6자리"
+                aria-label="친선방 코드 6자리"
+                className="flex-1 min-w-0 rounded-2xl bg-slate-950/90 border border-slate-700/80 px-3 py-2.5 text-center text-base font-mono font-bold uppercase tracking-[0.22em] text-amber-300 placeholder:text-slate-500 placeholder:normal-case placeholder:tracking-normal placeholder:font-sans placeholder:text-xs focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+              />
+              <button
+                type="submit"
+                disabled={isBusy || !isSupabaseConfigured || normalizedFriendlyCode.length !== 6}
+                className="min-h-[44px] px-4 rounded-2xl font-bold text-sm bg-emerald-700 hover:bg-emerald-600 text-white shadow-md shadow-emerald-950/50 active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none touch-manipulation transition shrink-0"
+              >
+                입장
+              </button>
+            </form>
+          </div>
         )}
       </section>
 

@@ -15,6 +15,13 @@ import {
 } from 'lucide-react';
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
 import { canDisplayRoomCode } from '../lib/roomAccess';
+import {
+  FRIENDLY_TURN_TIMER_OPTION_META,
+  type FriendlyTurnTimerSeconds,
+  formatTurnTimerLabel,
+  getFriendlyTurnTimerMeta,
+  resolveRoomTurnTimerSeconds,
+} from '../lib/turnTimer';
 import type { Player, Room } from '../types/game';
 import { SoundToggleButton } from './SoundToggleButton';
 
@@ -25,6 +32,7 @@ interface WaitingLobbyProps {
   isHost: boolean;
   isBusy: boolean;
   error: string | null;
+  onUpdateTurnTimer: (seconds: FriendlyTurnTimerSeconds) => Promise<void>;
   onAddBot: () => Promise<void>;
   onRemoveBot: (playerId: string) => Promise<void>;
   onStartGame: () => Promise<void>;
@@ -38,6 +46,7 @@ export function WaitingLobby({
   isHost,
   isBusy,
   error,
+  onUpdateTurnTimer,
   onAddBot,
   onRemoveBot,
   onStartGame,
@@ -56,6 +65,9 @@ export function WaitingLobby({
   };
 
   const isFriendlyOnline = room.game_mode === 'online' && !room.is_ranked;
+  const effectiveTurnTimer = resolveRoomTurnTimerSeconds(room);
+  const effectiveTurnTimerLabel = formatTurnTimerLabel(effectiveTurnTimer);
+  const friendlyTimerMeta = isFriendlyOnline ? getFriendlyTurnTimerMeta(effectiveTurnTimer) : null;
   const inviteMode = isFriendlyOnline ? 'friendly' : 'offline';
   const inviteUrl = `${window.location.origin}/?room=${room.code}&mode=${inviteMode}`;
   const showRoomCodeCard = canDisplayRoomCode(room);
@@ -85,10 +97,10 @@ export function WaitingLobby({
               </span>
             );
           })()}
-          {room.game_mode === 'online' && room.turn_timer_seconds && (
+          {room.game_mode === 'online' && effectiveTurnTimerLabel && (
             <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300">
               <Timer className="w-3 h-3" />
-              {room.turn_timer_seconds}초
+              {effectiveTurnTimerLabel}
             </span>
           )}
         </div>
@@ -107,9 +119,20 @@ export function WaitingLobby({
 
       {/* Room Code Card (Private Waiting Room ONLY — strictly hidden in ranked & playing screens) */}
       {showRoomCodeCard && (
-        <div className="rounded-3xl bg-gradient-to-b from-emerald-950/75 to-slate-900/90 border border-emerald-700/50 p-5 text-center shadow-xl mb-5">
-          <div className="text-xs font-medium text-emerald-300/90 uppercase tracking-wider">
-            방 코드 공유
+        <div className="rounded-3xl bg-gradient-to-b from-emerald-950/75 to-slate-900/90 border border-emerald-700/50 p-5 text-center shadow-xl mb-4">
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            <span className="text-xs font-medium text-emerald-300/90 uppercase tracking-wider">
+              방 코드 공유
+            </span>
+            {isFriendlyOnline && effectiveTurnTimerLabel && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-[10.5px] font-extrabold text-amber-200">
+                <Timer className="w-3 h-3 text-amber-300 shrink-0" />
+                <span>
+                  {effectiveTurnTimerLabel}
+                  {friendlyTimerMeta ? ` · ${friendlyTimerMeta.tag}` : ''}
+                </span>
+              </span>
+            )}
           </div>
           <div className="mt-2 text-4xl font-mono font-extrabold tracking-[0.25em] text-amber-300">
             {room.code}
@@ -150,6 +173,68 @@ export function WaitingLobby({
               )}
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Friendly-Only Waiting Room Turn Timer Settings (Host Editable / Guest Live Sync) */}
+      {isFriendlyOnline && effectiveTurnTimer !== null && (
+        <div className="rounded-3xl bg-slate-900/80 border border-slate-800 p-4 mb-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-200">
+              <Timer className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>턴 제한 시간</span>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-amber-200">
+              {effectiveTurnTimerLabel}
+              {friendlyTimerMeta ? ` (${friendlyTimerMeta.tag})` : ''}
+            </span>
+          </div>
+
+          {isHost ? (
+            <>
+              <div
+                className="grid grid-cols-3 gap-2"
+                role="radiogroup"
+                aria-label="대기실 친선전 턴 제한 시간 설정"
+              >
+                {FRIENDLY_TURN_TIMER_OPTION_META.map((opt) => {
+                  const isSelected = effectiveTurnTimer === opt.seconds;
+                  return (
+                    <button
+                      key={opt.seconds}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      disabled={isBusy}
+                      onClick={() => {
+                        if (!isSelected) {
+                          void onUpdateTurnTimer(opt.seconds);
+                        }
+                      }}
+                      className={`min-h-[42px] px-2 py-2 rounded-2xl border text-xs font-extrabold whitespace-nowrap active:scale-[0.98] disabled:opacity-50 touch-manipulation transition ${
+                        isSelected
+                          ? 'bg-emerald-500/20 border-emerald-400/75 text-emerald-100 shadow-sm shadow-emerald-950/60'
+                          : 'bg-slate-950/75 border-slate-700/80 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-slate-400 leading-snug">
+                방장만 게임 시작 전 변경할 수 있으며 모든 참가자에게 즉시 동기화됩니다. AI 봇은 제한 시간과 무관하게 바로 행동합니다.
+              </p>
+            </>
+          ) : (
+            <p className="text-xs text-slate-400 leading-snug">
+              현재 방 설정은{' '}
+              <strong className="text-amber-200 font-bold">
+                {friendlyTimerMeta?.label ?? effectiveTurnTimerLabel}
+              </strong>
+              입니다. 방장이 게임 시작 전 변경할 수 있습니다.
+            </p>
+          )}
         </div>
       )}
 
@@ -272,9 +357,9 @@ export function WaitingLobby({
           <div>• 시작 칩: 1,000 · 시작 블라인드: 5 / 10</div>
           <div>• 매 8핸드 완료마다 블라인드 자동 상승 (최대 100 / 200)</div>
           <div>• 2인부터 시작 가능 (헤즈업 블라인드 반전 규칙 자동 적용)</div>
-          {room.game_mode === 'online' && room.turn_timer_seconds && (
+          {room.game_mode === 'online' && effectiveTurnTimer !== null && (
             <div className="text-amber-300/90">
-              • 턴 제한 {room.turn_timer_seconds}초 · 2회 연속 초과 시 자동 자리 비움
+              • 턴 제한 {effectiveTurnTimer}초 · 2회 연속 초과 시 자동 자리 비움
             </div>
           )}
         </div>
