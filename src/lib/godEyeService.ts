@@ -195,7 +195,7 @@ export const QUOTA_EXHAUSTED_TOAST =
 
 export const INSUFFICIENT_HANDS_LABEL = '3핸드 이상 진행한 경기부터 복기할 수 있어요';
 
-export const CARD_PEEL_REVEAL_THRESHOLD_PCT = 55;
+export const CARD_PEEL_REVEAL_THRESHOLD_PCT = 70;
 
 function mapGodEyeRpcErrorKo(message?: string): string {
   const normalized = (message ?? '').toLowerCase();
@@ -570,19 +570,20 @@ export function resolveGodEyeEntryState(input: GodEyeEntryStateInput): GodEyeEnt
 }
 
 /**
- * Maps drag delta (px) on a card peel area to a smooth 0..100 peel progress percentage.
- * Dragging downward, rightward, or diagonally increases peel progress smoothly.
+ * Maps drag delta (px) on a card peel area to a weighted 0..100 peel progress percentage.
+ * Uses ~162px full-peel travel and non-linear early resistance so the reveal feels tactile
+ * and crosses the 70% reveal threshold around ~125px of intentional drag.
  */
 export function computeCardPeelProgressPct(
   deltaX: number,
   deltaY: number,
-  travelSpanPx = 120,
+  travelSpanPx = 162,
 ): number {
-  const span = Math.max(40, travelSpanPx);
-  const directional = Math.max(0, deltaX * 0.72 + deltaY * 0.78);
-  const radial = Math.hypot(deltaX, deltaY) * 0.78;
-  const effective = Math.max(directional, radial);
-  return Math.max(0, Math.min(100, Math.round((effective / span) * 100)));
+  const span = Math.max(120, travelSpanPx);
+  const dist = Math.hypot(deltaX, deltaY);
+  if (dist <= 0) return 0;
+  const raw = Math.max(0, Math.min(1, dist / span));
+  return Math.max(0, Math.min(100, Math.round(Math.pow(raw, 1.35) * 100)));
 }
 
 // ============================================================================

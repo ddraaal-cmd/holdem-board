@@ -1522,7 +1522,7 @@ export function PokerTable({
       {/* =================================================================== */}
       {/* ZONE 2: Broadcast 3-Layer Oval Poker Table + Seats + Community      */}
       {/* =================================================================== */}
-      <main className="relative z-10 flex-1 min-h-0 flex flex-col px-2 sm:px-3 py-1.5 gap-1.5 bg-transparent">
+      <main className="relative z-10 flex-1 min-h-0 flex flex-col px-2 sm:px-3 py-1.5 [@media(max-height:700px)]:py-1 gap-1.5 [@media(max-height:700px)]:gap-1 bg-transparent">
         {/* Online Mode ONLY: Sole active survivor AFK TKO countdown strip */}
         {isOnlineMode && soloForfeitHandsRemaining !== null && (
           <div className="shrink-0 rounded-xl bg-[#D4B982]/14 border border-[#D4B982]/35 px-2.5 py-1 text-[11px] font-bold text-[#f3e5c5] flex items-center justify-center gap-1.5 text-center">
@@ -1576,9 +1576,9 @@ export function PokerTable({
           )}
 
           {/* Opponent Seats Area: Perched cleanly around the Oval Table Rail */}
-          <div className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain flex flex-col justify-start pt-0.5 bg-transparent">
+          <div className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain flex flex-col justify-start pt-0.5 [@media(max-height:700px)]:pt-0 bg-transparent">
           {isOnlineMode && me ? (
-            <div className="space-y-1.5 sm:space-y-2.5">
+            <div className="space-y-1.5 [@media(max-height:700px)]:space-y-1 sm:space-y-2.5">
               {/* Top Arch Row (1 / 2 / 3 seats symmetrically centered along top rail curve) */}
               {onlineArchLayout.topRow.length > 0 && (
                 <div
@@ -1631,7 +1631,7 @@ export function PokerTable({
           </div>
 
           {/* Center Pot & Community Cards Showcase (Resting directly on Illuminated Center Felt inside Betting Line) */}
-          <section className="relative z-10 shrink-0 bg-transparent px-6 sm:px-10 pt-1.5 pb-[24px] sm:pb-[36px]">
+          <section className="relative z-10 shrink-0 bg-transparent px-6 sm:px-10 pt-1.5 [@media(max-height:700px)]:pt-0.5 pb-[24px] [@media(max-height:700px)]:pb-[20px] sm:pb-[36px]">
             {/* Top Strip: Street + Action Ticker + POT Amount */}
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">

@@ -91,8 +91,20 @@ const TIER_CARD_SPECS: Record<TierKey, TierCardVisualSpec> = {
 };
 
 const CARD_COUNT = TIER_BANDS.length;
-const TAP_THRESHOLD_PX = 12;
-const SNAP_SPEED_THRESHOLD = 0.00055; // cards per ms
+const TAP_THRESHOLD_PX = 8; // Strictly < 8px total movement counts as a tap
+const DRAG_START_PX = 6;
+const DISTANCE_SNAP_RATIO = 0.17; // >= 17% of card width (~20-23px) advances to next/prev card
+const FLICK_VEL_PX_PER_MS = 0.22; // Light thumb flick (~220 px/s) advances cleanly
+const HARD_FLICK_VEL_PX_PER_MS = 0.95; // Fast flick spins 2-3 cards
+const VELOCITY_WINDOW_MS = 90;
+const VELOCITY_STALE_MS = 85;
+const SIDE_CARD_VISUAL_DIFF_THRESHOLD = 0.35;
+
+interface DragSample {
+  x: number;
+  pos: number;
+  t: number;
+}
 
 function wrapIndex(rawIndex: number, count: number): number {
   return ((rawIndex % count) + count) % count;
@@ -277,10 +289,10 @@ export function TierCarousel3D({
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const slotRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const slotDepthsRef = useRef<number[]>(Array(CARD_COUNT).fill(0));
 
   // Continuous carousel physics state (pure refs -> 60fps zero React re-renders)
   const posRef = useRef<number>(myTierIndex);
-  const velRef = useRef<number>(0); // cards per ms
   const snapTargetRef = useRef<number | null>(null);
   const lastCrossedIntRef = useRef<number>(myTierIndex);
   const rafIdRef = useRef<number | null>(null);
@@ -288,7 +300,8 @@ export function TierCarousel3D({
   const reducedMotionRef = useRef<boolean>(false);
   const initializedMyTierRef = useRef<number>(myTierIndex);
 
-  // Drag gesture state
+  // Drag gesture state + window fallback cleanup
+  const windowListenersCleanupRef = useRef<(() => void) | null>(null);
   const pointerStateRef = useRef<{
     active: boolean;
     pointerId: number | null;
@@ -297,9 +310,13 @@ export function TierCarousel3D({
     lastX: number;
     lastY: number;
     lastTime: number;
+    lastMoveStamp: number;
     totalTravel: number;
     isDragging: boolean;
+    dragStartPos: number;
+    baseSlotIndex: number;
     clickedSlotIndex: number | null;
+    samples: DragSample[];
   }>({
     active: false,
     pointerId: null,
@@ -308,9 +325,13 @@ export function TierCarousel3D({
     lastX: 0,
     lastY: 0,
     lastTime: 0,
+    lastMoveStamp: -1,
     totalTravel: 0,
     isDragging: false,
+    dragStartPos: myTierIndex,
+    baseSlotIndex: myTierIndex,
     clickedSlotIndex: null,
+    samples: [],
   });
 
   useEffect(() => {
@@ -355,6 +376,7 @@ export function TierCarousel3D({
             : (depth01 - 0.26) / (0.55 - 0.26);
       const brightness = 0.66 + 0.34 * depth01;
       const zIndex = Math.round(depth01 * 100);
+      slotDepthsRef.current[i] = depth01;
 
       el.style.transform = `translate3d(calc(-50% + ${x.toFixed(2)}px), -50%, ${z.toFixed(2)}px) rotateY(${rotY.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
       el.style.opacity = opacity.toFixed(3);
@@ -362,6 +384,39 @@ export function TierCarousel3D({
       el.style.zIndex = String(zIndex);
       el.style.pointerEvents = depth01 > 0.4 ? 'auto' : 'none';
     }
+  }, []);
+
+  /**
+   * 3D-safe visual hit-test: checks visible card bounding boxes from frontmost (highest depth)
+   * to backmost so negative-Z side cards are always accurately tapped even when preserve-3d
+   * ancestor planes sit at z=0.
+   */
+  const resolveSlotAtPoint = useCallback((clientX: number, clientY: number, fallbackTarget: EventTarget | null): number | null => {
+    const candidates: Array<{ idx: number; depth: number; el: HTMLDivElement }> = [];
+    for (let i = 0; i < CARD_COUNT; i++) {
+      const el = slotRefs.current[i];
+      const depth = slotDepthsRef.current[i] ?? 0;
+      if (!el || depth <= 0.4) continue;
+      candidates.push({ idx: i, depth, el });
+    }
+    candidates.sort((a, b) => b.depth - a.depth);
+
+    for (const c of candidates) {
+      const rect = c.el.getBoundingClientRect();
+      if (
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom
+      ) {
+        return c.idx;
+      }
+    }
+
+    const targetEl = fallbackTarget instanceof HTMLElement ? fallbackTarget : null;
+    const attr = targetEl?.closest<HTMLElement>('[data-card-index]')?.dataset.cardIndex;
+    const parsed = attr !== undefined ? Number(attr) : NaN;
+    return Number.isInteger(parsed) ? parsed : null;
   }, []);
 
   const syncCrossedSlot = useCallback((speedMagnitude: number, playAudio: boolean) => {
@@ -372,7 +427,7 @@ export function TierCarousel3D({
       setActiveIndex(wrapped);
       setIsFlipped(false);
       if (playAudio) {
-        playCardCarouselTick(Math.max(0.45, Math.min(2.3, speedMagnitude * 110)));
+        playCardCarouselTick(Math.max(0.45, Math.min(2.3, speedMagnitude * 115)));
       }
     }
   }, []);
@@ -385,61 +440,67 @@ export function TierCarousel3D({
     lastFrameTimeRef.current = 0;
   }, []);
 
+  const detachWindowPointerListeners = useCallback(() => {
+    if (windowListenersCleanupRef.current) {
+      windowListenersCleanupRef.current();
+      windowListenersCleanupRef.current = null;
+    }
+  }, []);
+
   const startAnimation = useCallback(() => {
-    if (rafIdRef.current !== null) return;
+    // Always cancel any prior frame loop first so rapid consecutive gestures never compete
+    stopAnimation();
     lastFrameTimeRef.current = performance.now();
 
     const step = (now: number) => {
       const dt = Math.min(40, Math.max(4, now - (lastFrameTimeRef.current || now)));
       lastFrameTimeRef.current = now;
 
-      if (pointerStateRef.current.isDragging) {
+      if (pointerStateRef.current.active && pointerStateRef.current.isDragging) {
         renderSlotTransforms();
         rafIdRef.current = window.requestAnimationFrame(step);
         return;
       }
 
-      if (snapTargetRef.current !== null) {
-        const diff = snapTargetRef.current - posRef.current;
-        const speed = Math.abs(diff) / dt;
-        const ease = reducedMotionRef.current ? 0.38 : 1 - Math.pow(0.0008, dt / 1000);
-        posRef.current += diff * ease;
-        syncCrossedSlot(speed * 0.45, true);
+      // Guarantee an exact integer snap target whenever the pointer is not dragging
+      if (snapTargetRef.current === null) {
+        snapTargetRef.current = Math.round(posRef.current);
+      }
+
+      const targetInt = Math.round(snapTargetRef.current);
+      const diff = targetInt - posRef.current;
+      const ease = reducedMotionRef.current ? 0.48 : 1 - Math.pow(0.00008, dt / 1000);
+      const stepDelta = diff * ease;
+      const speed = Math.abs(stepDelta) / dt;
+
+      posRef.current += stepDelta;
+      syncCrossedSlot(Math.max(speed * 1.15, 0.006), true);
+      renderSlotTransforms();
+
+      if (Math.abs(targetInt - posRef.current) < 0.003) {
+        const settledWrapped = wrapIndex(targetInt, CARD_COUNT);
+        posRef.current = settledWrapped;
+        lastCrossedIntRef.current = settledWrapped;
+        snapTargetRef.current = null;
+        setActiveIndex(settledWrapped);
         renderSlotTransforms();
-
-        if (Math.abs(snapTargetRef.current - posRef.current) < 0.0012) {
-          posRef.current = snapTargetRef.current;
-          snapTargetRef.current = null;
-          velRef.current = 0;
-          syncCrossedSlot(0.004, false);
-          renderSlotTransforms();
-          stopAnimation();
-          return;
-        }
-
-        rafIdRef.current = window.requestAnimationFrame(step);
+        stopAnimation();
         return;
       }
 
-      // Inertial coasting
-      if (Math.abs(velRef.current) > SNAP_SPEED_THRESHOLD) {
-        posRef.current += velRef.current * dt;
-        const friction = reducedMotionRef.current ? 0.78 : 0.928;
-        velRef.current *= Math.pow(friction, dt / 16.67);
-        syncCrossedSlot(Math.abs(velRef.current), true);
-        renderSlotTransforms();
-        rafIdRef.current = window.requestAnimationFrame(step);
-        return;
-      }
-
-      // Settle smoothly onto nearest slot (NEVER forces return to user's own tier)
-      velRef.current = 0;
-      snapTargetRef.current = Math.round(posRef.current);
       rafIdRef.current = window.requestAnimationFrame(step);
     };
 
     rafIdRef.current = window.requestAnimationFrame(step);
   }, [renderSlotTransforms, stopAnimation, syncCrossedSlot]);
+
+  const snapToIntegerTarget = useCallback(
+    (targetInt: number) => {
+      snapTargetRef.current = Math.round(targetInt);
+      startAnimation();
+    },
+    [startAnimation],
+  );
 
   // Initial mount & resize layout synchronization
   useEffect(() => {
@@ -448,59 +509,46 @@ export function TierCarousel3D({
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('resize', onResize);
+      detachWindowPointerListeners();
       stopAnimation();
     };
-  }, [renderSlotTransforms, stopAnimation]);
+  }, [detachWindowPointerListeners, renderSlotTransforms, stopAnimation]);
 
   // Sync initial carousel focus when profile LP first hydrates from Supabase
   useEffect(() => {
     if (initializedMyTierRef.current === myTierIndex) return;
     initializedMyTierRef.current = myTierIndex;
     const delta = shortestCircularDiff(myTierIndex, posRef.current, CARD_COUNT);
-    snapTargetRef.current = posRef.current + delta;
-    velRef.current = 0;
     setIsFlipped(false);
-    startAnimation();
-  }, [myTierIndex, startAnimation]);
+    snapToIntegerTarget(Math.round(posRef.current + delta));
+  }, [myTierIndex, snapToIntegerTarget]);
 
   // Explicit smooth return when user taps the top-left HUD profile pill
   useEffect(() => {
     if (returnToMyTierNonce <= 0) return;
+    detachWindowPointerListeners();
+    pointerStateRef.current.active = false;
+    pointerStateRef.current.pointerId = null;
+    pointerStateRef.current.isDragging = false;
     primeAudioOnGesture();
     const delta = shortestCircularDiff(myTierIndex, posRef.current, CARD_COUNT);
-    snapTargetRef.current = posRef.current + delta;
-    velRef.current = 0;
     setIsFlipped(false);
-    startAnimation();
-  }, [returnToMyTierNonce, myTierIndex, startAnimation]);
+    snapToIntegerTarget(Math.round(posRef.current + delta));
+  }, [detachWindowPointerListeners, returnToMyTierNonce, myTierIndex, snapToIntegerTarget]);
 
   const rotateBySteps = useCallback(
-    (deltaSteps: number) => {
+    (deltaSteps: number, explicitBase?: number) => {
       primeAudioOnGesture();
-      const base = snapTargetRef.current ?? Math.round(posRef.current);
-      snapTargetRef.current = base + deltaSteps;
-      velRef.current = 0;
+      const base =
+        explicitBase !== undefined
+          ? Math.round(explicitBase)
+          : snapTargetRef.current !== null
+            ? Math.round(snapTargetRef.current)
+            : Math.round(posRef.current);
       setIsFlipped(false);
-      startAnimation();
+      snapToIntegerTarget(base + deltaSteps);
     },
-    [startAnimation],
-  );
-
-  const rotateToCardIndex = useCallback(
-    (targetIdx: number) => {
-      primeAudioOnGesture();
-      const delta = shortestCircularDiff(targetIdx, posRef.current, CARD_COUNT);
-      if (Math.abs(delta) < 0.05) {
-        setIsFlipped((prev) => !prev);
-        playCardFlip();
-        return;
-      }
-      snapTargetRef.current = posRef.current + delta;
-      velRef.current = 0;
-      setIsFlipped(false);
-      startAnimation();
-    },
-    [startAnimation],
+    [snapToIntegerTarget],
   );
 
   const handleToggleFlip = useCallback(() => {
@@ -514,123 +562,305 @@ export function TierCarousel3D({
     primeAudioOnGesture();
   };
 
+  const applyPointerMove = useCallback(
+    (clientX: number, clientY: number, eventStamp?: number) => {
+      const ps = pointerStateRef.current;
+      if (!ps.active) return;
+      if (
+        eventStamp !== undefined &&
+        eventStamp === ps.lastMoveStamp &&
+        clientX === ps.lastX &&
+        clientY === ps.lastY
+      ) {
+        return;
+      }
+      if (eventStamp !== undefined) {
+        ps.lastMoveStamp = eventStamp;
+      }
+
+      const now = performance.now();
+      const dx = clientX - ps.lastX;
+      const dyStep = clientY - ps.lastY;
+      const totalDx = clientX - ps.startX;
+      const totalDy = clientY - ps.startY;
+
+      ps.totalTravel += Math.hypot(dx, dyStep);
+      const directDist = Math.hypot(totalDx, totalDy);
+      if (directDist > ps.totalTravel) {
+        ps.totalTravel = directDist;
+      }
+
+      let justStartedDragging = false;
+      if (!ps.isDragging && (Math.abs(totalDx) >= DRAG_START_PX || ps.totalTravel >= TAP_THRESHOLD_PX)) {
+        ps.isDragging = true;
+        justStartedDragging = true;
+      }
+
+      if (ps.isDragging) {
+        const stageWidth = stageRef.current?.clientWidth ?? 360;
+        const pxPerCard = Math.max(105, Math.min(148, stageWidth * 0.36));
+        const deltaPos = -dx / pxPerCard;
+        const prevPos = posRef.current;
+        posRef.current += deltaPos;
+
+        if (justStartedDragging) {
+          // Anchor velocity window cleanly when movement actually starts (immune to press-and-hold delay)
+          const anchorTime = Math.max(ps.lastTime, now - 16);
+          ps.samples = [
+            { x: ps.lastX, pos: prevPos, t: anchorTime },
+            { x: clientX, pos: posRef.current, t: now },
+          ];
+        } else {
+          ps.samples.push({ x: clientX, pos: posRef.current, t: now });
+          const cutoff = now - VELOCITY_WINDOW_MS;
+          while (ps.samples.length > 2 && ps.samples[0].t < cutoff) {
+            ps.samples.shift();
+          }
+        }
+
+        const dt = Math.max(4, now - ps.lastTime);
+        syncCrossedSlot(Math.abs(deltaPos) / dt, true);
+        renderSlotTransforms();
+      }
+
+      ps.lastX = clientX;
+      ps.lastY = clientY;
+      ps.lastTime = now;
+    },
+    [renderSlotTransforms, syncCrossedSlot],
+  );
+
+  const finalizePointerGesture = useCallback(
+    (endX: number, endY: number, cancelled: boolean) => {
+      const ps = pointerStateRef.current;
+      if (!ps.active) return;
+
+      const activePointerId = ps.pointerId;
+      ps.active = false;
+      ps.pointerId = null;
+      detachWindowPointerListeners();
+
+      const stageEl = stageRef.current;
+      if (stageEl && activePointerId !== null) {
+        try {
+          if (stageEl.hasPointerCapture?.(activePointerId)) {
+            stageEl.releasePointerCapture(activePointerId);
+          }
+        } catch {
+          // ignore release errors on synthetic/lost capture
+        }
+      }
+
+      const finalX = Number.isFinite(endX) ? endX : ps.lastX;
+      const finalY = Number.isFinite(endY) ? endY : ps.lastY;
+      const totalDistance = Math.max(
+        ps.totalTravel,
+        Math.hypot(finalX - ps.startX, finalY - ps.startY),
+      );
+      const clickedSlot = ps.clickedSlotIndex;
+      const wasDragging = ps.isDragging;
+      const baseSlotIndex = ps.baseSlotIndex;
+      const samples = ps.samples;
+      const lastMoveTime = ps.lastTime;
+      const startX = ps.startX;
+
+      ps.isDragging = false;
+      ps.clickedSlotIndex = null;
+      ps.samples = [];
+
+      // 1. Clean Tap (< 8px total movement & not dragged & not cancelled)
+      if (!cancelled && !wasDragging && totalDistance < TAP_THRESHOLD_PX) {
+        primeAudioOnGesture();
+        const resolvedSlot =
+          clickedSlot !== null ? clickedSlot : resolveSlotAtPoint(finalX, finalY, null);
+
+        if (resolvedSlot !== null) {
+          const visualDiff = shortestCircularDiff(resolvedSlot, posRef.current, CARD_COUNT);
+          if (Math.abs(visualDiff) >= SIDE_CARD_VISUAL_DIFF_THRESHOLD) {
+            // Side card tapped: smoothly rotate -1 (left) or +1 (right)
+            const sideDir = visualDiff > 0 ? 1 : -1;
+            rotateBySteps(sideDir, baseSlotIndex);
+            return;
+          }
+
+          // Center card tapped: keep card cleanly centered on integer slot + toggle 180° flip
+          if (Math.abs(posRef.current - Math.round(posRef.current)) > 0.001) {
+            snapToIntegerTarget(Math.round(posRef.current));
+          }
+          handleToggleFlip();
+          return;
+        }
+
+        // Tapped empty margin while mid-animation -> always snap cleanly to nearest integer
+        if (Math.abs(posRef.current - Math.round(posRef.current)) > 0.001) {
+          snapToIntegerTarget(Math.round(posRef.current));
+        }
+        return;
+      }
+
+      // 2. Drag / Swipe / Cancelled gesture -> ALWAYS resolve to an exact integer slot
+      const now = performance.now();
+      let recentVelPx = 0; // px per ms
+      let recentVelPos = 0; // cards per ms
+      if (!cancelled && now - lastMoveTime <= VELOCITY_STALE_MS && samples.length >= 2) {
+        const oldest = samples[0];
+        const newest = samples[samples.length - 1];
+        const spanMs = newest.t - oldest.t;
+        if (spanMs >= 8) {
+          recentVelPx = (newest.x - oldest.x) / spanMs;
+          recentVelPos = (newest.pos - oldest.pos) / spanMs;
+        }
+      }
+
+      const stageWidth = stageEl?.clientWidth ?? 360;
+      const cardWidth = slotRefs.current[0]?.offsetWidth || (stageWidth < 400 ? 118 : 132);
+      const distanceThresholdPx = cardWidth * DISTANCE_SNAP_RATIO; // ~17% of card width
+      const netDx = finalX - startX;
+      const velMagPx = Math.abs(recentVelPx);
+      const velDir = recentVelPx < 0 ? 1 : recentVelPx > 0 ? -1 : 0;
+      const dragDir = netDx < 0 ? 1 : netDx > 0 ? -1 : 0;
+
+      let targetInt = Math.round(posRef.current);
+
+      if (!cancelled && (wasDragging || Math.abs(netDx) >= distanceThresholdPx)) {
+        const alreadyCrossedSlot = Math.round(posRef.current) !== baseSlotIndex;
+
+        if (velMagPx >= HARD_FLICK_VEL_PX_PER_MS && velDir !== 0) {
+          // Fast flick: crisp multi-card inertial spin clamped to max 3 cards
+          const projectedCards = Math.max(
+            -3,
+            Math.min(3, Math.round(recentVelPos * (reducedMotionRef.current ? 70 : 185))),
+          );
+          const minStep = velDir;
+          const stepCount =
+            projectedCards === 0 || Math.sign(projectedCards) !== velDir
+              ? minStep
+              : projectedCards;
+          targetInt = alreadyCrossedSlot
+            ? Math.round(posRef.current) + (Math.sign(stepCount) === velDir ? stepCount : velDir)
+            : baseSlotIndex + stepCount;
+          // Clamp total jump from current pos to at most 3 cards so animation stays crisp
+          const maxDelta = 3;
+          const deltaFromNow = targetInt - Math.round(posRef.current);
+          if (Math.abs(deltaFromNow) > maxDelta) {
+            targetInt = Math.round(posRef.current) + Math.sign(deltaFromNow) * maxDelta;
+          }
+        } else if (!alreadyCrossedSlot) {
+          // Within +/-0.5 cards of base: advance +/-1 on light flick OR >=17% card-width drag
+          if (velMagPx >= FLICK_VEL_PX_PER_MS && velDir !== 0) {
+            targetInt = baseSlotIndex + velDir;
+          } else if (Math.abs(netDx) >= distanceThresholdPx && dragDir !== 0) {
+            targetInt = baseSlotIndex + dragDir;
+          } else {
+            targetInt = baseSlotIndex;
+          }
+        } else {
+          // Already dragged past 0.5 cards: nudge one more if still flicking briskly in same direction
+          const crossedDir = Math.sign(posRef.current - baseSlotIndex);
+          if (velMagPx >= FLICK_VEL_PX_PER_MS * 1.4 && velDir === crossedDir) {
+            targetInt = Math.round(posRef.current + velDir * 0.35);
+          } else {
+            targetInt = Math.round(posRef.current);
+          }
+        }
+      }
+
+      snapToIntegerTarget(targetInt);
+    },
+    [
+      detachWindowPointerListeners,
+      handleToggleFlip,
+      resolveSlotAtPoint,
+      rotateBySteps,
+      snapToIntegerTarget,
+    ],
+  );
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     primeAudioOnGesture();
 
-    const targetEl = e.target as HTMLElement | null;
-    const slotAttr = targetEl?.closest<HTMLElement>('[data-card-index]')?.dataset.cardIndex;
-    const clickedSlotIndex = slotAttr !== undefined ? Number(slotAttr) : null;
+    // If a stale gesture somehow lingered, finalize cleanly first
+    if (pointerStateRef.current.active) {
+      finalizePointerGesture(e.clientX, e.clientY, true);
+    }
+
+    // Cancel any running RAF before starting the new gesture
+    stopAnimation();
+
+    const baseSlotIndex =
+      snapTargetRef.current !== null
+        ? Math.round(snapTargetRef.current)
+        : Math.round(posRef.current);
+    const clickedSlotIndex = resolveSlotAtPoint(e.clientX, e.clientY, e.target);
 
     snapTargetRef.current = null;
-    velRef.current = 0;
+    const now = performance.now();
+    const pointerId = e.pointerId;
+
     pointerStateRef.current = {
       active: true,
-      pointerId: e.pointerId,
+      pointerId,
       startX: e.clientX,
       startY: e.clientY,
       lastX: e.clientX,
       lastY: e.clientY,
-      lastTime: performance.now(),
+      lastTime: now,
+      lastMoveStamp: -1,
       totalTravel: 0,
       isDragging: false,
-      clickedSlotIndex: Number.isInteger(clickedSlotIndex) ? clickedSlotIndex : null,
+      dragStartPos: posRef.current,
+      baseSlotIndex,
+      clickedSlotIndex,
+      samples: [{ x: e.clientX, pos: posRef.current, t: now }],
     };
 
     try {
-      e.currentTarget.setPointerCapture(e.pointerId);
+      e.currentTarget.setPointerCapture(pointerId);
     } catch {
       // Ignore synthetic events where pointer capture is unavailable
     }
+
+    // Attach window-level safety listeners so drag ALWAYS terminates & snaps even on leave/blur/lost capture
+    const onWinMove = (ev: PointerEvent) => {
+      if (pointerStateRef.current.pointerId !== ev.pointerId) return;
+      applyPointerMove(ev.clientX, ev.clientY, ev.timeStamp);
+    };
+    const onWinUp = (ev: PointerEvent) => {
+      if (pointerStateRef.current.pointerId !== ev.pointerId) return;
+      finalizePointerGesture(ev.clientX, ev.clientY, false);
+    };
+    const onWinCancel = (ev: PointerEvent) => {
+      if (pointerStateRef.current.pointerId !== ev.pointerId) return;
+      finalizePointerGesture(ev.clientX, ev.clientY, true);
+    };
+    const onWinBlur = () => {
+      if (!pointerStateRef.current.active) return;
+      finalizePointerGesture(pointerStateRef.current.lastX, pointerStateRef.current.lastY, true);
+    };
+
+    window.addEventListener('pointermove', onWinMove, { passive: true });
+    window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', onWinCancel);
+    window.addEventListener('blur', onWinBlur);
+    windowListenersCleanupRef.current = () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', onWinCancel);
+      window.removeEventListener('blur', onWinBlur);
+    };
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const ps = pointerStateRef.current;
     if (!ps.active || ps.pointerId !== e.pointerId) return;
-
-    const now = performance.now();
-    const dx = e.clientX - ps.lastX;
-    const dyStep = e.clientY - ps.lastY;
-    const dy = e.clientY - ps.startY;
-    const totalDx = e.clientX - ps.startX;
-    ps.totalTravel += Math.hypot(dx, dyStep);
-    const frameTravel = Math.hypot(e.clientX - ps.startX, e.clientY - ps.startY);
-    if (frameTravel > ps.totalTravel) {
-      ps.totalTravel = frameTravel;
-    }
-
-    if (!ps.isDragging && Math.abs(totalDx) > 5 && Math.abs(totalDx) >= Math.abs(dy) * 0.75) {
-      ps.isDragging = true;
-      startAnimation();
-    }
-
-    if (ps.isDragging) {
-      const stageWidth = stageRef.current?.clientWidth ?? 360;
-      const pxPerCard = Math.max(105, Math.min(152, stageWidth * 0.36));
-      const deltaPos = -dx / pxPerCard;
-      posRef.current += deltaPos;
-
-      const dt = Math.max(4, now - ps.lastTime);
-      const instVel = deltaPos / dt;
-      velRef.current = velRef.current * 0.55 + instVel * 0.45;
-
-      syncCrossedSlot(Math.abs(velRef.current), true);
-      renderSlotTransforms();
-    }
-
-    ps.lastX = e.clientX;
-    ps.lastY = e.clientY;
-    ps.lastTime = now;
+    applyPointerMove(e.clientX, e.clientY, e.timeStamp);
   };
 
-  const finishPointerGesture = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+  const handleLostPointerCapture = (e: React.PointerEvent<HTMLDivElement>) => {
     const ps = pointerStateRef.current;
     if (!ps.active || ps.pointerId !== e.pointerId) return;
-
-    try {
-      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-    } catch {
-      // ignore
-    }
-
-    const totalDistance = Math.max(
-      ps.totalTravel,
-      Math.hypot(e.clientX - ps.startX, e.clientY - ps.startY),
-    );
-    const clickedSlot = ps.clickedSlotIndex;
-    const wasDragging = ps.isDragging;
-
-    ps.active = false;
-    ps.pointerId = null;
-    ps.isDragging = false;
-    ps.clickedSlotIndex = null;
-
-    if (!cancelled && totalDistance <= TAP_THRESHOLD_PX) {
-      // Clean tap (<= 12px): flip centered card OR smoothly center clicked side card
-      if (clickedSlot !== null && clickedSlot !== activeIndex) {
-        rotateToCardIndex(clickedSlot);
-      } else if (clickedSlot === activeIndex) {
-        handleToggleFlip();
-      }
-      return;
-    }
-
-    if (wasDragging) {
-      // Allow crisp inertial spin; boost subtly if user released mid-flick
-      const elapsedSinceLastMove = performance.now() - ps.lastTime;
-      if (elapsedSinceLastMove > 90) {
-        velRef.current = 0;
-      } else {
-        const maxVel = reducedMotionRef.current ? 0.004 : 0.022;
-        velRef.current = Math.max(-maxVel, Math.min(maxVel, velRef.current * 1.15));
-      }
-      if (Math.abs(velRef.current) <= SNAP_SPEED_THRESHOLD) {
-        snapTargetRef.current = Math.round(posRef.current);
-      }
-      startAnimation();
-    }
+    finalizePointerGesture(e.clientX, e.clientY, true);
   };
 
   const handleStageKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -709,10 +939,12 @@ export function TierCarousel3D({
         onTouchStart={handleTouchStart}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={(e) => finishPointerGesture(e, false)}
-        onPointerCancel={(e) => finishPointerGesture(e, true)}
+        onPointerUp={(e) => finalizePointerGesture(e.clientX, e.clientY, false)}
+        onPointerCancel={(e) => finalizePointerGesture(e.clientX, e.clientY, true)}
+        onLostPointerCapture={handleLostPointerCapture}
+        onDragStart={(e) => e.preventDefault()}
         onKeyDown={handleStageKeyDown}
-        className="tier-carousel-stage lobby-carousel-stage relative w-full flex-1 min-h-0 max-h-[214px] sm:max-h-[238px] h-[214px] sm:h-[238px] flex items-center justify-center outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/50 rounded-2xl cursor-grab active:cursor-grabbing"
+        className="tier-carousel-stage lobby-carousel-stage select-none relative w-full flex-1 min-h-0 max-h-[214px] sm:max-h-[238px] h-[214px] sm:h-[238px] flex items-center justify-center outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/50 rounded-2xl cursor-grab active:cursor-grabbing"
       >
         {/* Subtle ambient emerald floor glow beneath center card */}
         <div
@@ -740,7 +972,7 @@ export function TierCarousel3D({
           <ChevronRight className="w-4 h-4" />
         </button>
 
-        <div className="lobby-carousel-orbit relative w-full h-full [transform-style:preserve-3d]">
+        <div className="lobby-carousel-orbit pointer-events-none relative w-full h-full [transform-style:preserve-3d]">
         {TIER_BANDS.map((tier, idx) => {
           const spec = TIER_CARD_SPECS[tier.key];
           const isMyTier = idx === myTierIndex;
@@ -759,7 +991,7 @@ export function TierCarousel3D({
                 slotRefs.current[idx] = el;
               }}
               data-card-index={idx}
-              className="card-slot w-[118px] h-[165px] sm:w-[132px] sm:h-[185px] aspect-[5/7]"
+              className="card-slot cursor-pointer w-[118px] h-[165px] sm:w-[132px] sm:h-[185px] aspect-[5/7]"
             >
               {/* Outside-above MY TIER badge (never occludes front face) */}
               {isMyTier && (

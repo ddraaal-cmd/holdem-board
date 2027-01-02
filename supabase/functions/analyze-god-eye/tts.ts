@@ -99,7 +99,7 @@ function readEnv(key: string): string {
 
 const SINO_DIGITS = ['영', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구'] as const;
 
-const NATIVE_DETERMINERS: Readonly<Record<number, string>> = {
+const NATIVE_DETERMINERS_1_TO_10: Readonly<Record<number, string>> = {
   1: '한',
   2: '두',
   3: '세',
@@ -110,6 +110,10 @@ const NATIVE_DETERMINERS: Readonly<Record<number, string>> = {
   8: '여덟',
   9: '아홉',
   10: '열',
+};
+
+const NATIVE_ORDINAL_DETERMINERS_1_TO_19: Readonly<Record<number, string>> = {
+  ...NATIVE_DETERMINERS_1_TO_10,
   11: '열한',
   12: '열두',
   13: '열세',
@@ -121,17 +125,55 @@ const NATIVE_DETERMINERS: Readonly<Record<number, string>> = {
   19: '열아홉',
 };
 
+/**
+ * Unified English-style card rank pronunciation with batchim-drop prevention:
+ * - `8` -> `에이트` (prevents `에잇` batchim drop)
+ * - `6` -> `씩쓰` (prevents `식스` slurring)
+ * - `3` -> `쓰리` (prevents `스리` softening)
+ */
 const NUMERIC_CARD_RANK_SPEECH: Readonly<Record<string, string>> = {
   '2': '투',
   '3': '쓰리',
   '4': '포',
   '5': '파이브',
-  '6': '식스',
+  '6': '씩쓰',
   '7': '세븐',
-  '8': '에잇',
+  '8': '에이트',
   '9': '나인',
   '10': '텐',
 };
+
+const CARD_SUIT_SYMBOL_SPEECH: Readonly<Record<string, string>> = {
+  '♠': '스페이드',
+  '♤': '스페이드',
+  '♥': '하트',
+  '♡': '하트',
+  '♦': '다이아몬드',
+  '♢': '다이아몬드',
+  '♣': '클로버',
+  '♧': '클로버',
+};
+
+/**
+ * TTS-only Korean phonological exception dictionary (never touches UI `displayText`).
+ * Prevents diphthong slurring (`ㅘ`/`ㅢ`/`ㅟ`) and unintended tensification (`건` -> `껀`)
+ * discovered across live templates (`fallback.ts`, `cardSpeech.ts`, `gemini.ts`) and AI output.
+ */
+const KOREAN_TTS_PHONOLOGY_FIXES: ReadonlyArray<readonly [RegExp, string]> = [
+  // Diphthong `ㅘ` slurring (`환상의` -> `한상의`)
+  [/환상의/g, '환상적인'],
+  // Unintended tensification of mono-syllabic `건` (`전부 건` -> `전부 껀`, `모두 건` -> `모두 껀`)
+  [/전부\s+건(?=$|[\s,.!?…])/g, '전부 다 건'],
+  [/모두\s+건(?=$|[\s,.!?…])/g, '모두 다 건'],
+  // Live script (`cardSpeech.ts:113`): `무늬` diphthong `ㅢ` slurring -> natural poker term `문양`
+  [/같은\s+무늬/g, '같은 문양'],
+  // Live script (`fallback.ts:151`): `땀 쥔` consonant cluster + `ㅟ` tensification -> `땀을 쥔`
+  [/손에\s+땀\s+쥔/g, '손에 땀을 쥔'],
+  // Live script (`fallback.ts:74`): `간 큰` mono-syllabic `ㄴ+ㅋ` slurring -> `간이 큰`
+  [/(?<![가-힣])간\s+큰(?=\s)/g, '간이 큰'],
+  // Live script (`fallback.ts:96`): ambiguous standalone `배로 짜릿` -> `두배로 짜릿`
+  [/(?<![가-힣])배로\s+짜릿/g, '두배로 짜릿'],
+];
 
 const NAMED_CARD_RANK_SPEECH: Readonly<Record<string, string>> = {
   A: '에이스',
@@ -229,7 +271,7 @@ const ORDER_NUMBER_NOUN_LOOKAHEAD =
   /^\s*(?:핸드|자리|좌석|시트|플레이어|유저|참가자|테이블|방|타자|선수|카드|명장면|장면|라운드|레벨)/;
 
 const INTEGER_SPACE_BEFORE_UNIT =
-  /^(?:칩|원|달러|점|위|번|핸드|초|분|시간|일|배|명|장|판|개|회|퍼센트|비비|엘피|포켓|하이|스트레이트|플러시|풀하우스|포카드|트리플|트립스|투페어|원페어|카드|패|조합)/;
+  /^(?:칩|원|달러|점|위|핸드|초|분|시간|일|회|퍼센트|비비|에스비|엘피|포켓|하이|스트레이트|플러시|풀하우스|포카드|트리플|트립스|투페어|원페어|카드|패|조합)/;
 
 const STANDALONE_TEN_CARD_AFTER =
   /^(?:\s*(?:과|와)\s*(?:에이스|킹|퀸|잭|텐|[2-9])|\s*(?:투페어|원페어|트립스|트리플|하이|키커|페어|포켓|카드|패|풀하우스|포카드|스트레이트|플러시|탑페어|보드))/;
@@ -309,15 +351,59 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
   );
 
   // --------------------------------------------------------------------------
-  // Step 1: Strip emojis, markdown, trump suit symbols, short standalone
-  //   exclamations (`와!`, `우와!`, `오!`, `헉!`, ...), `~`, and `!!`/`...`
+  // Step 1: Convert card suit symbols (`♠♥♦♣` BEFORE emoji strip, since Unicode
+  //   includes `♠♥♦♣` inside `\p{Extended_Pictographic}`!); then strip emojis,
+  //   decorative quotes/brackets, markdown; convert numeric `~` ranges to `에서 `;
+  //   normalize ellipses (`...`, `…`) and `!!` into natural `, ` pauses.
   // --------------------------------------------------------------------------
+  // 1a. Card suit symbols -> spoken Korean (`A♠` -> `스페이드 에이스`, `♦와` -> `다이아몬드와`)
+  text = text
+    .replace(/[\uFE0E\uFE0F]/g, '')
+    .replace(
+      /(?<![A-Za-z0-9가-힣])(10|[AKQJT2-9])\s*([♠♥♦♣♤♡♢♧])(으로|로|을|를|이|가|은|는|과|와|에|도|의)?/g,
+      (_m, rank: string, suit: string, particle: string | undefined) => {
+        const phrase = `${CARD_SUIT_SYMBOL_SPEECH[suit] ?? ''} ${mapCardRankToken(rank)}`.trim();
+        if (!particle) return phrase;
+        return `${phrase}${harmonizeKoreanParticle(phrase, particle)}`;
+      },
+    )
+    .replace(
+      /([♠♥♦♣♤♡♢♧])\s*(10|[AKQJT2-9])(?![0-9A-Za-z])(으로|로|을|를|이|가|은|는|과|와|에|도|의)?/g,
+      (_m, suit: string, rank: string, particle: string | undefined) => {
+        const phrase = `${CARD_SUIT_SYMBOL_SPEECH[suit] ?? ''} ${mapCardRankToken(rank)}`.trim();
+        if (!particle) return phrase;
+        return `${phrase}${harmonizeKoreanParticle(phrase, particle)}`;
+      },
+    )
+    .replace(/[♠♥♦♣♤♡♢♧]/g, (suit, offset: number, src: string) => {
+      const spoken = CARD_SUIT_SYMBOL_SPEECH[suit] ?? '';
+      if (!spoken) return '';
+      const before = src.slice(Math.max(0, offset - 8), offset);
+      if (
+        (spoken === '스페이드' && /스페이드\s*$/.test(before)) ||
+        (spoken === '하트' && /하트\s*$/.test(before)) ||
+        (spoken === '다이아몬드' && /다이아(?:몬드)?\s*$/.test(before)) ||
+        (spoken === '클로버' && /클로버\s*$/.test(before))
+      ) {
+        return '';
+      }
+      const prevChar = offset > 0 ? src[offset - 1] : '';
+      const nextSlice = src.slice(offset + 1);
+      const needsLead = prevChar !== '' && !/[\s"'‘“(\[]/.test(prevChar);
+      const hasAttachedParticle = /^(?:으로|로|을|를|이|가|은|는|과|와|에|도|의)(?=$|[\s,.!?…])/.test(nextSlice);
+      const needsTrail =
+        nextSlice.length > 0 && !hasAttachedParticle && !/^[\s,.!?…"”’'\])]/.test(nextSlice);
+      return `${needsLead ? ' ' : ''}${spoken}${needsTrail ? ' ' : ''}`;
+    });
+
+  // 1b. Strip remaining emojis, markdown, decorative brackets (`[]`, `()`) and quotes (`""`, `''`, `“”`, `‘’`)
   text = text
     .replace(/\p{Extended_Pictographic}/gu, '')
-    .replace(/[\uFE0E\uFE0F]/g, '')
-    .replace(/[♠♥♦♣♤♡♢♧]/g, '')
     .replace(/(\w)_(\w)/g, '$1 $2')
     .replace(/[*_#`]+/g, '')
+    .replace(/["'“”‘’「」『』]/g, '')
+    .replace(/\s*\[\s*([^\[\]]+?)\s*\]\s*/g, ' $1 ')
+    .replace(/[\[\]]/g, ' ')
     .replace(/\s*\(\s*([^()]+?)\s*\)\s*/g, ', $1, ')
     .replace(/[()]/g, ' ');
 
@@ -328,7 +414,13 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
     text = next;
   }
 
-  // Remove tildes (`~`) cleanly and replace `!!` / `...` / `…` with natural pause `, `
+  // 1c. Numeric ranges (`2~3배` -> `2에서 3배`, `30~40%` -> `30에서 40%`) BEFORE stripping stray `~`
+  text = text.replace(
+    /(?<![0-9])(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)\s*~\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)(?![0-9])/g,
+    '$1에서 $2',
+  );
+
+  // Remove remaining decorative tildes (`~`) and replace `!!` / `...` / `…` with natural pause `, `
   text = text
     .replace(/~+/g, '')
     .replace(/!{2,}/g, ', ')
@@ -385,10 +477,13 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
   );
 
   // --------------------------------------------------------------------------
-  // Step 3: Loanword hyphen compounds, bet shorthands, pocket pairs & suited/offsuit
+  // Step 3: Signed EV, loanword compounds, poker slang spellings, bet shorthands,
+  //   pocket pairs & suited/offsuit shorthands
   // --------------------------------------------------------------------------
-  // 3a. Loanword hyphen compounds (space or closed — NEVER commas!)
+  // 3a. Signed EV (`+EV`/`-EV`) & loanword hyphen compounds / slang spellings
   text = text
+    .replace(/(?<![A-Za-z0-9가-힣])\+\s*EV(?![A-Za-z])/gi, '플러스 이브이')
+    .replace(/(?<![A-Za-z0-9가-힣])[-−]\s*EV(?![A-Za-z])/gi, '마이너스 이브이')
     .replace(/(?<![A-Za-z])all[\s-]*in(?![A-Za-z])/gi, '올인')
     .replace(/체크\s*-\s*레이즈/g, '체크 레이즈')
     .replace(/올\s*-\s*인/g, '올인')
@@ -396,7 +491,17 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
     .replace(/세미\s*-\s*블러프/g, '세미 블러프')
     .replace(/프리\s*-\s*플랍/g, '프리플랍')
     .replace(/포스트\s*-\s*플랍/g, '포스트플랍')
-    .replace(/런\s*-\s*아웃/g, '런아웃');
+    .replace(/런\s*-\s*아웃/g, '런아웃')
+    .replace(
+      /배드빗(?!트)(으로|로|을|를|이|가|은|는|과|와|에|도|의)?/g,
+      (_m, particle: string | undefined) =>
+        particle ? `배드비트${harmonizeKoreanParticle('배드비트', particle)}` : '배드비트',
+    )
+    .replace(
+      /(?<![가-힣])첵(으로|로|을|를|이|가|은|는|과|와|에|도|의)?(?=$|[\s,.!?…/\-]|(?:하고|하며|해서|만|도|백|레이즈|콜|폴드))/g,
+      (_m, particle: string | undefined) =>
+        particle ? `체크${harmonizeKoreanParticle('체크', particle)}` : '체크',
+    );
 
   // 3b. Bet shorthands (`3-벳` -> `쓰리벳`, `4-벳` -> `포벳`, `5-벳` -> `파이브벳`, `C-벳`/`c-bet` -> `씨벳`)
   text = text
@@ -530,8 +635,8 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
   );
 
   // --------------------------------------------------------------------------
-  // Step 5: Standalone card-context `10` -> `텐` unification
-  //   (`10과 9`, `10 투페어`, `10 원페어`, `10 트립스`, `10 하이`, `10 키커`, `10 페어`, `10 카드`)
+  // Step 5: Standalone card-context `10` -> `텐` & Korean card-rank batchim-drop fixes
+  //   (`에잇` -> `에이트`, `식스` -> `씩쓰`, `스리` -> `쓰리`)
   // --------------------------------------------------------------------------
   text = text.replace(
     /(?<![0-9]|\d,)10(?![0-9]|,\d)/g,
@@ -540,7 +645,7 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
       const afterSlice = src.slice(offset + fullMatch.length);
       if (
         STANDALONE_TEN_CARD_AFTER.test(afterSlice) ||
-        /(?:스페이드|하트|다이아|클로버)\s+$/.test(beforeSlice) ||
+        /(?:스페이드|하트|다이아|다이아몬드|클로버)\s+$/.test(beforeSlice) ||
         /(?:에이스|킹|퀸|잭|텐|[2-9])(?:와|과)\s+$/.test(beforeSlice)
       ) {
         return '텐';
@@ -549,10 +654,30 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
     },
   );
 
+  // 5b. Batchim-drop prevention for Korean card ranks written directly in script
+  text = text
+    .replace(
+      /(?<![가-힣])에잇(으로|로|을|를|이|가|은|는|과|와|에|도|의)?(?=$|[\s,.!?…]|(?:포켓|페어|하이|원페어|투페어|트리플|트립스|포카드|풀하우스|키커|패|카드|보드|조합|수딧|오프수딧))/g,
+      (_m, particle: string | undefined) => {
+        if (!particle) return '에이트';
+        return `에이트${harmonizeKoreanParticle('에이트', particle)}`;
+      },
+    )
+    .replace(
+      /(?<![가-힣])식스(?=$|[\s,.!?…]|(?:포켓|페어|하이|원페어|투페어|트리플|트립스|포카드|풀하우스|키커|패|카드|보드|조합|수딧|오프수딧|으로|로|을|를|이|가|은|는|과|와|에|도|의))/g,
+      '씩쓰',
+    )
+    .replace(
+      /(?<![가-힣])스리(?=$|[\s,.!?…]|(?:벳|포켓|페어|하이|원페어|투페어|트리플|트립스|포카드|풀하우스|키커|패|카드|보드|조합|수딧|오프수딧|으로|로|을|를|이|가|은|는|과|와|에|도|의))/g,
+      '쓰리',
+    );
+
   // --------------------------------------------------------------------------
-  // Step 6: Decimals -> Native Korean counters (1..19, with `(?<![0-9,])`) -> Sino-Korean integers
+  // Step 6: Decimals (`2.5배` -> `이점오배`, `78.4%` -> `칠십팔점사 퍼센트`) ->
+  //   Native counters 1..10 attached to unit (`아웃 4개` -> `아웃 네개`, `2장` -> `두장`) ->
+  //   Sino-Korean integers attached to `개/장/명/번/배/판` (`2302개` -> `이천삼백이개`)
   // --------------------------------------------------------------------------
-  // 6a. Decimal numbers (`2.5배` -> `이 점 오 배`, `1.8` -> `일 점 팔`)
+  // 6a. Decimal numbers (`2.5배` -> `이점오배`, `78.4%` -> `칠십팔점사 퍼센트`, `1.8` -> `일점팔`)
   text = text.replace(
     /(?<![0-9]|\d,)(\d{1,3}(?:,\d{3})+|\d+)\.(\d+)(?![0-9])([xX])?/g,
     (fullMatch, rawInt: string, rawFrac: string, multX: string | undefined, offset: number, src: string) => {
@@ -562,27 +687,31 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
         .split('')
         .map((ch) => SINO_DIGITS[Number(ch)] ?? ch)
         .join('');
-      const base = `${intKor} 점 ${fracKor}`;
+      const base = `${intKor}점${fracKor}`;
       if (multX) {
-        return `${base} 배`;
+        return `${base}배`;
       }
-      const nextChar = src[offset + fullMatch.length] ?? '';
-      if (nextChar && /[가-힣%]/.test(nextChar)) {
+      const afterSlice = src.slice(offset + fullMatch.length);
+      // Attach tightly to short Korean counter units (`2.5배` -> `이점오배`)
+      if (/^(?:배|개|장|명|번|판)/.test(afterSlice)) {
+        return base;
+      }
+      if (/^%/.test(afterSlice)) {
         return `${base} `;
       }
       return base;
     },
   );
 
-  // 6b. `3x` / `12x` multipliers
+  // 6b. `3x` / `12x` multipliers (1..10 native attached, 11+ Sino attached)
   text = text.replace(
     /(?<![0-9]|\d,)(\d+)\s*[xX](?![A-Za-z0-9])/g,
     (_m, rawN: string) => {
       const n = Number(rawN);
-      if (n >= 1 && n <= 19 && NATIVE_DETERMINERS[n]) {
-        return `${NATIVE_DETERMINERS[n]} 배`;
+      if (n >= 1 && n <= 10 && NATIVE_DETERMINERS_1_TO_10[n]) {
+        return `${NATIVE_DETERMINERS_1_TO_10[n]}배`;
       }
-      return `${numberToKoreanSino(n)} 배`;
+      return `${numberToKoreanSino(n)}배`;
     },
   );
 
@@ -591,27 +720,28 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
     /(?<![0-9]|\d,)(1[0-9]|[1-9])\s*번째/g,
     (_m, rawN: string) => {
       const n = Number(rawN);
-      const prefix = n === 1 ? '첫' : NATIVE_DETERMINERS[n];
+      const prefix = n === 1 ? '첫' : NATIVE_ORDINAL_DETERMINERS_1_TO_19[n];
       return `${prefix} 번째`;
     },
   );
 
-  // 6d. Native counters 1..19 (`명`, `장`, `판`, `개`, `배`), supporting attached particles (`3명이`, `12배를`, `2장을`)
+  // 6d. Small native counters 1..10 attached cleanly to unit (`개·장·명·배·판`)
+  //     Prevents `아웃 4개` -> `사개` and eliminates pause between number & counter.
   text = text.replace(
-    /(?<![0-9]|\d,)(1[0-9]|[1-9])\s*(명|장|판|개|배)(?=$|[\s,.!?…]|(?:이|가|은|는|을|를|의|에|에서|으로|로|와|과|도|만|까지|부터|이나|나|씩|째|중|다))/g,
+    /(?<![0-9]|\d,)(10|[1-9])\s*(명|장|판|개|배)(?=$|[\s,.!?…]|(?:이|가|은|는|을|를|의|에|에서|으로|로|와|과|도|만|까지|부터|이나|나|씩|째|중|다))/g,
     (_m, rawN: string, unit: string) => {
       const n = Number(rawN);
-      return `${NATIVE_DETERMINERS[n]} ${unit}`;
+      return `${NATIVE_DETERMINERS_1_TO_10[n]}${unit}`;
     },
   );
 
-  // 6e. `1번`..`19번`: order number (`3번 핸드` -> Sino-Korean) vs standalone count (`1번`, `2번` -> Native)
+  // 6e. `1번`..`10번`: order number (`3번 핸드` -> Sino `삼번 핸드`) vs count (`2번` -> Native `두번`)
   text = text.replace(
-    /(?<![0-9]|\d,)(1[0-9]|[1-9])\s*번(?!째)/g,
+    /(?<![0-9]|\d,)(10|[1-9])\s*번(?!째)/g,
     (fullMatch, rawN: string, offset: number, src: string) => {
       const afterSlice = src.slice(offset + fullMatch.length);
       if (ORDER_NUMBER_NOUN_LOOKAHEAD.test(afterSlice)) {
-        return `${rawN} 번`;
+        return `${numberToKoreanSino(Number(rawN))}번`;
       }
       if (
         /^[가-힣]/.test(afterSlice) &&
@@ -620,11 +750,21 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
         return fullMatch;
       }
       const n = Number(rawN);
-      return `${NATIVE_DETERMINERS[n]} 번`;
+      return `${NATIVE_DETERMINERS_1_TO_10[n]}번`;
     },
   );
 
-  // 6f. All remaining integers (including comma-formatted `2,040`, `2,735`, `120,000`)
+  // 6f-1. Larger numbers (11+, or 0, including comma-formatted `1,500개`, `2302개`, `12배`)
+  //       before `개·장·명·번·배·판` -> Sino-Korean ATTACHED directly to unit (zero pause!)
+  text = text.replace(
+    /(?<![0-9]|\d,)(\d{1,3}(?:,\d{3})+|\d+)\s*(개|장|명|번|배|판)(?=$|[\s,.!?…]|(?:이|가|은|는|을|를|의|에|에서|으로|로|와|과|도|만|까지|부터|이나|나|씩|째|중|다|핸드))/g,
+    (_m, rawNum: string, unit: string) => {
+      const n = Number(rawNum.replace(/,/g, ''));
+      return `${numberToKoreanSino(n)}${unit}`;
+    },
+  );
+
+  // 6f-2. All remaining integers (including comma-formatted `2,040`, `2,735`, `120,000`)
   text = text.replace(
     /(?<![0-9]|\d,)(\d{1,3}(?:,\d{3})+|\d+)(?![0-9]|,\d)/g,
     (fullMatch, rawNum: string, offset: number, src: string) => {
@@ -639,17 +779,20 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
   );
 
   // --------------------------------------------------------------------------
-  // Step 7: Remaining poker abbreviations (word-boundary safe!), Korean batchim
-  //   particle safety net, compound hand-rank articulation spacing (prevents
-  //   Leda from slurring `풀하우스` -> `프라우스`), stray `-` -> single space,
-  //   whitespace polish, Step 0 nickname restore, and short-sentence merge
+  // Step 7: Poker abbreviations (word-boundary safe), compound hand-rank spacing,
+  //   slash -> `, `, stray hyphen -> space, Korean phonology exception dictionary,
+  //   batchim safety net, whitespace polish, Step 0 nickname restore, short-sentence merge
   // --------------------------------------------------------------------------
   text = text
     .replace(/\s*%/g, ' 퍼센트')
     .replace(/(?<![A-Za-z])BB(?![A-Za-z])/gi, ' 비비')
     .replace(/(?<![A-Za-z])SB(?![A-Za-z])/gi, ' 에스비')
+    .replace(/(?<![A-Za-z])UTG(?![A-Za-z])/gi, ' 유티지')
+    .replace(/(?<![A-Za-z])CO(?![A-Za-z])/gi, ' 컷오프')
     .replace(/(?<![A-Za-z])BTN(?![A-Za-z])/gi, ' 버튼')
-    .replace(/(?<![A-Za-z])UTG(?![A-Za-z])/gi, ' 언더더건')
+    .replace(/(?<![A-Za-z])HJ(?![A-Za-z])/gi, ' 하이잭')
+    .replace(/(?<![A-Za-z])EV(?![A-Za-z])/gi, ' 이브이')
+    .replace(/(?<![A-Za-z])GTO(?![A-Za-z])/gi, ' 지티오')
     .replace(/(?<![A-Za-z])LP(?![A-Za-z])/gi, ' 엘피')
     .replace(/(?<![A-Za-z])MVP(?![A-Za-z])/gi, ' 엠브이피')
     .replace(/(?<![A-Za-z])AI(?![A-Za-z])/gi, ' 에이아이')
@@ -661,15 +804,24 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
     .replace(/(?<![가-힣])스트레이트\s*플러시/g, '스트레이트 플러시')
     .replace(/(?<![가-힣])풀\s*하우스/g, '풀 하우스')
     .replace(/(?<![가-힣])포\s*카드/g, '포 카드')
-    // Remaining hyphens/dashes/slashes -> single space (NEVER "마이너스", NEVER awkward extra comma)
-    .replace(/\s*[-–—−]\s*/g, ' ')
-    .replace(/\s*\/\s*/g, ' ');
+    // Remaining slashes (`체크/콜`) -> natural breathing comma `, `; stray dashes -> space
+    .replace(/\s*\/\s*/g, ', ')
+    .replace(/\s*[-–—−]\s*/g, ' ');
 
-  // Apply batchim particle safety net (fixes both Korean `베팅로` and newly converted `All-in로`/`Pot로`/`BTN로`)
-  text = fixPokerBatchimParticles(text);
+  // Apply Korean phonology / diphthong / tensification exception dictionary (TTS-only!)
+  for (const [pattern, replacement] of KOREAN_TTS_PHONOLOGY_FIXES) {
+    text = text.replace(pattern, replacement);
+  }
+
+  // Apply batchim particle safety net (fixes both Korean `베팅로` and newly converted `All-in로`/`Pot로`/`BTN로`/`하이잭로`)
+  text = fixPokerBatchimParticles(text).replace(
+    /(하이잭|포벳|파이브벳)로(?=$|[\s,.!?…"'”’)])(?!\s*님)/g,
+    '$1으로',
+  );
 
   // Polish spacing & punctuation
   text = text
+    .replace(/·\s+/g, '·')
     .replace(/,\s*,+/g, ', ')
     .replace(/\s+,/g, ',')
     .replace(/,\s*([.!?…])/g, '$1')
@@ -689,6 +841,9 @@ export function normalizeTextForKoreanTTS(rawText: string): string {
 
   return text;
 }
+
+/** Canonical alias for the unified Korean TTS pronunciation normalizer. */
+export const normalizeTextForTTS = normalizeTextForKoreanTTS;
 
 /**
  * Joins a highlight's short `witty_title` and `commentary` and runs the Korean TTS

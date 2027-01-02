@@ -29,6 +29,7 @@ import {
   hashGodEyeText,
   mergeShortTtsChunks,
   normalizeTextForKoreanTTS,
+  normalizeTextForTTS,
   numberToKoreanSino,
   preprocessNicknameForTTS,
   synthesizeAndCacheReportAudio,
@@ -671,11 +672,11 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     ).toBe('주성이2 님이 텐 나인 패로, 텐과 구 투페어를 맞추며 사고를 쳤습니다!');
 
     expect(normalizeTextForKoreanTTS('패 8-4로 판돈 2,040칩을 가져갑니다!')).toBe(
-      '패 에잇 포로, 판돈 이천사십 칩을 가져갑니다!',
+      '패 에이트 포로, 판돈 이천사십 칩을 가져갑니다!',
     );
 
     expect(normalizeTextForKoreanTTS('8-3으로 체크-레이즈 올-인을 밀어붙였습니다!')).toBe(
-      '에잇 쓰리 패로, 체크 레이즈 올인을 밀어붙였습니다!',
+      '에이트 쓰리 패로, 체크 레이즈 올인을 밀어붙였습니다!',
     );
 
     expect(normalizeTextForKoreanTTS('플랍 10-9-4 보드에서 2/3 팟을 베팅합니다.')).toBe(
@@ -687,7 +688,7 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     ).toBe('블라인드 오십 대 백, 일 대 일 헤즈업 상황에서 이천칠백삼십오 칩을 걸었습니다.');
 
     expect(normalizeTextForKoreanTTS('포커왕99 님이 99 포켓으로 3-벳 12배를 때렸습니다.')).toBe(
-      '포커왕99 님이 나인 나인 포켓으로 쓰리벳 열두 배를 때렸습니다.',
+      '포커왕99 님이 나인 나인 포켓으로 쓰리벳 십이배를 때렸습니다.',
     );
 
     expect(normalizeTextForKoreanTTS('72o로 500칩 → 2,000칩 역전극을 만들었네요!')).toBe(
@@ -695,11 +696,11 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     );
 
     expect(normalizeTextForKoreanTTS('에이스-10과 잭-8의 맞대결, 남은 카드는 2장!')).toBe(
-      '에이스 텐과 잭 에잇의 맞대결, 남은 카드는 두 장!',
+      '에이스 텐과 잭 에이트의 맞대결, 남은 카드는 두장!',
     );
 
     expect(normalizeTextForKoreanTTS('3번 핸드에서 2.5배 레이즈, 3명이 콜했습니다.')).toBe(
-      '삼 번 핸드에서 이 점 오 배 레이즈, 세 명이 콜했습니다.',
+      '삼번 핸드에서 이점오배 레이즈, 세명이 콜했습니다.',
     );
 
     expect(normalizeTextForKoreanTTS('K-7 님이 K-7-2 보드에서 C-벳을 던집니다.')).toBe(
@@ -708,17 +709,17 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
 
     // 3. Additional edge cases: pockets, shorthands, arrow dedup, batchim harmony, stray hyphens -> space
     expect(normalizeTextForKoreanTTS('AA로 진입하고 KK 포켓과 88로 올인, 99을 들고')).toBe(
-      '에이스 포켓으로 진입하고 킹 킹 포켓과 에잇 에잇으로 올인, 나인 나인을 들고',
+      '에이스 포켓으로 진입하고 킹 킹 포켓과 에이트 에이트로 올인, 나인 나인을 들고',
     );
     expect(normalizeTextForKoreanTTS('AKs T9s J8o A-K-Q-J 10-9을 끝.')).toBe(
-      '에이스 킹 수딧 텐 나인 수딧 잭 에잇 오프수딧 에이스 킹 퀸 잭 텐 나인 패를, 끝.',
+      '에이스 킹 수딧 텐 나인 수딧 잭 에이트 오프수딧 에이스 킹 퀸 잭 텐 나인 패를, 끝.',
     );
     expect(normalizeTextForKoreanTTS('500칩 → 2,000칩으로 1/2 팟 3/4 지분 200/400 2:1')).toBe(
       '오백 칩에서 이천 칩으로 이 분의 일 팟 사 분의 삼 지분 이백 대 사백 이 대 일',
     );
     expect(
       normalizeTextForKoreanTTS('🔥 **3x** 레이즈 50% (20BB vs 100LP) MVP - AI~'),
-    ).toBe('세 배 레이즈 오십 퍼센트, 이십 비비 대 백 엘피, 엠브이피 에이아이');
+    ).toBe('세배 레이즈 오십 퍼센트, 이십 비비 대 백 엘피, 엠브이피 에이아이');
 
     // 4. Gemini prompt explicitly forbids hyphens/slashes/colons in card/board/blind/matchup text
     expect(SYSTEM_INSTRUCTION).toContain('텐 나인 패');
@@ -1080,7 +1081,7 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     );
     expect(
       normalizeTextForKoreanTTS('UTG에서 3-bet, BTN이 C-bet 후 SB와 BB가 All-in! Pot이 200LP로 커졌습니다.'),
-    ).toBe('언더더건에서 쓰리벳, 버튼이 씨벳 후 에스비와 비비가 올인! 팟이 이백 엘피로 커졌습니다.');
+    ).toBe('유티지에서 쓰리벳, 버튼이 씨벳 후 에스비와 비비가 올인! 팟이 이백 엘피로 커졌습니다.');
     // Word-boundary safety: ordinary English words containing BB/SB/Pot/LP must NOT be corrupted
     expect(normalizeTextForKoreanTTS('Spot Potato USB HELP HOBBY')).toBe(
       'Spot Potato USB HELP HOBBY',
@@ -1096,5 +1097,66 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     const keyARetry = makeGodEyeAudioCacheKey('room-A', 'h1', '재시도된 첫 번째 경기 해설');
     expect(keyA).not.toBe(keyB);
     expect(keyA).not.toBe(keyARetry);
+  });
+
+  it('prevents Korean TTS phonological slurring, unintended tensification, symbol/ratio/range/unit misreads while preserving UI displayText untouched', () => {
+    expect(normalizeTextForTTS).toBe(normalizeTextForKoreanTTS);
+
+    // 1. Emojis, decorative brackets/quotes, suit symbols, ellipses, action slashes
+    expect(normalizeTextForTTS('🔥 [명장면] "A♠ K♥" 체크/콜... 👑')).toBe(
+      '명장면 스페이드 에이스 하트 킹 체크, 콜',
+    );
+    expect(normalizeTextForTTS('♦와 ♣가 깔린 보드에서 첵/콜 선택!')).toBe(
+      '다이아몬드와 클로버가 깔린 보드에서 체크, 콜 선택!',
+    );
+
+    // 2. Poker abbreviations, bet terms, signed EV, slang spellings
+    expect(normalizeTextForTTS('UTG, HJ, CO, BTN에서 3벳·4벳·5벳과 C벳 대응')).toBe(
+      '유티지, 하이잭, 컷오프, 버튼에서 쓰리벳·포벳·파이브벳과 씨벳 대응',
+    );
+    expect(normalizeTextForTTS('GTO 기준 +EV 콜이지만 -EV 배드빗을 당했습니다.')).toBe(
+      '지티오 기준 플러스 이브이 콜이지만 마이너스 이브이 배드비트를 당했습니다.',
+    );
+
+    // 3. Card rank batchim-drop prevention + existing hyphen hand rhythm preserved
+    expect(normalizeTextForTTS('에잇 식스 스리 조합, 8-6과 10-9패로 A-K를 꺾었습니다.')).toBe(
+      '에이트 씩쓰 쓰리 조합, 에이트 씩쓰 패와 텐 나인 패로 에이스 킹을, 꺾었습니다.',
+    );
+    expect(normalizeTextForTTS('10-9패로 올인 승부!')).toBe('텐 나인 패로 올인 승부!');
+    expect(normalizeTextForTTS('에잇으로 콜하고 스리슬쩍 빠져나갔습니다.')).toBe(
+      '에이트로 콜하고 스리슬쩍 빠져나갔습니다.',
+    );
+
+    // 4. Ratios, decimals, percentages, numeric ranges (`~` -> `에서 `)
+    expect(normalizeTextForTTS('팟 오즈 3:1, 승률 70:30 상황에서 2.5배 78.4% 승부!')).toBe(
+      '팟 오즈 삼 대 일, 승률 칠십 대 삼십 상황에서 이점오배 칠십팔점사 퍼센트 승부!',
+    );
+    expect(normalizeTextForTTS('2~3배 레이즈로 30~40% 승률을 노렸습니다.')).toBe(
+      '이에서 세배 레이즈로 삼십에서 사십 퍼센트 승률을 노렸습니다.',
+    );
+
+    // 5. Numbers + Korean counters attached without pause (native 1..10 vs Sino 11+)
+    expect(normalizeTextForTTS('아웃 4개, 남은 카드 2장, 참가자 3명, 칩 2302개, 1,500개 획득!')).toBe(
+      '아웃 네개, 남은 카드 두장, 참가자 세명, 칩 이천삼백이개, 천오백개 획득!',
+    );
+
+    // 6. Korean diphthong slurring & unintended tensification exception dictionary (TTS-only!)
+    expect(normalizeTextForTTS('환상의 호흡으로 남은 칩을 전부 건 올인, 모두 건 승부!')).toBe(
+      '환상적인 호흡으로 남은 칩을 전부 다 건 올인, 모두 다 건 승부!',
+    );
+    expect(
+      normalizeTextForTTS(
+        '같은 무늬 A-K로 진짜 간 큰 한 방, 손에 땀 쥔 명승부라 타격감이 배로 짜릿했습니다!',
+      ),
+    ).toBe(
+      '같은 문양 에이스 킹으로, 진짜 간이 큰 한 방, 손에 땀을 쥔 명승부라 타격감이 두배로 짜릿했습니다!',
+    );
+    // False-positive safety: `전부 건네줬습니다` must NOT become `전부 다 건네줬습니다`
+    expect(normalizeTextForTTS('칩을 전부 건네줬습니다.')).toBe('칩을 전부 건네줬습니다.');
+
+    // UI displayText MUST stay 100% original (no TTS-only rewrites leaked into subtitles!)
+    const rawDisplay = '환상의 승부! 남은 칩을 전부 건 올인, 10-9패로 아웃 4개 2.5배 (3:1)';
+    expect(formatGodEyeDisplayText(rawDisplay)).toBe(rawDisplay);
+    expect(clientFormatGodEyeDisplayText(rawDisplay)).toBe(rawDisplay);
   });
 });
