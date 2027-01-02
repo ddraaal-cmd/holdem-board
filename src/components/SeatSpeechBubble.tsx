@@ -47,16 +47,16 @@ export function SeatSpeechBubble({
     : 'opacity-100 translate-y-0 scale-100';
 
   const toneClass = isMine
-    ? 'bg-emerald-950/95 border-amber-400/75 text-amber-50'
+    ? 'bg-[#0b2724]/95 border-emerald-400/55 text-emerald-50'
     : isQuick
-      ? 'bg-slate-900/95 border-amber-400/65 text-amber-50'
-      : 'bg-slate-900/95 border-emerald-400/65 text-slate-50';
+      ? 'bg-[#0c2228]/95 border-[#D4B982]/55 text-[#f3e5c5]'
+      : 'bg-[#0c2228]/95 border-white/20 text-slate-50';
 
   const tailToneClass = isMine
-    ? 'bg-emerald-950 border-amber-400/75'
+    ? 'bg-[#0b2724] border-emerald-400/55'
     : isQuick
-      ? 'bg-slate-900 border-amber-400/65'
-      : 'bg-slate-900 border-emerald-400/65';
+      ? 'bg-[#0c2228] border-[#D4B982]/55'
+      : 'bg-[#0c2228] border-white/20';
 
   const tailEdgeClass =
     placement === 'below'

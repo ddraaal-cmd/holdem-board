@@ -106,7 +106,6 @@ export function AccountLinkModal({
         if (res.error) {
           setErrorMsg(res.error);
         } else {
-          // e.g. identity_already_exists triggered ExistingAccountConfirmModal cleanly
           onClose();
         }
       }
@@ -118,7 +117,7 @@ export function AccountLinkModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 pb-[calc(4rem+env(safe-area-inset-bottom))]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#020a0d]/82 backdrop-blur-sm p-4 pb-[var(--safe-bottom-netlify)]"
       onClick={() => {
         if (!loadingProvider) onClose();
       }}
@@ -127,24 +126,24 @@ export function AccountLinkModal({
       aria-labelledby="account-link-modal-title"
     >
       <div
-        className="w-full max-w-sm rounded-3xl bg-gradient-to-b from-slate-900 via-slate-900 to-emerald-950/90 border border-amber-400/50 p-5 shadow-2xl shadow-black/85 space-y-4"
+        className="w-full max-w-sm rounded-2xl arena-elevated shadow-[0_24px_64px_rgba(0,0,0,0.75)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-amber-400/15 border border-amber-400/45 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5 text-amber-300" />
+        <div className="px-4 py-3.5 border-b border-white/10 bg-[#061317]/65 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4 text-emerald-300" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2
                 id="account-link-modal-title"
-                className="text-base font-black text-slate-50 leading-tight"
+                className="text-sm sm:text-base font-extrabold text-slate-50 leading-tight truncate"
               >
                 {isLinkMode ? '계정 연동 · 기록 영구 저장' : '기존 기록 불러오기'}
               </h2>
               {!isLinkMode && (
-                <p className="text-[11px] text-slate-400 mt-0.5">
+                <p className="text-[11px] text-slate-400 mt-0.5 truncate">
                   이미 연동한 소셜 계정으로 이어하기
                 </p>
               )}
@@ -156,87 +155,89 @@ export function AccountLinkModal({
             disabled={Boolean(loadingProvider)}
             onClick={onClose}
             aria-label="닫기"
-            className="p-1.5 rounded-xl bg-slate-800/80 text-slate-400 hover:text-slate-200 disabled:opacity-40 touch-manipulation"
+            className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white flex items-center justify-center disabled:opacity-40 touch-manipulation transition shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* 3-Line Benefits Summary (Link Mode ONLY — Sign-in buttons are self-explanatory) */}
-        {isLinkMode && (
-          <div className="rounded-2xl bg-slate-950/80 border border-emerald-700/45 p-3.5 space-y-2 text-xs text-slate-200">
-            <div className="flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-              <span className="font-semibold leading-snug">
-                ① #태그 제거 · 순수 고유 닉네임 평생 소유
-              </span>
+        <div className="p-4 space-y-4">
+          {/* 3-Line Benefits Summary (Link Mode ONLY) */}
+          {isLinkMode && (
+            <div className="rounded-xl arena-inset p-3.5 space-y-2 text-xs text-slate-200">
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <span className="font-semibold leading-snug">
+                  ① #태그 제거 · 순수 고유 닉네임 평생 소유
+                </span>
+              </div>
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#D4B982] shrink-0 mt-0.5" />
+                <span className="font-semibold leading-snug">
+                  ② LP · 18종 훈장 · 신의 시선 티켓 영구 보존
+                </span>
+              </div>
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+                <span className="font-semibold leading-snug">③ 폰·PC 어디서든 이어하기</span>
+              </div>
             </div>
-            <div className="flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-              <span className="font-semibold leading-snug">
-                ② LP · 18종 훈장 · 신의 시선 티켓 영구 보존
-              </span>
+          )}
+
+          {errorMsg && (
+            <div className="rounded-xl bg-rose-950/70 border border-rose-500/35 px-3 py-2 text-xs text-rose-200 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span className="leading-snug">{errorMsg}</span>
             </div>
-            <div className="flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
-              <span className="font-semibold leading-snug">③ 폰·PC 어디서든 이어하기</span>
-            </div>
+          )}
+
+          {/* Official Kakao (#FEE500) & Google (#FFFFFF) OAuth Buttons */}
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              disabled={Boolean(loadingProvider)}
+              onClick={() => void handleProviderClick('kakao')}
+              className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#FEE500] hover:bg-[#F5DC00] text-[#191919] font-extrabold text-sm shadow-md shadow-black/40 flex items-center justify-center gap-2.5 active:scale-[0.99] disabled:opacity-60 touch-manipulation transition"
+            >
+              {loadingProvider === 'kakao' ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#191919]" />
+              ) : (
+                <KakaoBubbleIcon className="w-5 h-5 shrink-0" />
+              )}
+              <span>{isLinkMode ? '카카오로 기록 저장' : '카카오로 기존 기록 불러오기'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={Boolean(loadingProvider)}
+              onClick={() => void handleProviderClick('google')}
+              className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-extrabold text-sm border border-slate-200 shadow-md shadow-black/40 flex items-center justify-center gap-2.5 active:scale-[0.99] disabled:opacity-60 touch-manipulation transition"
+            >
+              {loadingProvider === 'google' ? (
+                <Loader2 className="w-4 h-4 animate-spin text-slate-700" />
+              ) : (
+                <GoogleGIcon className="w-5 h-5 shrink-0" />
+              )}
+              <span>{isLinkMode ? '구글로 기록 저장' : '구글로 기존 기록 불러오기'}</span>
+            </button>
           </div>
-        )}
 
-        {errorMsg && (
-          <div className="rounded-xl bg-rose-950/75 border border-rose-500/45 px-3 py-2 text-xs text-rose-200 flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-            <span className="leading-snug">{errorMsg}</span>
+          {/* Toggle between Link New Account vs Load Existing Linked Account */}
+          <div className="text-center pt-0.5">
+            <button
+              type="button"
+              disabled={Boolean(loadingProvider)}
+              onClick={() => {
+                setErrorMsg(null);
+                setActiveMode(isLinkMode ? 'signin' : 'link');
+              }}
+              className="text-[11px] font-semibold text-slate-400 hover:text-emerald-200 underline underline-offset-4 touch-manipulation transition"
+            >
+              {isLinkMode
+                ? '이미 연동한 계정이 있나요? 기존 기록 불러오기'
+                : '현재 게스트 기록을 새로 연동하기'}
+            </button>
           </div>
-        )}
-
-        {/* Official Kakao (#FEE500) & Google (#FFFFFF) OAuth Buttons */}
-        <div className="space-y-2.5">
-          <button
-            type="button"
-            disabled={Boolean(loadingProvider)}
-            onClick={() => void handleProviderClick('kakao')}
-            className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-[#FEE500] hover:bg-[#F5DC00] text-[#191919] font-extrabold text-sm shadow-md shadow-black/40 flex items-center justify-center gap-2.5 active:scale-[0.99] disabled:opacity-60 touch-manipulation transition"
-          >
-            {loadingProvider === 'kakao' ? (
-              <Loader2 className="w-4 h-4 animate-spin text-[#191919]" />
-            ) : (
-              <KakaoBubbleIcon className="w-5 h-5 shrink-0" />
-            )}
-            <span>{isLinkMode ? '카카오로 기록 저장' : '카카오로 기존 기록 불러오기'}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={Boolean(loadingProvider)}
-            onClick={() => void handleProviderClick('google')}
-            className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-white hover:bg-slate-100 text-slate-900 font-extrabold text-sm border border-slate-200 shadow-md shadow-black/40 flex items-center justify-center gap-2.5 active:scale-[0.99] disabled:opacity-60 touch-manipulation transition"
-          >
-            {loadingProvider === 'google' ? (
-              <Loader2 className="w-4 h-4 animate-spin text-slate-700" />
-            ) : (
-              <GoogleGIcon className="w-5 h-5 shrink-0" />
-            )}
-            <span>{isLinkMode ? '구글로 기록 저장' : '구글로 기존 기록 불러오기'}</span>
-          </button>
-        </div>
-
-        {/* Toggle between Link New Account vs Load Existing Linked Account */}
-        <div className="text-center pt-0.5">
-          <button
-            type="button"
-            disabled={Boolean(loadingProvider)}
-            onClick={() => {
-              setErrorMsg(null);
-              setActiveMode(isLinkMode ? 'signin' : 'link');
-            }}
-            className="text-[11px] font-semibold text-slate-400 hover:text-amber-200 underline underline-offset-4 touch-manipulation transition"
-          >
-            {isLinkMode
-              ? '이미 연동한 계정이 있나요? 기존 기록 불러오기'
-              : '현재 게스트 기록을 새로 연동하기'}
-          </button>
         </div>
       </div>
     </div>
@@ -288,7 +289,7 @@ export function ExistingAccountConfirmModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 pb-[calc(4rem+env(safe-area-inset-bottom))]"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#020a0d]/82 backdrop-blur-sm p-4 pb-[var(--safe-bottom-netlify)]"
       onClick={() => {
         if (!isSwitching) onClose();
       }}
@@ -297,17 +298,17 @@ export function ExistingAccountConfirmModal({
       aria-labelledby="existing-account-modal-title"
     >
       <div
-        className="w-full max-w-sm rounded-3xl bg-slate-900 border border-amber-400/50 p-5 shadow-2xl shadow-black/85 space-y-4"
+        className="w-full max-w-sm rounded-2xl arena-elevated shadow-[0_24px_64px_rgba(0,0,0,0.75)] p-5 space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-amber-400/15 border border-amber-400/45 flex items-center justify-center shrink-0">
-            <UserCheck className="w-5 h-5 text-amber-300" />
+          <div className="w-10 h-10 rounded-xl bg-[#D4B982]/14 border border-[#D4B982]/35 flex items-center justify-center shrink-0">
+            <UserCheck className="w-5 h-5 text-[#D4B982]" />
           </div>
           <div className="min-w-0">
             <h2
               id="existing-account-modal-title"
-              className="text-base font-black text-slate-50 leading-snug"
+              className="text-base font-extrabold text-slate-50 leading-snug"
             >
               이미 저장된 포켓 아레나 계정이 있습니다
             </h2>
@@ -319,7 +320,7 @@ export function ExistingAccountConfirmModal({
         </div>
 
         {errorMsg && (
-          <div className="rounded-xl bg-rose-950/75 border border-rose-500/45 px-3 py-2 text-xs text-rose-200">
+          <div className="rounded-xl bg-rose-950/70 border border-rose-500/35 px-3 py-2 text-xs text-rose-200">
             {errorMsg}
           </div>
         )}
@@ -330,7 +331,7 @@ export function ExistingAccountConfirmModal({
               type="button"
               disabled={isSwitching}
               onClick={onClose}
-              className="min-h-[46px] rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-sm active:scale-[0.98] disabled:opacity-45 touch-manipulation transition"
+              className="min-h-[44px] rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-slate-200 font-bold text-sm active:scale-[0.98] disabled:opacity-45 touch-manipulation transition"
             >
               취소
             </button>
@@ -338,7 +339,7 @@ export function ExistingAccountConfirmModal({
               type="button"
               disabled={isSwitching}
               onClick={() => void handleConfirm(provider)}
-              className="min-h-[46px] rounded-2xl bg-gradient-to-r from-amber-500 to-emerald-400 hover:from-amber-400 hover:to-emerald-300 text-slate-950 font-black text-sm shadow-lg shadow-amber-950/50 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition inline-flex items-center justify-center gap-1.5"
+              className="min-h-[44px] rounded-xl arena-cta-emerald font-black text-sm disabled:opacity-50 touch-manipulation transition inline-flex items-center justify-center gap-1.5"
             >
               {isSwitching && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>기존 기록 불러오기</span>
@@ -350,7 +351,7 @@ export function ExistingAccountConfirmModal({
               type="button"
               disabled={isSwitching}
               onClick={() => void handleConfirm('kakao')}
-              className="w-full min-h-[46px] rounded-2xl bg-[#FEE500] text-[#191919] font-extrabold text-sm flex items-center justify-center gap-2 touch-manipulation"
+              className="w-full min-h-[44px] rounded-xl bg-[#FEE500] text-[#191919] font-extrabold text-sm flex items-center justify-center gap-2 touch-manipulation"
             >
               <KakaoBubbleIcon className="w-4 h-4" />
               <span>카카오 기존 기록 불러오기</span>
@@ -359,7 +360,7 @@ export function ExistingAccountConfirmModal({
               type="button"
               disabled={isSwitching}
               onClick={() => void handleConfirm('google')}
-              className="w-full min-h-[46px] rounded-2xl bg-white text-slate-900 font-extrabold text-sm flex items-center justify-center gap-2 touch-manipulation"
+              className="w-full min-h-[44px] rounded-xl bg-white text-slate-900 font-extrabold text-sm flex items-center justify-center gap-2 touch-manipulation"
             >
               <GoogleGIcon className="w-4 h-4" />
               <span>구글 기존 기록 불러오기</span>
@@ -368,7 +369,7 @@ export function ExistingAccountConfirmModal({
               type="button"
               disabled={isSwitching}
               onClick={onClose}
-              className="w-full min-h-[42px] rounded-2xl bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs touch-manipulation"
+              className="w-full min-h-[40px] rounded-xl bg-white/[0.06] border border-white/10 text-slate-300 font-bold text-xs touch-manipulation"
             >
               취소
             </button>
@@ -380,7 +381,7 @@ export function ExistingAccountConfirmModal({
 }
 
 // ============================================================================
-// 3. Post-Link Pure Nickname Conflict Modal (Warm Celebratory Tone — NO Error Tone!)
+// 3. Post-Link Pure Nickname Conflict Modal (Warm Celebratory Tone)
 // ============================================================================
 
 interface LinkedNicknameConflictModalProps {
@@ -442,29 +443,29 @@ export function LinkedNicknameConflictModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 pb-[calc(4rem+env(safe-area-inset-bottom))]"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#020a0d]/84 backdrop-blur-sm p-4 pb-[var(--safe-bottom-netlify)]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="linked-nickname-conflict-title"
     >
-      <div className="w-full max-w-sm rounded-3xl bg-gradient-to-b from-emerald-950/95 via-slate-900 to-slate-950 border border-amber-400/60 p-5 shadow-2xl shadow-amber-950/40 space-y-4">
+      <div className="w-full max-w-sm rounded-2xl arena-elevated border-[#D4B982]/40 p-5 shadow-[0_24px_64px_rgba(0,0,0,0.78)] space-y-4">
         {/* Celebratory Header */}
         <div className="flex flex-col items-center text-center space-y-2.5">
-          <div className="relative w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-400/25 to-emerald-500/25 border border-amber-400/60 flex items-center justify-center shadow-lg shadow-amber-950/50">
-            <PartyPopper className="w-7 h-7 text-amber-300" />
-            <Sparkles className="w-4 h-4 text-emerald-300 absolute -top-1.5 -right-1.5 animate-pulse" />
+          <div className="relative w-13 h-13 rounded-xl bg-emerald-500/14 border border-[#D4B982]/45 flex items-center justify-center">
+            <PartyPopper className="w-6 h-6 text-[#D4B982]" />
+            <Sparkles className="w-3.5 h-3.5 text-emerald-300 absolute -top-1.5 -right-1.5 animate-pulse" />
           </div>
 
           <div className="space-y-1.5">
             <h2
               id="linked-nickname-conflict-title"
-              className="text-base font-black text-amber-200 leading-snug"
+              className="text-base font-extrabold text-[#D4B982] leading-snug"
             >
-              🎉 계정 연동 완료!
+              계정 연동 완료!
             </h2>
             <p className="text-xs text-slate-200 leading-relaxed">
               기존 LP와 훈장은 안전하게 저장되었어요. 다만{' '}
-              <strong className="text-amber-300 font-extrabold">
+              <strong className="text-[#D4B982] font-extrabold">
                 {attemptedNickname || '기존 닉네임'}
               </strong>
               은 다른 고정 멤버가 먼저 사용 중이라,{' '}
@@ -499,13 +500,13 @@ export function LinkedNicknameConflictModal({
               maxLength={NICKNAME_MAX_LENGTH}
               disabled={isSubmitting}
               autoComplete="off"
-              placeholder="예: 한강타짜, RiverKing"
-              className="w-full rounded-2xl bg-slate-950/90 border border-amber-400/50 px-3.5 py-3 text-base text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/25 disabled:opacity-50"
+              placeholder="예: 한강에이스, RiverKing"
+              className="w-full rounded-xl arena-inset px-3.5 py-2.5 text-base text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400/60 focus:ring-2 focus:ring-emerald-400/20 disabled:opacity-50"
             />
           </div>
 
           {hintMessage && (
-            <div className="rounded-xl bg-amber-950/60 border border-amber-400/45 px-3 py-2 text-xs text-amber-200 leading-snug">
+            <div className="rounded-xl bg-[#D4B982]/14 border border-[#D4B982]/35 px-3 py-2 text-xs text-[#f3e6c8] leading-snug">
               {hintMessage}
             </div>
           )}
@@ -513,7 +514,7 @@ export function LinkedNicknameConflictModal({
           <button
             type="submit"
             disabled={isSubmitting || trimmedLength < NICKNAME_MIN_LENGTH}
-            className="w-full min-h-[48px] py-3 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-emerald-400 hover:from-amber-400 hover:to-emerald-300 text-slate-950 font-black text-sm shadow-lg shadow-amber-950/50 active:scale-[0.99] disabled:opacity-40 disabled:pointer-events-none touch-manipulation transition inline-flex items-center justify-center gap-2"
+            className="w-full min-h-[46px] py-2.5 rounded-xl arena-cta-emerald font-black text-sm disabled:opacity-40 disabled:pointer-events-none touch-manipulation transition inline-flex items-center justify-center gap-2"
           >
             {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
             <span>{isSubmitting ? '확인 중...' : '이 고유 닉네임으로 평생 소유하기'}</span>

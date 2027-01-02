@@ -9,8 +9,8 @@ interface TierProgressBarProps {
 }
 
 /**
- * Compact next-tier LP promotion progress bar for Profile Bar & Badge Collection Header.
- * Never used on in-game table seats (which intentionally hide exact LP).
+ * Compact next-tier LP promotion progress bar for Badge Collection & Tier Guide modals.
+ * Unified under Deep Teal + Emerald / Champagne Gold Mind Sports palette.
  */
 export function TierProgressBar({ lp, className = '' }: TierProgressBarProps) {
   const info = getTierProgress(lp);
@@ -20,19 +20,27 @@ export function TierProgressBar({ lp, className = '' }: TierProgressBarProps) {
       <div className="flex items-center justify-between gap-2 text-[10.5px]">
         <span
           className={`font-bold truncate ${
-            info.isMaxTier ? 'text-amber-300 inline-flex items-center gap-1' : 'text-slate-300'
+            info.isMaxTier ? 'text-[#D4B982] inline-flex items-center gap-1' : 'text-slate-300'
           }`}
         >
-          {info.isMaxTier && <Crown className="w-3 h-3 text-amber-300 shrink-0" />}
+          {info.isMaxTier && <Crown className="w-3 h-3 text-[#D4B982] shrink-0" />}
           <span className="truncate">{info.label}</span>
         </span>
-        <span className="font-mono font-extrabold text-[10px] text-amber-300/90 shrink-0">
+        <span
+          className={`font-mono font-extrabold text-[10px] shrink-0 ${
+            info.isMaxTier ? 'text-[#D4B982]' : 'text-emerald-300'
+          }`}
+        >
           {info.isMaxTier ? 'MAX' : `${info.progressPercent}%`}
         </span>
       </div>
-      <div className="h-1.5 w-full rounded-full bg-slate-950/90 border border-slate-800/80 overflow-hidden">
+      <div className="h-1.5 w-full rounded-full bg-[#041014] border border-white/[0.07] overflow-hidden">
         <div
-          className={`h-full rounded-full transition-all duration-300 ${info.currentTier.barFillClass}`}
+          className={`h-full rounded-full transition-all duration-300 ${
+            info.isMaxTier
+              ? 'bg-gradient-to-r from-[#9E7F40] to-[#D4B982]'
+              : 'bg-gradient-to-r from-[#0B9668] via-[#10B981] to-[#34D399]'
+          }`}
           style={{ width: `${info.progressPercent}%` }}
         />
       </div>
@@ -49,8 +57,8 @@ interface TierGuideModalProps {
 const DESCENDING_TIERS = [...TIER_BANDS].reverse();
 
 /**
- * Compact single-screen dark poker modal displaying all 6 Trump Card Tiers & exact LP ranges.
- * Layers cleanly at z-[60] so it can open seamlessly from Leaderboard or Badge Collection modals.
+ * Compact single-screen Mind Sports modal displaying all 6 Trump Card Tiers & exact LP ranges.
+ * Layers cleanly at z-[60] so it can open seamlessly from Leaderboard, Badge Collection, or Lobby.
  */
 export function TierGuideModal({ isOpen, currentLp, onClose }: TierGuideModalProps) {
   useEffect(() => {
@@ -71,32 +79,32 @@ export function TierGuideModal({ isOpen, currentLp, onClose }: TierGuideModalPro
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm px-3.5 py-4 pb-[calc(3.75rem+env(safe-area-inset-bottom))] sm:pb-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#020a0d]/84 backdrop-blur-sm px-3.5 py-4 pb-[var(--safe-bottom-netlify)] sm:pb-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="tier-guide-modal-title"
     >
       <div
-        className="w-full max-w-sm rounded-3xl bg-[#091521] border border-amber-400/50 shadow-2xl shadow-black/90 overflow-hidden"
+        className="w-full max-w-sm rounded-2xl arena-elevated shadow-[0_24px_64px_rgba(0,0,0,0.78)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Compact Header */}
-        <div className="px-4 pt-3.5 pb-2.5 border-b border-slate-800/90 bg-gradient-to-b from-emerald-950/70 to-[#091521] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-amber-400/15 border border-amber-400/45 flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4 text-amber-300" />
+        <div className="px-4 pt-3.5 pb-2.5 border-b border-white/10 bg-[#061317]/65 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-[#D4B982]/14 border border-[#D4B982]/35 flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4 text-[#D4B982]" />
             </span>
             <div className="min-w-0">
               <h2
                 id="tier-guide-modal-title"
-                className="text-sm sm:text-base font-black text-slate-50 leading-tight"
+                className="text-sm sm:text-base font-extrabold text-slate-50 leading-tight"
               >
                 트럼프 티어 LP 기준표
               </h2>
               <p className="text-[10.5px] text-slate-400 mt-0.5 truncate">
                 내 현재 LP:{' '}
-                <strong className="font-mono text-amber-300">
+                <strong className="font-mono text-[#D4B982]">
                   {progress.safeLp.toLocaleString()} LP
                 </strong>{' '}
                 ({progress.currentTier.title})
@@ -108,25 +116,28 @@ export function TierGuideModal({ isOpen, currentLp, onClose }: TierGuideModalPro
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="p-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-400 hover:text-slate-200 touch-manipulation shrink-0"
+            className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white flex items-center justify-center active:scale-95 touch-manipulation transition shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* All 6 Tiers (Compact single-view list, highest Royal -> 10) */}
+        {/* All 6 Tiers (Highest Royal -> 10) */}
         <div className="px-3.5 py-3 space-y-1.5">
           {DESCENDING_TIERS.map((tier) => {
             const isCurrent = tier.key === progress.currentTier.key;
+            const isRoyal = tier.key === 'royal';
             const isQueenCutoff = tier.key === 'queen';
 
             return (
               <div
                 key={tier.key}
-                className={`rounded-2xl border px-2.5 py-2 flex items-center justify-between gap-2 transition ${
+                className={`rounded-xl border px-2.5 py-2 flex items-center justify-between gap-2 transition ${
                   isCurrent
-                    ? 'bg-gradient-to-r from-emerald-950/90 via-slate-900 to-amber-950/45 border-amber-400/80 shadow-md shadow-amber-950/40'
-                    : 'bg-slate-950/75 border-slate-800/90'
+                    ? 'bg-emerald-500/14 border-emerald-400/45'
+                    : isRoyal
+                      ? 'bg-[#D4B982]/[0.06] border-[#D4B982]/25'
+                      : 'bg-[#061317]/65 border-white/[0.08]'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -134,14 +145,18 @@ export function TierGuideModal({ isOpen, currentLp, onClose }: TierGuideModalPro
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span
-                        className={`text-xs sm:text-[13px] font-black leading-tight ${
-                          isCurrent ? 'text-amber-200' : 'text-slate-100'
+                        className={`text-xs sm:text-[13px] font-extrabold leading-tight ${
+                          isCurrent
+                            ? 'text-emerald-200'
+                            : isRoyal
+                              ? 'text-[#D4B982]'
+                              : 'text-slate-100'
                         }`}
                       >
-                        {tier.key === 'royal' ? '♛ Royal' : tier.title}
+                        {isRoyal ? '♛ Royal' : tier.title}
                       </span>
                       {isCurrent && (
-                        <span className="px-1.5 py-[1px] rounded-full bg-emerald-500/25 border border-emerald-400/65 text-[9px] font-extrabold text-emerald-200 shrink-0">
+                        <span className="px-1.5 py-[1px] rounded-md bg-emerald-500/20 border border-emerald-400/40 text-[9px] font-extrabold text-emerald-200 shrink-0">
                           현재 티어
                         </span>
                       )}
@@ -153,8 +168,8 @@ export function TierGuideModal({ isOpen, currentLp, onClose }: TierGuideModalPro
                         <span
                           className={`text-[9px] font-bold px-1.5 py-[1px] rounded-md border ${
                             isQueenCutoff
-                              ? 'bg-amber-400/15 border-amber-400/45 text-amber-200'
-                              : 'bg-slate-800/90 border-slate-700 text-slate-300'
+                              ? 'bg-[#D4B982]/14 border-[#D4B982]/35 text-[#D4B982]'
+                              : 'bg-white/[0.05] border-white/10 text-slate-300'
                           }`}
                         >
                           {tier.note}
@@ -166,7 +181,7 @@ export function TierGuideModal({ isOpen, currentLp, onClose }: TierGuideModalPro
 
                 <span
                   className={`text-[11px] font-mono font-extrabold whitespace-nowrap shrink-0 ${
-                    isCurrent ? 'text-amber-300' : 'text-slate-200'
+                    isCurrent || isRoyal ? 'text-[#D4B982]' : 'text-slate-200'
                   }`}
                 >
                   {tier.rangeLabel}
@@ -177,7 +192,7 @@ export function TierGuideModal({ isOpen, currentLp, onClose }: TierGuideModalPro
 
           {/* Inline Promotion Gauge at Bottom of Guide */}
           <div className="pt-1.5">
-            <div className="rounded-2xl bg-slate-950/80 border border-slate-800/90 px-3 py-2">
+            <div className="rounded-xl arena-inset px-3 py-2">
               <TierProgressBar lp={progress.safeLp} />
             </div>
           </div>

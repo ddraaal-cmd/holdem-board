@@ -118,17 +118,17 @@ export function HandRankingsModal({
       aria-modal="true"
       aria-labelledby="hand-rankings-title"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-[2px] px-0 sm:px-4 pt-6 sm:py-6"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#020a0d]/82 backdrop-blur-sm px-0 sm:px-4 pt-6 sm:py-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md max-h-[85dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl bg-[#091622] border-t sm:border border-emerald-700/55 shadow-2xl shadow-black/80"
+        className="w-full max-w-md max-h-[85dvh] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl arena-elevated shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
       >
         {/* Fixed Header */}
-        <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-emerald-900/60 bg-[#07111a]/95">
-          <div className="flex items-center gap-2">
-            <span className="w-7 h-7 rounded-xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center">
-              <BookOpen className="w-4 h-4 text-amber-300" />
+        <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-[#061317]/65">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-lg bg-[#D4B982]/14 border border-[#D4B982]/35 flex items-center justify-center">
+              <BookOpen className="w-4 h-4 text-[#D4B982]" />
             </span>
             <div>
               <h2 id="hand-rankings-title" className="text-sm font-extrabold text-slate-100">
@@ -142,33 +142,33 @@ export function HandRankingsModal({
             type="button"
             onClick={onClose}
             aria-label="족보집 닫기"
-            className="min-h-[40px] min-w-[40px] rounded-xl bg-slate-900 border border-slate-700/80 text-slate-300 hover:text-white flex items-center justify-center active:scale-95 touch-manipulation transition"
+            className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white flex items-center justify-center active:scale-95 touch-manipulation transition"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Scrollable Body (pb-16 ensures bottom items clear Netlify badge & iPhone home bar) */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-3 pb-16 space-y-2.5">
+        {/* Scrollable Body (Safe-Zone bottom clearance preserved) */}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-3 pb-[var(--safe-bottom-netlify)] sm:pb-6 space-y-2.5">
           {/* Beginner 3-Line Core Rules Summary */}
-          <div className="rounded-2xl bg-emerald-950/55 border border-emerald-600/35 p-3 space-y-1.5 text-[11px] leading-relaxed text-slate-200">
+          <div className="rounded-xl arena-inset border-emerald-400/25 p-3 space-y-1.5 text-[11px] leading-relaxed text-slate-200">
             <div className="flex items-center gap-1.5 text-emerald-300 font-bold text-xs">
               <Info className="w-3.5 h-3.5 shrink-0" />
               <span>초보자 핵심 룰 3가지</span>
             </div>
             <ul className="space-y-1 text-slate-300">
               <li>
-                <strong className="text-amber-300">• 스트레이트 주의:</strong>{' '}
+                <strong className="text-[#D4B982]">• 스트레이트 주의:</strong>{' '}
                 <code className="text-slate-100">A-2-3-4-5</code>와{' '}
                 <code className="text-slate-100">10-J-Q-K-A</code>는 가능하지만,{' '}
                 <strong className="text-rose-300">K-A-2-3-4처럼 한 바퀴 도는 연결은 불가</strong>
               </li>
               <li>
-                <strong className="text-amber-300">• 베스트 5장:</strong> 내 패 2장 + 바닥 5장 =
+                <strong className="text-[#D4B982]">• 베스트 5장:</strong> 내 패 2장 + 바닥 5장 =
                 총 7장 중 <strong className="text-slate-100">가장 강한 5장</strong>만 사용
               </li>
               <li>
-                <strong className="text-amber-300">• 무늬 서열 없음:</strong> ♠ ♥ ♦ ♣ 간 우열은
+                <strong className="text-[#D4B982]">• 무늬 서열 없음:</strong> ♠ ♥ ♦ ♣ 간 우열은
                 없으며, 베스트 5장이 완전히 같으면 팟을 나눔(스플릿)
               </li>
             </ul>
@@ -181,10 +181,10 @@ export function HandRankingsModal({
               return (
                 <div
                   key={entry.order}
-                  className={`rounded-2xl border px-3 py-2.5 transition ${
+                  className={`rounded-xl border px-3 py-2.5 transition ${
                     isCurrent
-                      ? 'bg-emerald-950/75 border-amber-400/80 shadow-md shadow-amber-950/40'
-                      : 'bg-slate-900/80 border-slate-800/90'
+                      ? 'bg-emerald-500/14 border-emerald-400/50'
+                      : 'bg-[#061317]/65 border-white/[0.08]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -192,15 +192,15 @@ export function HandRankingsModal({
                       <span
                         className={`w-5 h-5 rounded-md text-[10px] font-mono font-extrabold flex items-center justify-center shrink-0 ${
                           entry.order <= 3
-                            ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
-                            : 'bg-slate-800 text-slate-300 border border-slate-700'
+                            ? 'bg-[#D4B982]/16 text-[#D4B982] border border-[#D4B982]/40'
+                            : 'bg-white/[0.06] text-slate-300 border border-white/10'
                         }`}
                       >
                         {entry.order}
                       </span>
                       <span
                         className={`text-xs font-extrabold truncate ${
-                          isCurrent ? 'text-amber-300' : 'text-slate-100'
+                          isCurrent ? 'text-emerald-200' : 'text-slate-100'
                         }`}
                       >
                         {entry.name}
@@ -208,7 +208,7 @@ export function HandRankingsModal({
                     </div>
 
                     {isCurrent && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-[10px] font-extrabold shrink-0">
                         <Sparkles className="w-2.5 h-2.5" />
                         현재 내 족보
                       </span>

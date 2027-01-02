@@ -90,7 +90,6 @@ export function OnlineShowdownPanel({
   );
 
   // Trigger idempotent server auto_start_next_hand strictly AFTER the post-settled countdown completes.
-  // Non-host failover waits an extra 2.5s grace period so it never cuts short a host with 1 more opponent (1.0s) to flip.
   useEffect(() => {
     if (!isAutoNextEnabled || !settlement || !isSettledStage) return;
     const triggerThresholdMs = isHost ? 0 : -NON_HOST_AUTO_NEXT_FAILOVER_MS;
@@ -111,17 +110,16 @@ export function OnlineShowdownPanel({
   const communityCount = (room.community_cards ?? []).length;
 
   // Compact spoiler-free status bar during runout / revealing / suspense
-  // (never reveals winner or ticks/enables next-hand countdown early)
   if (!settlement || !isSettledStage) {
     let statusLabel = '쇼다운 패 공개 중...';
-    let accentClass = 'bg-sky-950/50 border-sky-500/40 text-sky-200';
+    let accentClass = 'arena-inset border-emerald-400/25 text-emerald-100';
     let showSuspenseSparkle = false;
 
     if (showdownStage === 'runout' || (contenders.length > 1 && communityCount < 5)) {
       statusLabel = `올인 런아웃 진행 중 (${communityCount}/5)`;
     } else if (showdownStage === 'suspense') {
       statusLabel = '승자 판정 중...';
-      accentClass = 'bg-amber-950/45 border-amber-400/50 text-amber-200';
+      accentClass = 'arena-inset border-[#D4B982]/40 text-[#f3e5c5]';
       showSuspenseSparkle = true;
     } else if (contenders.length === 1) {
       statusLabel = '전원 폴드 · 팟 정산 중...';
@@ -133,12 +131,12 @@ export function OnlineShowdownPanel({
 
     return (
       <div
-        className={`min-h-[68px] rounded-2xl border px-3 py-2.5 flex items-center justify-center gap-2 transition-colors ${accentClass}`}
+        className={`min-h-[64px] rounded-xl border px-3 py-2.5 flex items-center justify-center gap-2 transition-colors ${accentClass}`}
       >
         {showSuspenseSparkle ? (
-          <Sparkles className="w-4 h-4 text-amber-300 animate-pulse shrink-0" />
+          <Sparkles className="w-4 h-4 text-[#D4B982] animate-pulse shrink-0" />
         ) : (
-          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <Loader2 className="w-4 h-4 text-emerald-400 animate-spin shrink-0" />
         )}
         <span className="text-xs sm:text-sm font-extrabold tracking-tight">{statusLabel}</span>
       </div>
@@ -173,13 +171,13 @@ export function OnlineShowdownPanel({
 
   return (
     <div className="space-y-1.5">
-      {/* Compact Single-Line Winner Summary (Integrated cleanly into bottom action bar) */}
+      {/* Compact Single-Line Winner Summary */}
       <div className="flex items-center justify-between gap-2 px-1 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
-          <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          <Trophy className="w-3.5 h-3.5 text-[#D4B982] shrink-0" />
           <span
             title={summary.headline}
-            className="text-xs sm:text-[13px] font-extrabold text-amber-100 truncate"
+            className="text-xs sm:text-[13px] font-extrabold text-slate-100 truncate"
           >
             {summary.headline}
           </span>
@@ -197,8 +195,8 @@ export function OnlineShowdownPanel({
                   onClick={() => onSelectPotIndex(idx)}
                   className={`px-1.5 py-0.5 rounded-md border text-[10px] font-bold transition touch-manipulation ${
                     isSelected
-                      ? 'bg-amber-400/20 border-amber-400/75 text-amber-200'
-                      : 'bg-slate-900/90 border-slate-700 text-slate-400 hover:text-slate-200'
+                      ? 'bg-[#D4B982]/18 border-[#D4B982]/50 text-[#f3e5c5]'
+                      : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   {pot.potIndex === 0 ? '메인' : `사이드${pot.potIndex}`}
@@ -209,7 +207,7 @@ export function OnlineShowdownPanel({
         )}
 
         {!hasMultiplePots && summary.uncalledText && (
-          <span className="text-[10px] font-mono font-semibold text-sky-300 shrink-0">
+          <span className="text-[10px] font-mono font-semibold text-emerald-300 shrink-0">
             {summary.uncalledText}
           </span>
         )}
@@ -221,30 +219,30 @@ export function OnlineShowdownPanel({
           type="button"
           disabled={isBusy}
           onClick={() => void onStartNextHand()}
-          className="relative overflow-hidden w-full min-h-[48px] py-2.5 px-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-1.5 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 shadow-lg shadow-amber-950/60 active:scale-[0.99] disabled:opacity-50 touch-manipulation transition"
+          className="relative overflow-hidden w-full min-h-[48px] py-2.5 px-3 rounded-xl arena-cta-emerald font-black text-sm flex items-center justify-center gap-1.5 disabled:opacity-50 touch-manipulation transition"
         >
           <span className="truncate">{hostButtonLabel}</span>
           <ArrowRight className="w-4 h-4 shrink-0" />
           {isAutoNextEnabled && (
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-slate-950/25"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-[#041510]/20"
             >
               <span
-                className="block h-full bg-slate-950/55 transition-[width] duration-100 ease-linear"
+                className="block h-full bg-[#041510]/55 transition-[width] duration-100 ease-linear"
                 style={{ width: `${autoNextProgressPercent}%` }}
               />
             </span>
           )}
         </button>
       ) : (
-        <div className="relative overflow-hidden w-full min-h-[48px] px-3 py-2.5 rounded-2xl bg-slate-900/95 border border-emerald-700/50 flex items-center justify-center gap-1.5 text-xs sm:text-sm font-bold text-emerald-200">
-          {isAutoNextEnabled && <Timer className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+        <div className="relative overflow-hidden w-full min-h-[48px] px-3 py-2.5 rounded-xl arena-panel border-emerald-400/25 flex items-center justify-center gap-1.5 text-xs sm:text-sm font-bold text-emerald-200">
+          {isAutoNextEnabled && <Timer className="w-3.5 h-3.5 text-[#D4B982] shrink-0" />}
           <span className="truncate">{guestStatusLabel}</span>
           {isAutoNextEnabled && (
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-slate-800"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-[#041014]"
             >
               <span
                 className="block h-full bg-emerald-400 transition-[width] duration-100 ease-linear"

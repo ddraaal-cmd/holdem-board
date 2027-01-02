@@ -7,7 +7,7 @@ export interface StoredUiPrefs {
 }
 
 const DEFAULT_UI_PREFS: StoredUiPrefs = {
-  deckColorMode: '2color',
+  deckColorMode: '4color',
 };
 
 export function loadUiPrefs(): StoredUiPrefs {
@@ -18,7 +18,7 @@ export function loadUiPrefs(): StoredUiPrefs {
     if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_UI_PREFS };
 
     return {
-      deckColorMode: parsed.deckColorMode === '4color' ? '4color' : '2color',
+      deckColorMode: parsed.deckColorMode === '2color' ? '2color' : '4color',
     };
   } catch {
     return { ...DEFAULT_UI_PREFS };

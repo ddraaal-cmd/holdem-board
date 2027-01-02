@@ -32,10 +32,10 @@ export function FriendlyChatHeaderButton({
       : '친선전 채팅 열기';
 
   const toneClass = isOpen
-    ? 'bg-emerald-950/95 border-emerald-400/80 text-emerald-100'
+    ? 'bg-emerald-500/20 border-emerald-400/55 text-emerald-100'
     : hasUnread
-      ? 'bg-emerald-950/90 border-amber-400/80 text-amber-100 hover:border-amber-300'
-      : 'bg-slate-900 border-emerald-600/50 text-emerald-200 hover:border-emerald-400/75';
+      ? 'bg-[#D4B982]/16 border-[#D4B982]/50 text-[#f3e5c5] hover:border-[#D4B982]'
+      : 'bg-white/[0.04] border-white/10 text-emerald-200 hover:border-emerald-400/40';
 
   const sizeClass =
     variant === 'pill'
@@ -54,7 +54,7 @@ export function FriendlyChatHeaderButton({
       <MessageCircle
         className={`shrink-0 ${
           variant === 'pill' ? 'w-3.5 h-3.5' : 'w-3 h-3'
-        } ${hasUnread ? 'text-amber-300' : 'text-emerald-300'}`}
+        } ${hasUnread ? 'text-[#D4B982]' : 'text-emerald-300'}`}
       />
       <span className={variant === 'pill' ? 'inline leading-none' : 'hidden sm:inline leading-none'}>
         채팅
@@ -63,7 +63,7 @@ export function FriendlyChatHeaderButton({
       {hasUnread && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute -top-1.5 -right-1.5 z-10 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black leading-none flex items-center justify-center shadow-md shadow-rose-950/80 ring-2 ring-[#07111a]"
+          className="pointer-events-none absolute -top-1.5 -right-1.5 z-10 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black leading-none flex items-center justify-center shadow-md shadow-rose-950/80 ring-2 ring-[#061317]"
         >
           {unreadLabel}
         </span>

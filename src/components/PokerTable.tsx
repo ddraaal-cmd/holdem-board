@@ -693,10 +693,10 @@ export function PokerTable({
   const roomBadgeKind = getRoomBadgeKind(room.game_mode, room.is_ranked);
   const roomBadgeStyle =
     roomBadgeKind === 'ranked'
-      ? 'bg-amber-400/20 border border-amber-400/50 text-amber-300'
+      ? 'bg-[#D4B982]/14 border border-[#D4B982]/35 text-[#D4B982]'
       : roomBadgeKind === 'friendly'
-        ? 'bg-slate-800/95 border border-slate-600/75 text-slate-300'
-        : 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300';
+        ? 'bg-white/[0.06] border border-white/12 text-slate-200'
+        : 'bg-emerald-500/14 border border-emerald-400/30 text-emerald-200';
   const fullBlindTooltip = blind.isMaxLevel
     ? `최고 블라인드 ${blind.sb}/${blind.bb} 유지`
     : `다음 블라인드(${blind.nextBlind?.sb}/${blind.nextBlind?.bb})까지 ${blind.handsRemaining}핸드 (${blind.handInLevel}/${blind.handsPerLevel})`;
@@ -789,21 +789,21 @@ export function PokerTable({
       showdownSeq.isShowdownContender(p);
     const isEliminatedVisually = p.is_eliminated && !isPendingShowdownContender;
 
-    let cardStyle = 'bg-slate-900/85 border-slate-800';
+    let cardStyle = 'bg-[#0b1f25]/85 border-white/[0.09]';
     if (isEliminatedVisually && !isHighlightedWinnerSeat) {
-      cardStyle = 'bg-slate-950/60 border-slate-800/50 opacity-50';
+      cardStyle = 'bg-[#061317]/65 border-white/[0.05] opacity-45';
     } else if (isHighlightedWinnerSeat) {
-      cardStyle = 'bg-emerald-950/80 border-amber-400/85 shadow-sm shadow-amber-950/50';
+      cardStyle = 'bg-emerald-950/85 border-[#D4B982]/80 shadow-[0_0_16px_rgba(212,185,130,0.22)]';
     } else if (isRevealFocusedSeat) {
-      cardStyle = 'bg-sky-950/60 border-sky-300/90 ring-1 ring-sky-300/75 showdown-reveal-focus';
+      cardStyle = 'bg-[#102b30]/95 border-[#D4B982]/80 ring-1 ring-[#D4B982]/50 showdown-reveal-focus';
     } else if (isTurn) {
-      cardStyle = 'bg-emerald-950/85 border-amber-400 active-turn-ring';
+      cardStyle = 'bg-[#0d2e28]/95 border-emerald-400 active-turn-ring';
     } else if (p.is_folded) {
-      cardStyle = 'bg-slate-950/75 border-slate-800/70 opacity-60';
+      cardStyle = 'bg-[#061317]/75 border-white/[0.06] opacity-55';
     } else if (p.is_all_in) {
-      cardStyle = 'bg-amber-950/45 border-amber-500/60';
+      cardStyle = 'bg-[#1c231c]/90 border-[#D4B982]/55';
     } else if (isMe) {
-      cardStyle = 'bg-slate-900/95 border-emerald-600/60';
+      cardStyle = 'bg-[#0e262c]/95 border-emerald-400/35';
     }
 
     const holeRow = holeCardsByPlayerId[p.id];
@@ -842,32 +842,32 @@ export function PokerTable({
     const serverNowMs = Date.now() + serverClockOffsetMs;
 
     const statusBadge = isEliminatedVisually ? (
-      <span className="font-bold text-slate-400">
+      <span className="font-bold text-slate-500">
         탈락{p.finish_rank ? `(${p.finish_rank}위)` : ''}
       </span>
     ) : isHighlightedWinnerSeat ? (
-      <span className="font-extrabold text-amber-300">WIN</span>
+      <span className="font-black text-[#D4B982]">WIN</span>
     ) : isPendingShowdownContender ? (
-      <span className="font-bold text-sky-300">쇼다운</span>
+      <span className="font-bold text-emerald-300">쇼다운</span>
     ) : isOnlineMode && p.has_left ? (
-      <span className="font-bold px-1 py-0.2 rounded bg-rose-500/20 text-rose-300">이탈</span>
+      <span className="font-bold px-1 py-0.2 rounded bg-rose-500/18 text-rose-300">이탈</span>
     ) : isOnlineMode && p.is_sitting_out ? (
-      <span className="font-bold px-1 py-0.2 rounded bg-amber-500/20 text-amber-300">자리 비움</span>
+      <span className="font-bold px-1 py-0.2 rounded bg-[#D4B982]/15 text-[#D4B982]">자리 비움</span>
     ) : isTurn && showAiBadge ? (
-      <span className="inline-flex items-center gap-1 font-extrabold text-sky-300 animate-pulse">
+      <span className="inline-flex items-center gap-1 font-extrabold text-emerald-300 animate-pulse">
         <span>생각 중...</span>
       </span>
     ) : isTurn ? (
-      <span className="inline-flex items-center gap-0.5 font-extrabold text-amber-300">
+      <span className="inline-flex items-center gap-1 font-extrabold text-emerald-300">
         <span>차례</span>
         {turnTimerMeta.state.active && (
           <span
-            className={`font-mono ${
+            className={`font-mono tabular-nums ${
               turnTimerMeta.state.isUrgentRed
                 ? 'text-rose-400'
                 : turnTimerMeta.state.isWarningYellow
-                  ? 'text-amber-200'
-                  : 'text-emerald-300'
+                  ? 'text-[#D4B982]'
+                  : 'text-emerald-200'
             }`}
           >
             {turnTimerMeta.state.secondsLeft}s
@@ -875,9 +875,9 @@ export function PokerTable({
         )}
       </span>
     ) : p.is_folded ? (
-      <span className="font-bold text-rose-400">폴드</span>
+      <span className="font-semibold text-slate-500">폴드</span>
     ) : p.is_all_in ? (
-      <span className="font-bold text-amber-300">ALL-IN</span>
+      <span className="font-extrabold text-[#D4B982]">ALL-IN</span>
     ) : (
       <span className="text-slate-500">대기</span>
     );
@@ -922,13 +922,13 @@ export function PokerTable({
 
     const timerBar =
       isTurn && turnTimerMeta.state.active && !showAiBadge ? (
-        <div className="mt-1 h-1 w-full rounded-full bg-slate-800/90 overflow-hidden">
+        <div className="mt-1 h-1 w-full rounded-full bg-[#041014] overflow-hidden">
           <div
             className={`h-full rounded-full transition-[width] duration-100 ease-linear ${
               turnTimerMeta.state.isUrgentRed
                 ? 'bg-rose-500'
                 : turnTimerMeta.state.isWarningYellow
-                  ? 'bg-amber-400'
+                  ? 'bg-[#D4B982]'
                   : 'bg-emerald-400'
             }`}
             style={{ width: `${turnTimerMeta.state.progressPercent}%` }}
@@ -960,32 +960,32 @@ export function PokerTable({
               >
                 <TierEmblem lp={playerPublicMeta?.lp ?? p.bot_lp ?? 1000} size="xs" />
                 <span className="text-[11px] font-bold text-slate-100 truncate">{p.nickname}</span>
-                {showHostCrown && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+                {showHostCrown && <Crown className="w-2.5 h-2.5 text-[#D4B982] shrink-0" />}
               </button>
             ) : (
               <div className="flex items-center gap-0.5 min-w-0">
                 <span className="text-[11px] font-bold text-slate-100 truncate">{p.nickname}</span>
                 {showAiBadge && (
-                  <span className="px-1 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 text-[8px] font-extrabold shrink-0">
+                  <span className="px-1 rounded bg-white/[0.08] border border-white/15 text-slate-300 text-[8px] font-extrabold shrink-0">
                     AI
                   </span>
                 )}
-                {showHostCrown && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+                {showHostCrown && <Crown className="w-2.5 h-2.5 text-[#D4B982] shrink-0" />}
               </div>
             )}
             <div className="flex items-center gap-0.5 shrink-0">
               {isDealer && (
-                <span className="w-3.5 h-3.5 rounded-full bg-amber-400 text-slate-950 text-[8px] font-black flex items-center justify-center">
+                <span className="w-4 h-4 rounded-full bg-[#D4B982] text-[#061317] text-[8.5px] font-black flex items-center justify-center shadow-sm">
                   D
                 </span>
               )}
               {isSb && (
-                <span className="px-1 h-3.5 rounded-full bg-sky-500/25 border border-sky-400/50 text-sky-200 text-[8px] font-bold flex items-center justify-center">
+                <span className="px-1 h-4 rounded-md bg-white/[0.08] border border-white/18 text-slate-200 text-[8px] font-bold flex items-center justify-center">
                   SB
                 </span>
               )}
               {isBb && (
-                <span className="px-1 h-3.5 rounded-full bg-amber-500/25 border border-amber-400/50 text-amber-200 text-[8px] font-bold flex items-center justify-center">
+                <span className="px-1 h-4 rounded-md bg-[#D4B982]/18 border border-[#D4B982]/45 text-[#f0ddb4] text-[8px] font-bold flex items-center justify-center">
                   BB
                 </span>
               )}
@@ -1010,7 +1010,7 @@ export function PokerTable({
 
           {/* Line 2: Chips & Bet (Left) + Crisp xs Hole Cards (Right) */}
           <div className="mt-1 flex items-center justify-between gap-1">
-            <div className="min-w-0">
+            <div className="min-w-0 tabular-nums">
               <div className="text-xs font-mono font-extrabold text-slate-50 leading-tight truncate">
                 {p.chips.toLocaleString()}
               </div>
@@ -1030,8 +1030,8 @@ export function PokerTable({
               <span
                 className={`px-1 py-0.5 rounded border text-[8.5px] font-extrabold leading-none truncate max-w-[78%] ${
                   isHighlightedWinnerSeat
-                    ? 'bg-amber-400/20 border-amber-400/70 text-amber-200'
-                    : 'bg-sky-950/85 border-sky-400/45 text-sky-200'
+                    ? 'bg-[#D4B982]/18 border-[#D4B982]/55 text-[#f3e5c5]'
+                    : 'bg-[#061317]/85 border-emerald-400/35 text-emerald-200'
                 }`}
               >
                 {showdownHandName}
@@ -1069,9 +1069,9 @@ export function PokerTable({
               <span className="text-[11px] sm:text-xs font-bold text-slate-100 truncate">
                 {p.nickname}
               </span>
-              {showHostCrown && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+              {showHostCrown && <Crown className="w-2.5 h-2.5 text-[#D4B982] shrink-0" />}
               {isMe && (
-                <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
+                <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/18 text-emerald-200 shrink-0">
                   나
                 </span>
               )}
@@ -1082,13 +1082,13 @@ export function PokerTable({
                 {p.nickname}
               </span>
               {showAiBadge && (
-                <span className="px-1 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 text-[8px] font-extrabold shrink-0">
+                <span className="px-1 rounded bg-white/[0.08] border border-white/15 text-slate-300 text-[8px] font-extrabold shrink-0">
                   AI
                 </span>
               )}
-              {showHostCrown && <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+              {showHostCrown && <Crown className="w-2.5 h-2.5 text-[#D4B982] shrink-0" />}
               {isMe && (
-                <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
+                <span className="text-[9px] font-bold px-1 rounded bg-emerald-500/18 text-emerald-200 shrink-0">
                   나
                 </span>
               )}
@@ -1097,17 +1097,17 @@ export function PokerTable({
 
           <div className="flex items-center gap-0.5 shrink-0">
             {isDealer && (
-              <span className="w-4 h-4 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center">
+              <span className="w-4 h-4 rounded-full bg-[#D4B982] text-[#061317] text-[9px] font-black flex items-center justify-center shadow-sm">
                 D
               </span>
             )}
             {isSb && (
-              <span className="px-1 h-4 rounded-full bg-sky-500/25 border border-sky-400/50 text-sky-200 text-[8px] font-bold flex items-center justify-center">
+              <span className="px-1 h-4 rounded-md bg-white/[0.08] border border-white/18 text-slate-200 text-[8px] font-bold flex items-center justify-center">
                 SB
               </span>
             )}
             {isBb && (
-              <span className="px-1 h-4 rounded-full bg-amber-500/25 border border-amber-400/50 text-amber-200 text-[8px] font-bold flex items-center justify-center">
+              <span className="px-1 h-4 rounded-md bg-[#D4B982]/18 border border-[#D4B982]/45 text-[#f0ddb4] text-[8px] font-bold flex items-center justify-center">
                 BB
               </span>
             )}
@@ -1132,7 +1132,7 @@ export function PokerTable({
 
         {/* Line 2: Chips/Status + Compact Hole Cards (Online ONLY) */}
         <div className="mt-1 flex items-center justify-between gap-1">
-          <div className="min-w-0">
+          <div className="min-w-0 tabular-nums">
             <div className="text-xs sm:text-sm font-mono font-extrabold text-slate-50 leading-tight">
               {p.chips.toLocaleString()}
             </div>
@@ -1151,12 +1151,12 @@ export function PokerTable({
 
         {/* Line 3 (Showdown ONLY): Mini Hand-Rank Badge */}
         {showdownHandName && (
-          <div className="mt-1 pt-0.5 border-t border-slate-800/70 flex justify-end">
+          <div className="mt-1 pt-0.5 border-t border-white/[0.08] flex justify-end">
             <span
               className={`px-1.5 py-0.5 rounded-md border text-[9.5px] font-extrabold leading-none truncate max-w-full ${
                 isHighlightedWinnerSeat
-                  ? 'bg-amber-400/20 border-amber-400/70 text-amber-200'
-                  : 'bg-sky-950/85 border-sky-400/45 text-sky-200'
+                  ? 'bg-[#D4B982]/18 border-[#D4B982]/55 text-[#f3e5c5]'
+                  : 'bg-[#061317]/85 border-emerald-400/35 text-emerald-200'
               }`}
             >
               {showdownHandName}
@@ -1219,12 +1219,12 @@ export function PokerTable({
 
     return (
       <div
-        className={`rounded-2xl border px-2.5 py-1.5 flex items-center justify-between gap-2 shadow-md shadow-black/40 transition-all ${
+        className={`rounded-2xl border px-2.5 py-1.5 flex items-center justify-between gap-2.5 shadow-[0_8px_20px_rgba(0,0,0,0.38)] transition-all ${
           isMyWin
-            ? 'bg-emerald-950/85 border-amber-400/85'
+            ? 'bg-emerald-950/85 border-[#D4B982]/75'
             : isMyTurn
-              ? 'bg-emerald-950/80 border-amber-400/75'
-              : 'bg-slate-900/95 border-emerald-800/55'
+              ? 'bg-[#0c2c26]/95 border-emerald-400/80 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
+              : 'arena-panel'
         }`}
       >
         {/* Left: Pinned Hero Hole Cards (tap to toggle privacy Peek) */}
@@ -1284,32 +1284,32 @@ export function PokerTable({
                   {me.nickname}
                 </span>
               </button>
-              <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
+              <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-500/18 text-emerald-200 shrink-0">
                 나
               </span>
               {isDealer && (
-                <span className="w-4 h-4 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center shrink-0">
+                <span className="w-4 h-4 rounded-full bg-[#D4B982] text-[#061317] text-[9px] font-black flex items-center justify-center shrink-0">
                   D
                 </span>
               )}
               {isSb && (
-                <span className="px-1 h-4 rounded-full bg-sky-500/25 border border-sky-400/50 text-sky-200 text-[9px] font-bold flex items-center justify-center shrink-0">
+                <span className="px-1 h-4 rounded-md bg-white/[0.08] border border-white/18 text-slate-200 text-[9px] font-bold flex items-center justify-center shrink-0">
                   SB
                 </span>
               )}
               {isBb && (
-                <span className="px-1 h-4 rounded-full bg-amber-500/25 border border-amber-400/50 text-amber-200 text-[9px] font-bold flex items-center justify-center shrink-0">
+                <span className="px-1 h-4 rounded-md bg-[#D4B982]/18 border border-[#D4B982]/45 text-[#f0ddb4] text-[9px] font-bold flex items-center justify-center shrink-0">
                   BB
                 </span>
               )}
             </div>
 
-            <div className="flex items-baseline gap-1 shrink-0">
-              <span className="text-sm sm:text-base font-mono font-extrabold text-emerald-300">
+            <div className="flex items-baseline gap-1 shrink-0 tabular-nums">
+              <span className="text-sm sm:text-base font-mono font-extrabold text-slate-50">
                 {me.chips.toLocaleString()}
               </span>
               {me.current_bet > 0 && (
-                <span className="text-[10px] font-mono font-bold text-amber-300">
+                <span className="text-[10px] font-mono font-bold text-emerald-300">
                   (+{me.current_bet.toLocaleString()})
                 </span>
               )}
@@ -1350,7 +1350,7 @@ export function PokerTable({
                   탈락 {me.finish_rank ? `(${me.finish_rank}위)` : ''}
                 </span>
               ) : me.is_sitting_out ? (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-300">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#D4B982]/16 border border-[#D4B982]/40 text-[10px] font-extrabold text-[#D4B982]">
                   자리 비움
                 </span>
               ) : effectiveMyCardsHidden ? (
@@ -1358,16 +1358,16 @@ export function PokerTable({
                   가려짐 · 탭하여 확인
                 </span>
               ) : me.is_folded ? (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-rose-950/75 border border-rose-500/35 text-[10px] font-bold text-rose-300">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/10 text-[10px] font-bold text-slate-400">
                   폴드
                 </span>
               ) : displayHandName ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-400/15 border border-amber-400/45 text-[11px] font-extrabold text-amber-200 max-w-full truncate">
-                  <Sparkles className="w-3 h-3 text-amber-400 shrink-0" />
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#D4B982]/14 border border-[#D4B982]/38 text-[11px] font-extrabold text-[#f3e5c5] max-w-full truncate">
+                  <Sparkles className="w-3 h-3 text-[#D4B982] shrink-0" />
                   <span className="truncate">{displayHandName}</span>
                 </span>
               ) : me.is_all_in ? (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-300">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#D4B982]/18 border border-[#D4B982]/45 text-[10px] font-extrabold text-[#f3e5c5]">
                   ALL-IN
                 </span>
               ) : (
@@ -1381,7 +1381,7 @@ export function PokerTable({
               <button
                 type="button"
                 onClick={() => setIsMyCardsHidden((prev) => !prev)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800/90 border border-slate-700 text-[10px] font-semibold text-slate-200 hover:border-emerald-500/60 active:scale-95 transition touch-manipulation shrink-0"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-[10px] font-semibold text-slate-200 active:scale-95 transition touch-manipulation shrink-0"
               >
                 {effectiveMyCardsHidden ? (
                   <>
@@ -1403,30 +1403,30 @@ export function PokerTable({
   };
 
   return (
-    <div className="h-screen-dynamic overflow-hidden flex flex-col w-full max-w-md md:max-w-xl mx-auto">
+    <div className="h-screen-dynamic arena-ingame-backdrop relative isolate overflow-hidden flex flex-col w-full">
+      <div className="h-full relative z-10 flex flex-col w-full max-w-md md:max-w-xl mx-auto bg-transparent">
       {/* =================================================================== */}
-      {/* ZONE 1: Ultra-Compact Single-Row Top Header (shrink-0)              */}
-      {/*         Room code & copy UI are strictly hidden during active play  */}
+      {/* ZONE 1: Slim Translucent Deep Teal Top HUD (matches Phase 1 Lobby)  */}
       {/* =================================================================== */}
-      <header className="shrink-0 z-20 overflow-visible bg-[#07111a]/95 backdrop-blur-md border-b border-emerald-900/50 px-2.5 pt-2 pb-1.5 space-y-1">
+      <header className="shrink-0 z-20 overflow-visible bg-[#061317]/88 backdrop-blur-md border-b border-white/[0.08] px-2.5 pt-2 pb-1.5 space-y-1">
         <div className="flex items-center justify-between gap-1.5">
-          {/* Compact Blind & Remaining-Hands Counter + Unified Mode Pill */}
+          {/* Compact Blind & Remaining-Hands Counter + Unified Mode Tag */}
           <div
             title={fullBlindTooltip}
             className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] sm:text-[11px] font-semibold shrink-0 ${
               blind.isFinalTurbo
-                ? 'bg-amber-950/75 border-amber-500/60 text-amber-100'
-                : 'bg-emerald-950/80 border-emerald-700/50 text-emerald-200'
+                ? 'bg-[#D4B982]/14 border-[#D4B982]/45 text-[#f3e5c5]'
+                : 'bg-white/[0.04] border-white/10 text-slate-200'
             }`}
           >
             <span className="whitespace-nowrap shrink-0 tabular-nums">
-              <span className="hidden sm:inline">블라인드 </span>
+              <span className="hidden sm:inline text-slate-400">블라인드 </span>
               {compactBlindText}
             </span>
             <span
               className={`${
                 isOnlineMode ? 'hidden sm:inline-block' : 'inline-block'
-              } text-[9px] font-extrabold px-1.5 py-0.2 rounded whitespace-nowrap shrink-0 ${roomBadgeStyle}`}
+              } text-[9px] font-extrabold px-1.5 py-0.2 rounded-md whitespace-nowrap shrink-0 ${roomBadgeStyle}`}
             >
               {MODE_LABELS[roomBadgeKind]}
             </span>
@@ -1437,23 +1437,23 @@ export function PokerTable({
                     ? `턴 제한 시간 ${friendlyTurnTimerMeta.label}`
                     : `턴 제한 시간 ${effectiveTurnTimer}초`
                 }
-                className="hidden sm:inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded bg-amber-500/15 border border-amber-400/45 text-amber-200 whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex items-center gap-0.5 text-[9.5px] font-bold px-1.5 py-0.2 rounded-md bg-white/[0.05] border border-white/10 text-slate-200 whitespace-nowrap shrink-0"
               >
-                <Timer className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                <Timer className="w-2.5 h-2.5 text-[#D4B982] shrink-0" />
                 <span>{effectiveTurnTimerLabel}</span>
               </span>
             )}
           </div>
 
-          {/* Right Utility Controls: Hand Rankings (Both Modes) + 4-Color (Online ONLY) + Chat (Friendly ONLY) + Sync + Leave */}
+          {/* Right Utility Controls */}
           <div className="flex items-center gap-1 shrink-0 overflow-visible">
             <button
               type="button"
               onClick={() => setIsRankingsOpen(true)}
               title="텍사스 홀덤 족보집 보기"
-              className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-slate-900 border border-amber-500/45 text-[10px] font-bold text-amber-200 hover:border-amber-400 active:scale-95 touch-manipulation transition"
+              className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-[10px] font-bold text-slate-200 active:scale-95 touch-manipulation transition"
             >
-              <BookOpen className="w-3 h-3 text-amber-300 shrink-0" />
+              <BookOpen className="w-3 h-3 text-[#D4B982] shrink-0" />
               <span>족보</span>
             </button>
             {isOnlineMode && (
@@ -1463,8 +1463,8 @@ export function PokerTable({
                 title="2색 / 4색 덱 전환"
                 className={`inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg border text-[10px] font-bold active:scale-95 transition ${
                   deckColorMode === '4color'
-                    ? 'bg-sky-950/80 border-sky-400/60 text-sky-200'
-                    : 'bg-slate-900 border-slate-700/80 text-slate-300'
+                    ? 'bg-emerald-500/14 border-emerald-400/35 text-emerald-200'
+                    : 'bg-white/[0.04] border-white/10 text-slate-300'
                 }`}
               >
                 <Palette className="w-3 h-3 shrink-0" />
@@ -1477,31 +1477,31 @@ export function PokerTable({
               type="button"
               onClick={() => void onRefresh()}
               title="동기화 새로고침"
-              className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 active:scale-95"
+              className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-slate-300 active:scale-95 transition"
             >
               {isRealtimeConnected ? (
                 <Wifi className="w-3 h-3 text-emerald-400" />
               ) : (
-                <WifiOff className="w-3 h-3 text-amber-400" />
+                <WifiOff className="w-3 h-3 text-[#D4B982]" />
               )}
             </button>
             <button
               type="button"
               onClick={confirmLeave}
               title="나가기"
-              className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200 active:scale-95"
+              className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-slate-400 hover:text-slate-100 active:scale-95 transition"
             >
               <LogOut className="w-3 h-3" />
             </button>
           </div>
         </div>
 
-        {/* Mobile-only compact top info strip: Turn Timer Setting + Mode Pill */}
+        {/* Mobile-only compact top info strip: Turn Timer Setting + Mode Tag */}
         {isOnlineMode && (
           <div className="sm:hidden flex items-center justify-between gap-2">
             {isTimedOnlineRoom && effectiveTurnTimerLabel ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-400/45 text-[10px] font-extrabold text-amber-200 whitespace-nowrap shrink-0">
-                <Timer className="w-3 h-3 text-amber-300 shrink-0" />
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/10 text-[10px] font-bold text-slate-200 whitespace-nowrap shrink-0">
+                <Timer className="w-3 h-3 text-[#D4B982] shrink-0" />
                 <span>
                   {effectiveTurnTimerLabel}
                   {friendlyTurnTimerMeta ? ` · ${friendlyTurnTimerMeta.tag}` : ''}
@@ -1511,7 +1511,7 @@ export function PokerTable({
               <span />
             )}
             <span
-              className={`text-[9.5px] font-extrabold px-2 py-0.5 rounded-lg whitespace-nowrap shrink-0 ${roomBadgeStyle}`}
+              className={`text-[9.5px] font-extrabold px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 ${roomBadgeStyle}`}
             >
               {MODE_LABELS[roomBadgeKind]}
             </span>
@@ -1520,13 +1520,13 @@ export function PokerTable({
       </header>
 
       {/* =================================================================== */}
-      {/* ZONE 2: Center Table (Opponents Grid + Pinned Pot & Board)          */}
+      {/* ZONE 2: Broadcast 3-Layer Oval Poker Table + Seats + Community      */}
       {/* =================================================================== */}
-      <main className="relative z-10 flex-1 min-h-0 flex flex-col justify-between px-2.5 py-1.5 gap-1.5">
+      <main className="relative z-10 flex-1 min-h-0 flex flex-col px-2 sm:px-3 py-1.5 gap-1.5 bg-transparent">
         {/* Online Mode ONLY: Sole active survivor AFK TKO countdown strip */}
         {isOnlineMode && soloForfeitHandsRemaining !== null && (
-          <div className="shrink-0 rounded-xl bg-amber-500/15 border border-amber-400/50 px-2.5 py-1 text-[11px] font-bold text-amber-200 flex items-center justify-center gap-1.5 text-center shadow-sm shadow-amber-950/40">
-            <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          <div className="shrink-0 rounded-xl bg-[#D4B982]/14 border border-[#D4B982]/35 px-2.5 py-1 text-[11px] font-bold text-[#f3e5c5] flex items-center justify-center gap-1.5 text-center">
+            <Trophy className="w-3.5 h-3.5 text-[#D4B982] shrink-0" />
             <span className="truncate">
               상대 전원 자리비움 · {soloForfeitHandsRemaining}핸드 내 미복귀 시 기권승 종료
             </span>
@@ -1534,7 +1534,7 @@ export function PokerTable({
         )}
 
         {error && (
-          <div className="shrink-0 rounded-xl bg-rose-950/85 border border-rose-500/40 px-2.5 py-1.5 text-[11px] text-rose-200 flex items-center justify-between gap-2">
+          <div className="shrink-0 rounded-xl bg-rose-950/80 border border-rose-500/35 px-2.5 py-1.5 text-[11px] text-rose-200 flex items-center justify-between gap-2">
             <span className="truncate">{error}</span>
             <button
               type="button"
@@ -1546,30 +1546,48 @@ export function PokerTable({
           </div>
         )}
 
-        {/* Opponent Seats Area: Online 6-Max Arch (Top 3 + Left/Right Mid 2) vs Offline Flat Grid */}
-        <div className="relative min-h-0 flex-1 flex flex-col">
-          {/* Floating Final Turbo Pill — detached from top header into top-left table margin */}
+        {/* 3-Layer Physical Broadcast Poker Table Stage */}
+        <div className="relative flex-1 min-h-0 flex flex-col justify-between bg-transparent">
+          {/* Layer 1 (Outer Oval Rail) -> Layer 2 (Center Felt Spotlight) -> Layer 3 (Inner Betting Line) */}
+          <div
+            aria-hidden="true"
+            data-testid="poker-table-rail"
+            className="pointer-events-none select-none absolute inset-x-0 top-[20px] sm:top-[26px] bottom-0 z-0 rounded-[38px] sm:rounded-[60px] p-[7px] sm:p-[11px] poker-table-rail"
+          >
+            <div
+              data-testid="poker-table-felt"
+              className="relative w-full h-full rounded-[31px] sm:rounded-[49px] poker-table-felt overflow-hidden"
+            >
+              <div
+                data-testid="poker-table-betline"
+                className="pointer-events-none select-none absolute inset-[10px] sm:inset-[17px] rounded-[21px] sm:rounded-[34px] poker-table-betline"
+              />
+            </div>
+          </div>
+
+          {/* Floating Final Turbo Pill */}
           {blind.isFinalTurbo && (
             <div
               aria-label="파이널 터보 모드 활성화"
-              className="pointer-events-none select-none absolute top-1 left-0.5 z-[5] inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border border-amber-400/65 text-[10px] font-extrabold text-amber-200 shadow-md shadow-black/55 backdrop-blur-sm whitespace-nowrap"
+              className="pointer-events-none select-none absolute top-1 left-0.5 z-[15] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0c2126]/95 border border-[#D4B982]/55 text-[10px] font-extrabold text-[#f3e5c5] shadow-md shadow-black/55 backdrop-blur-sm whitespace-nowrap"
             >
               <span>🔥 파이널 터보 · 5핸드 업</span>
             </div>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain flex flex-col justify-center">
+          {/* Opponent Seats Area: Perched cleanly around the Oval Table Rail */}
+          <div className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain flex flex-col justify-start pt-0.5 bg-transparent">
           {isOnlineMode && me ? (
-            <div className="space-y-1.5">
-              {/* Top Arch Row (1 / 2 / 3 seats symmetrically centered) */}
+            <div className="space-y-1.5 sm:space-y-2.5">
+              {/* Top Arch Row (1 / 2 / 3 seats symmetrically centered along top rail curve) */}
               {onlineArchLayout.topRow.length > 0 && (
                 <div
                   className={
                     onlineArchLayout.topRow.length === 1
                       ? 'grid grid-cols-1 max-w-[220px] mx-auto w-full'
                       : onlineArchLayout.topRow.length === 2
-                        ? 'grid grid-cols-2 gap-2'
-                        : 'grid grid-cols-3 gap-1.5'
+                        ? 'grid grid-cols-2 gap-2.5 sm:gap-5 px-1'
+                        : 'grid grid-cols-3 gap-1.5 sm:gap-2.5'
                   }
                 >
                   {onlineArchLayout.topRow.map((p, idx) => {
@@ -1591,9 +1609,9 @@ export function PokerTable({
                 </div>
               )}
 
-              {/* Middle Left & Right Flank Row (for 4~6 player balanced arch above community board) */}
+              {/* Middle Left & Right Flank Row (perched along side rails above inner betting zone) */}
               {onlineArchLayout.midFlanks.length > 0 && (
-                <div className="grid grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-2 gap-4 sm:gap-10">
                   {onlineArchLayout.midFlanks.map((p, idx) =>
                     renderSeatCard(p, 'normal', {
                       placement: 'above',
@@ -1604,95 +1622,95 @@ export function PokerTable({
               )}
             </div>
           ) : (
-            <div className={`grid gap-1.5 ${offlineGridColsClass}`}>
+            <div className={`grid gap-1.5 pt-2 px-3 sm:px-6 ${offlineGridColsClass}`}>
               {offlinePlayers.map((p) =>
                 renderSeatCard(p, offlineUseThreeCols ? 'slim' : 'normal'),
               )}
             </div>
           )}
           </div>
+
+          {/* Center Pot & Community Cards Showcase (Resting directly on Illuminated Center Felt inside Betting Line) */}
+          <section className="relative z-10 shrink-0 bg-transparent px-6 sm:px-10 pt-1.5 pb-[24px] sm:pb-[36px]">
+            {/* Top Strip: Street + Action Ticker + POT Amount */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-[#06181C]/80 text-emerald-200 border border-emerald-400/35 shrink-0">
+                    {STREET_LABELS[room.street]}
+                  </span>
+                  <span className="text-[10px] text-slate-300/85 font-mono shrink-0">
+                    #{room.hand_number}
+                  </span>
+                  {roles.isHeadsUp && (
+                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-[#06181C]/70 border border-white/12 text-slate-200 shrink-0">
+                      헤즈업
+                    </span>
+                  )}
+                  {isTimedOnlineRoom && effectiveTurnTimerLabel && (
+                    <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-[#06181C]/75 border border-white/10 text-slate-200 shrink-0">
+                      <Timer className="w-2.5 h-2.5 text-[#D4B982]" />
+                      {effectiveTurnTimerLabel}
+                    </span>
+                  )}
+                  {isOnlineMode && showdownHighlight.isActive && (
+                    <span className="text-[9.5px] font-bold text-[#D4B982] truncate">
+                      베스트 5장
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10.5px] text-slate-200/90 mt-0.5 truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]">
+                  {isOnlineMode && room.street === 'showdown' && showdownSeq.stage !== 'settled'
+                    ? showdownSeq.stage === 'runout'
+                      ? `올인 런아웃 진행 중 (${communityCards.length}/5)`
+                      : showdownSeq.stage === 'suspense'
+                        ? '승자 판정 중...'
+                        : '쇼다운 패 공개 중...'
+                    : room.last_action_text || '베팅 진행 중'}
+                </div>
+              </div>
+
+              <div className="text-right shrink-0 tabular-nums">
+                <div className="text-[9px] font-bold uppercase tracking-[0.12em] text-emerald-300/85 leading-none">
+                  POT
+                </div>
+                <div className="text-xl sm:text-2xl font-mono font-black text-[#D4B982] leading-tight drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)]">
+                  {room.pot.toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            {/* 5 Community Cards Row (Online Mode ONLY — v4 Broadcast High-Contrast Cards) */}
+            {isOnlineMode && (
+              <div className="mt-2 pt-0.5 flex items-center justify-center gap-1.5">
+                {Array.from({ length: 5 }, (_, idx) => {
+                  const cardCode = communityCards[idx];
+                  if (!cardCode) {
+                    return <PlayingCard key={`empty-slot-${idx}`} variant="empty" size="md" />;
+                  }
+                  return (
+                    <PlayingCard
+                      key={`board-${room.hand_number}-${idx}-${cardCode}`}
+                      code={cardCode}
+                      variant="face"
+                      size="md"
+                      deckColorMode={deckColorMode}
+                      highlight={getBoardCardHighlight(cardCode)}
+                      animate="flip"
+                      animationDelayMs={idx < 3 ? idx * 85 : 0}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </div>
-
-        {/* Center Pot & Community Cards Showcase (shrink-0 — ALWAYS visible above Zone 3) */}
-        <section className="shrink-0 rounded-2xl bg-gradient-to-b from-[#0b382d] via-[#07261f] to-[#051b16] border border-emerald-500/40 px-2.5 py-2 shadow-lg shadow-black/45">
-          {/* Top Strip: Street + Action Ticker + POT Amount */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/30 shrink-0">
-                  {STREET_LABELS[room.street]}
-                </span>
-                <span className="text-[10px] text-slate-400 font-mono shrink-0">
-                  #{room.hand_number}
-                </span>
-                {roles.isHeadsUp && (
-                  <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-sky-500/20 text-sky-300 shrink-0">
-                    헤즈업
-                  </span>
-                )}
-                {isTimedOnlineRoom && effectiveTurnTimerLabel && (
-                  <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-900/80 border border-emerald-600/35 text-emerald-200 shrink-0">
-                    <Timer className="w-2.5 h-2.5 text-amber-300" />
-                    {effectiveTurnTimerLabel}
-                  </span>
-                )}
-                {isOnlineMode && showdownHighlight.isActive && (
-                  <span className="text-[9px] font-bold text-amber-300 truncate">
-                    베스트 5장
-                  </span>
-                )}
-              </div>
-              <div className="text-[10px] text-slate-300/90 mt-0.5 truncate">
-                {isOnlineMode && room.street === 'showdown' && showdownSeq.stage !== 'settled'
-                  ? showdownSeq.stage === 'runout'
-                    ? `올인 런아웃 진행 중 (${communityCards.length}/5)`
-                    : showdownSeq.stage === 'suspense'
-                      ? '승자 판정 중...'
-                      : '쇼다운 패 공개 중...'
-                  : room.last_action_text || '베팅 진행 중'}
-              </div>
-            </div>
-
-            <div className="text-right shrink-0">
-              <div className="text-[9px] font-semibold uppercase tracking-wider text-emerald-300/80 leading-none">
-                POT
-              </div>
-              <div className="text-xl sm:text-2xl font-mono font-extrabold text-amber-300 leading-tight">
-                {room.pot.toLocaleString()}
-              </div>
-            </div>
-          </div>
-
-          {/* 5 Community Cards Row (Online Mode ONLY) */}
-          {isOnlineMode && (
-            <div className="mt-1.5 pt-1 flex items-center justify-center gap-1.5">
-              {Array.from({ length: 5 }, (_, idx) => {
-                const cardCode = communityCards[idx];
-                if (!cardCode) {
-                  return <PlayingCard key={`empty-slot-${idx}`} variant="empty" size="md" />;
-                }
-                return (
-                  <PlayingCard
-                    key={`board-${room.hand_number}-${idx}-${cardCode}`}
-                    code={cardCode}
-                    variant="face"
-                    size="md"
-                    deckColorMode={deckColorMode}
-                    highlight={getBoardCardHighlight(cardCode)}
-                    animate="flip"
-                    animationDelayMs={idx < 3 ? idx * 85 : 0}
-                  />
-                );
-              })}
-            </div>
-          )}
-        </section>
       </main>
 
       {/* =================================================================== */}
       {/* ZONE 3: Pinned Hero Dock + Betting/Showdown Controls + Safe-Zone    */}
       {/* =================================================================== */}
-      <footer className="shrink-0 z-20 bg-[#07111a]/95 backdrop-blur-md border-t border-emerald-900/60 px-2.5 pt-1.5 pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-3.5 space-y-1.5">
+      <footer className="shrink-0 z-20 bg-[#061317]/92 backdrop-blur-md border-t border-white/[0.08] px-2.5 pt-1.5 pb-[var(--safe-bottom-netlify)] md:pb-3.5 space-y-1.5">
         {/* Pinned Hero Hole Cards + Live Rank + Chips (Online Mode ONLY) */}
         {renderPinnedHeroDock()}
 
@@ -1740,7 +1758,7 @@ export function PokerTable({
       {/* Online In-Game Leave / Official Ranked Forfeit Confirmation Modal */}
       {isOnlineMode && isLeaveModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 pb-[calc(4rem+env(safe-area-inset-bottom))]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#020a0d]/82 backdrop-blur-sm p-4 pb-[var(--safe-bottom-netlify)]"
           onClick={() => {
             if (!isBusy) setIsLeaveModalOpen(false);
           }}
@@ -1749,17 +1767,17 @@ export function PokerTable({
           aria-labelledby="leave-online-modal-title"
         >
           <div
-            className="w-full max-w-sm rounded-3xl bg-slate-900 border border-rose-500/40 p-5 shadow-2xl shadow-black/70 space-y-4"
+            className="w-full max-w-sm rounded-2xl arena-elevated border-rose-500/35 p-5 shadow-[0_24px_64px_rgba(0,0,0,0.75)] space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
-                  <AlertTriangle className="w-5 h-5 text-rose-400" />
+                <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4.5 h-4.5 text-rose-400" />
                 </div>
                 <h2
                   id="leave-online-modal-title"
-                  className="text-base font-extrabold text-slate-100"
+                  className="text-sm sm:text-base font-extrabold text-slate-100 leading-snug"
                 >
                   {room.is_ranked ? '공식 랭크전을 기권하시겠습니까?' : '게임에서 나가시겠습니까?'}
                 </h2>
@@ -1769,14 +1787,14 @@ export function PokerTable({
                 disabled={isBusy}
                 onClick={() => setIsLeaveModalOpen(false)}
                 aria-label="닫기"
-                className="p-1.5 rounded-xl bg-slate-800/80 text-slate-400 hover:text-slate-200 disabled:opacity-40 touch-manipulation"
+                className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white flex items-center justify-center disabled:opacity-40 touch-manipulation shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {room.is_ranked ? (
-              <div className="bg-slate-950/70 border border-rose-500/25 rounded-2xl p-3.5 space-y-2">
+              <div className="arena-inset border-rose-500/25 rounded-xl p-3.5 space-y-2">
                 <p className="text-xs leading-relaxed text-slate-300">
                   지금 기권하면 현재 최하위 등수(
                   <span className="font-extrabold text-rose-300">예상 {expectedForfeitRank}위</span>
@@ -1785,12 +1803,12 @@ export function PokerTable({
                     (단순히 창을 닫으면 로비에서 복귀할 수 있습니다.)
                   </span>
                 </p>
-                <p className="text-[11px] font-semibold text-amber-300/95 leading-snug pt-1.5 border-t border-slate-800/80">
+                <p className="text-[11px] font-semibold text-[#D4B982] leading-snug pt-1.5 border-t border-white/10">
                   짧은 시간 내 반복 조기 기권 시 공식 랭크전 이용이 일시 제한됩니다.
                 </p>
               </div>
             ) : (
-              <p className="text-xs leading-relaxed text-slate-300 bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5">
+              <p className="text-xs leading-relaxed text-slate-300 arena-inset rounded-xl p-3.5">
                 진행 중인 게임에서 나가면 자동 폴드 및 자리비움 처리되며, 칩이 소진될 때까지
                 블라인드가 자동 차감됩니다. 정말 나가시겠습니까?
               </p>
@@ -1801,7 +1819,7 @@ export function PokerTable({
                 type="button"
                 disabled={isBusy}
                 onClick={() => setIsLeaveModalOpen(false)}
-                className="min-h-[46px] rounded-2xl bg-slate-800 border border-slate-700 text-slate-200 font-bold text-sm active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+                className="min-h-[44px] rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-slate-200 font-bold text-sm active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
               >
                 계속 플레이
               </button>
@@ -1809,7 +1827,7 @@ export function PokerTable({
                 type="button"
                 disabled={isBusy}
                 onClick={() => void executeOnlineLeave()}
-                className="min-h-[46px] rounded-2xl bg-rose-600 hover:bg-rose-500 border border-rose-400/50 text-white font-extrabold text-sm shadow-lg shadow-rose-950/60 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+                className="min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 border border-rose-400/45 text-white font-extrabold text-sm shadow-lg shadow-rose-950/50 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
               >
                 {room.is_ranked
                   ? isBusy
@@ -1828,7 +1846,7 @@ export function PokerTable({
       <HandRankingsModal
         isOpen={isRankingsOpen}
         onClose={() => setIsRankingsOpen(false)}
-        deckColorMode={isOnlineMode ? deckColorMode : '2color'}
+        deckColorMode={isOnlineMode ? deckColorMode : '4color'}
         currentHandRank={isOnlineMode && !effectiveMyCardsHidden ? liveMyHand?.rank ?? null : null}
       />
 
@@ -1843,6 +1861,7 @@ export function PokerTable({
 
       {/* Elimination Blind-Up & Final Turbo Center Arcade Banner (3.1s stay, pointer-events-none) */}
       <BlindEventBanner event={activeBlindBanner} />
+      </div>
     </div>
   );
 }

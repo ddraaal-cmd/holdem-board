@@ -70,7 +70,7 @@ export function ActionPanel({
 
   if (!me) {
     return (
-      <div className="rounded-2xl bg-slate-900/95 border border-slate-800 p-3.5 text-center text-sm text-slate-400">
+      <div className="rounded-xl arena-inset p-3 text-center text-sm text-slate-400">
         관전 중입니다.
       </div>
     );
@@ -78,7 +78,7 @@ export function ActionPanel({
 
   if (me.is_eliminated) {
     return (
-      <div className="rounded-2xl bg-slate-900/95 border border-slate-800 p-3.5 text-center text-sm text-slate-400">
+      <div className="rounded-xl arena-inset p-3 text-center text-sm text-slate-400">
         탈락했습니다 {me.finish_rank ? `(최종 ${me.finish_rank}위)` : ''} · 남은 경기를 관전 중입니다
       </div>
     );
@@ -87,15 +87,15 @@ export function ActionPanel({
   // Online mode Sit-Out recovery UI (strictly above Safe-Zone)
   if (room.game_mode === 'online' && me.is_sitting_out && onToggleSitOut) {
     return (
-      <div className="rounded-2xl bg-amber-950/45 border border-amber-500/45 p-3 space-y-2 text-center">
-        <div className="text-xs font-semibold text-amber-200">
+      <div className="rounded-xl arena-inset border-[#D4B982]/35 p-3 space-y-2 text-center">
+        <div className="text-xs font-semibold text-[#e8d5ac]">
           자리 비움 상태입니다 · 차례 시 자동 폴드 (블라인드 정상 차감)
         </div>
         <button
           type="button"
           disabled={isBusy}
           onClick={() => void onToggleSitOut(false)}
-          className="w-full min-h-[48px] py-2.5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-emerald-400 text-slate-950 shadow-lg shadow-emerald-950/60 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+          className="w-full min-h-[46px] py-2.5 rounded-xl arena-cta-emerald font-black text-sm flex items-center justify-center gap-2 disabled:opacity-50 touch-manipulation transition"
         >
           <PlayCircle className="w-4 h-4" />
           <span>{isBusy ? '복귀 중...' : "게임 복귀 (I'm Back)"}</span>
@@ -125,27 +125,27 @@ export function ActionPanel({
     }
 
     return (
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <div className="text-center text-xs font-medium text-slate-400">{statusMsg}</div>
         <div className="grid grid-cols-3 gap-2 opacity-40 pointer-events-none select-none">
           <button
             type="button"
             disabled
-            className="min-h-[48px] py-3 rounded-2xl bg-slate-800 text-slate-400 font-bold text-sm touch-manipulation"
+            className="min-h-[46px] py-2.5 rounded-xl bg-[#0e1f24] border border-white/10 text-slate-400 font-bold text-sm touch-manipulation"
           >
             폴드
           </button>
           <button
             type="button"
             disabled
-            className="min-h-[48px] py-3 rounded-2xl bg-slate-800 text-slate-400 font-bold text-sm touch-manipulation"
+            className="min-h-[46px] py-2.5 rounded-xl bg-[#0e1f24] border border-white/10 text-slate-400 font-bold text-sm touch-manipulation"
           >
             체크 / 콜
           </button>
           <button
             type="button"
             disabled
-            className="min-h-[48px] py-3 rounded-2xl bg-slate-800 text-slate-400 font-bold text-sm touch-manipulation"
+            className="min-h-[46px] py-2.5 rounded-xl bg-[#0e1f24] border border-white/10 text-slate-400 font-bold text-sm touch-manipulation"
           >
             레이즈
           </button>
@@ -165,32 +165,34 @@ export function ActionPanel({
   const fullPotTarget = clampRaise(room.current_bet + room.pot + bounds.toCall);
 
   const presets = [
-    { label: 'Min', value: bounds.minRaiseTo },
-    { label: '1/2 팟', value: halfPotTarget },
-    { label: '팟', value: fullPotTarget },
-    { label: '올인', value: bounds.maxRaiseTo },
+    { label: 'Min', value: bounds.minRaiseTo, isAllIn: false },
+    { label: '1/2 팟', value: halfPotTarget, isAllIn: false },
+    { label: '팟', value: fullPotTarget, isAllIn: false },
+    { label: '올인', value: bounds.maxRaiseTo, isAllIn: true },
   ];
 
   const isAllInRaise = raiseAmount >= bounds.maxRaiseTo;
+  const isAllInCall = !bounds.canCheck && bounds.callAmount >= me.chips;
   const raiseVerb = room.current_bet === 0 ? '벳' : '레이즈';
 
+  // Emerald normally -> Champagne Gold warning -> Coral/Red urgent timeout ONLY (<=5s)
   const barColorClass = timerState?.isUrgentRed
     ? 'bg-rose-500'
     : timerState?.isWarningYellow
-      ? 'bg-amber-400'
+      ? 'bg-[#D4B982]'
       : 'bg-emerald-400';
 
   const timerTextClass = timerState?.isUrgentRed
     ? 'text-rose-400 animate-pulse'
     : timerState?.isWarningYellow
-      ? 'text-amber-300'
+      ? 'text-[#D4B982]'
       : 'text-emerald-300';
 
   return (
     <div className="space-y-1.5">
       {/* Thin Countdown Progress Bar on My Turn (Online Timed Rooms ONLY) */}
       {timerState?.active && (
-        <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+        <div className="h-1.5 w-full rounded-full bg-[#041014] border border-white/[0.06] overflow-hidden">
           <div
             className={`h-full rounded-full transition-[width] duration-100 ease-linear ${barColorClass}`}
             style={{ width: `${timerState.progressPercent}%` }}
@@ -201,27 +203,27 @@ export function ActionPanel({
       {/* Turn Indicator */}
       <div className="flex items-center justify-between px-1">
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
-            <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-            내 차례입니다!
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-300">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+            내 차례입니다
           </span>
           {timerState?.active && (
             <span
-              className={`inline-flex items-center gap-0.5 text-[11px] font-mono font-extrabold ${timerTextClass}`}
+              className={`inline-flex items-center gap-0.5 text-[11px] font-mono font-extrabold tabular-nums ${timerTextClass}`}
             >
               <Timer className="w-3 h-3" />
               {timerState.secondsLeft}초
             </span>
           )}
         </div>
-        <span className="text-[11px] font-mono text-slate-300">
-          내 칩 <strong className="text-emerald-300">{me.chips.toLocaleString()}</strong>
+        <span className="text-[11px] font-mono text-slate-300 tabular-nums">
+          내 칩 <strong className="text-slate-50 font-extrabold">{me.chips.toLocaleString()}</strong>
         </span>
       </div>
 
-      {/* Expandable Raise Controls (replaces primary bar so confirm button always sits cleanly above Safe-Zone) */}
+      {/* Expandable Raise Controls (Mind Sports Deep Teal Elevated Surface) */}
       {raiseOpen && bounds.canRaise ? (
-        <div className="rounded-2xl bg-slate-950/95 border border-amber-500/45 p-2.5 space-y-2">
+        <div className="rounded-2xl arena-elevated border-emerald-400/25 p-2.5 space-y-2">
           {/* Amount Input + Stepper (- / input / +) */}
           <div className="flex items-center gap-2">
             <button
@@ -229,13 +231,17 @@ export function ActionPanel({
               disabled={raiseAmount <= bounds.minRaiseTo}
               onClick={() => setRaiseAmount((prev) => clampRaise(prev - stepUnit))}
               aria-label="금액 감소"
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-900 border border-slate-700 text-slate-200 flex items-center justify-center active:scale-95 disabled:opacity-35 touch-manipulation transition"
+              className="min-h-[42px] min-w-[42px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-slate-200 flex items-center justify-center active:scale-95 disabled:opacity-35 touch-manipulation transition"
             >
               <Minus className="w-4 h-4" />
             </button>
 
-            <div className="flex-1 flex items-center justify-between rounded-xl bg-slate-900 border border-amber-500/35 px-3 min-h-[44px]">
-              <span className="text-[11px] font-semibold text-slate-400 shrink-0">
+            <div className="flex-1 flex items-center justify-between rounded-xl arena-inset border-white/12 px-3 min-h-[42px]">
+              <span
+                className={`text-[11px] font-bold shrink-0 ${
+                  isAllInRaise ? 'text-[#D4B982]' : 'text-emerald-300'
+                }`}
+              >
                 {isAllInRaise ? '올인' : raiseVerb}
               </span>
               <input
@@ -253,7 +259,9 @@ export function ActionPanel({
                 }}
                 onBlur={() => setRaiseAmount((prev) => clampRaise(prev))}
                 aria-label="레이즈 금액 입력"
-                className="w-24 bg-transparent text-right text-lg font-mono font-extrabold text-amber-300 focus:outline-none"
+                className={`w-24 bg-transparent text-right text-lg font-mono font-extrabold tabular-nums focus:outline-none ${
+                  isAllInRaise ? 'text-[#D4B982]' : 'text-slate-50'
+                }`}
               />
             </div>
 
@@ -262,7 +270,7 @@ export function ActionPanel({
               disabled={raiseAmount >= bounds.maxRaiseTo}
               onClick={() => setRaiseAmount((prev) => clampRaise(prev + stepUnit))}
               aria-label="금액 증가"
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-900 border border-slate-700 text-slate-200 flex items-center justify-center active:scale-95 disabled:opacity-35 touch-manipulation transition"
+              className="min-h-[42px] min-w-[42px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-slate-200 flex items-center justify-center active:scale-95 disabled:opacity-35 touch-manipulation transition"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -283,29 +291,34 @@ export function ActionPanel({
 
           {/* Quick Bet Presets */}
           <div className="grid grid-cols-4 gap-1.5">
-            {presets.map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                onClick={() => setRaiseAmount(preset.value)}
-                className={`min-h-[44px] rounded-xl text-xs font-bold border transition active:scale-95 touch-manipulation ${
-                  clampRaise(raiseAmount) === preset.value
-                    ? 'bg-amber-500/25 border-amber-400 text-amber-200'
-                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
+            {presets.map((preset) => {
+              const isSelected = clampRaise(raiseAmount) === preset.value;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setRaiseAmount(preset.value)}
+                  className={`min-h-[40px] rounded-xl text-xs font-extrabold border transition active:scale-95 touch-manipulation ${
+                    isSelected
+                      ? preset.isAllIn
+                        ? 'bg-[#D4B982]/20 border-[#D4B982]/60 text-[#f3e5c5]'
+                        : 'bg-emerald-500/20 border-emerald-400/55 text-emerald-100'
+                      : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/20'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
           </div>
 
-          {/* Cancel & Confirm Raise */}
+          {/* Cancel & Confirm Raise / All-In */}
           <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               disabled={controlsDisabled}
               onClick={() => setRaiseOpen(false)}
-              className="min-h-[48px] rounded-2xl bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+              className="min-h-[46px] rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/12 text-slate-200 text-sm font-bold active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
             >
               취소
             </button>
@@ -313,7 +326,9 @@ export function ActionPanel({
               type="button"
               disabled={controlsDisabled}
               onClick={() => void submitAction('raise', clampRaise(raiseAmount))}
-              className="col-span-2 min-h-[48px] rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-amber-950/50 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+              className={`col-span-2 min-h-[46px] rounded-xl font-black text-sm disabled:opacity-50 touch-manipulation transition ${
+                isAllInRaise ? 'arena-cta-gold' : 'arena-cta-emerald'
+              }`}
             >
               {controlsDisabled
                 ? '처리 중...'
@@ -324,13 +339,13 @@ export function ActionPanel({
           </div>
         </div>
       ) : (
-        /* Primary Thumb-Friendly Action Buttons */
+        /* Primary Role-Hierarchical Action Buttons: Fold (Dark Slate) / Check-Call (Deep Teal Neutral) / Bet-Raise (Emerald) / All-In (Champagne Gold) */
         <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
             disabled={controlsDisabled}
             onClick={() => void submitAction('fold')}
-            className="min-h-[50px] py-3 rounded-2xl bg-rose-950/80 hover:bg-rose-900/80 border border-rose-500/40 text-rose-200 font-bold text-base active:scale-[0.97] disabled:opacity-50 touch-manipulation transition"
+            className="min-h-[48px] py-2.5 rounded-xl bg-[#101e23] hover:bg-[#162930] border border-white/12 text-slate-300 hover:text-slate-100 font-bold text-sm sm:text-base active:scale-[0.97] disabled:opacity-50 touch-manipulation transition"
           >
             폴드
           </button>
@@ -340,7 +355,7 @@ export function ActionPanel({
               type="button"
               disabled={controlsDisabled}
               onClick={() => void submitAction('check')}
-              className="min-h-[50px] py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/40 text-white font-bold text-base shadow-lg shadow-emerald-950/60 active:scale-[0.97] disabled:opacity-50 touch-manipulation transition"
+              className="min-h-[48px] py-2.5 rounded-xl bg-[#123138] hover:bg-[#173f48] border border-white/22 text-slate-50 font-extrabold text-sm sm:text-base active:scale-[0.97] disabled:opacity-50 touch-manipulation transition"
             >
               체크
             </button>
@@ -349,10 +364,18 @@ export function ActionPanel({
               type="button"
               disabled={controlsDisabled}
               onClick={() => void submitAction('call')}
-              className="min-h-[50px] py-2.5 rounded-2xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/40 text-white font-bold text-sm leading-tight shadow-lg shadow-emerald-950/60 active:scale-[0.97] disabled:opacity-50 touch-manipulation transition flex flex-col items-center justify-center"
+              className={`min-h-[48px] py-2 rounded-xl font-extrabold text-sm leading-tight active:scale-[0.97] disabled:opacity-50 touch-manipulation transition flex flex-col items-center justify-center ${
+                isAllInCall
+                  ? 'arena-cta-gold'
+                  : 'bg-[#123138] hover:bg-[#173f48] border border-white/22 text-slate-50'
+              }`}
             >
-              <span>{bounds.callAmount >= me.chips ? '올인 콜' : '콜'}</span>
-              <span className="text-xs font-mono text-emerald-100 mt-0.5">
+              <span>{isAllInCall ? '올인 콜' : '콜'}</span>
+              <span
+                className={`text-xs font-mono tabular-nums mt-0.5 ${
+                  isAllInCall ? 'text-[#061317]/85 font-black' : 'text-emerald-300 font-bold'
+                }`}
+              >
                 {bounds.callAmount.toLocaleString()}
               </span>
             </button>
@@ -362,9 +385,11 @@ export function ActionPanel({
             type="button"
             disabled={controlsDisabled || !bounds.canRaise}
             onClick={() => setRaiseOpen(true)}
-            className="min-h-[50px] py-3 rounded-2xl font-bold text-base border bg-amber-500/90 hover:bg-amber-400 text-slate-950 border-amber-300/60 shadow-lg shadow-amber-950/50 active:scale-[0.97] disabled:opacity-35 touch-manipulation transition"
+            className={`min-h-[48px] py-2.5 rounded-xl font-black text-sm sm:text-base disabled:opacity-35 touch-manipulation transition ${
+              bounds.minRaiseTo >= bounds.maxRaiseTo ? 'arena-cta-gold' : 'arena-cta-emerald'
+            }`}
           >
-            {raiseVerb}
+            {bounds.minRaiseTo >= bounds.maxRaiseTo ? '올인' : raiseVerb}
           </button>
         </div>
       )}

@@ -151,45 +151,45 @@ export function CardPeelReveal({
 
   return (
     <div
-      className={`rounded-2xl border p-3 transition-all duration-300 ${
+      className={`rounded-xl border p-3 transition-all duration-300 ${
         effectivelyRevealed
           ? justTransitionedToOpen
-            ? 'animate-peel-pop bg-gradient-to-br from-slate-900 via-indigo-950/55 to-slate-950 border-amber-400/60'
+            ? 'animate-peel-pop bg-[#11272c]/95 border-[#D4B982]/55'
             : badgeKind === 'my_hand'
-              ? 'bg-slate-900/95 border-emerald-500/40'
-              : 'bg-slate-900/90 border-slate-700/80'
-          : 'bg-gradient-to-br from-slate-950 via-indigo-950/45 to-slate-900 border-cyan-400/45 shadow-lg shadow-cyan-950/35'
+              ? 'bg-[#0c2329]/90 border-emerald-400/35'
+              : 'bg-[#081a20]/85 border-white/10'
+          : 'bg-[#081c22]/95 border-emerald-400/35 shadow-[0_8px_22px_rgba(0,0,0,0.4)]'
       }`}
     >
       {/* Header: Player Nickname, Role & Unified Visibility Reason Badge */}
       <div className="flex items-center justify-between gap-2 mb-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="text-xs sm:text-sm font-black text-slate-50 truncate">
+            <span className="text-xs sm:text-sm font-extrabold text-slate-50 truncate">
               {target.nickname}
             </span>
-            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/80 text-slate-300 shrink-0">
+            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-white/[0.05] border border-white/10 text-slate-300 shrink-0">
               {target.role_label}
             </span>
           </div>
         </div>
 
         {badgeKind === 'my_hand' ? (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/50 text-[10px] font-extrabold text-emerald-200 shrink-0">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/14 border border-emerald-400/35 text-[10px] font-extrabold text-emerald-200 shrink-0">
             <UserCheck className="w-3 h-3 text-emerald-300" />
             <span>내 패</span>
           </span>
         ) : badgeKind === 'showdown' ? (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] font-bold text-slate-300 shrink-0">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/10 text-[10px] font-bold text-slate-300 shrink-0">
             <Eye className="w-3 h-3 text-slate-400" />
             <span>쇼다운 공개</span>
           </span>
         ) : badgeKind === 'hidden_revealed' ? (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/50 text-[10px] font-extrabold text-amber-200 shrink-0">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#D4B982]/14 border border-[#D4B982]/40 text-[10px] font-extrabold text-[#f3e5c5] shrink-0">
             <span>🔓 공개됨</span>
           </span>
         ) : (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/50 text-[10px] font-extrabold text-cyan-200 shrink-0 animate-pulse">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/16 border border-emerald-400/40 text-[10px] font-extrabold text-emerald-200 shrink-0 animate-pulse">
             <span>🔒 비공개 패 · 쪼이기</span>
           </span>
         )}
@@ -214,7 +214,7 @@ export function CardPeelReveal({
 
           <div className="flex-1 min-w-0 text-right">
             {target.final_hand_name ? (
-              <span className="inline-block px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-400/45 text-xs font-extrabold text-emerald-200">
+              <span className="inline-block px-2.5 py-1 rounded-lg bg-emerald-500/14 border border-emerald-400/35 text-xs font-extrabold text-emerald-200">
                 {target.final_hand_name}
               </span>
             ) : (
@@ -234,7 +234,7 @@ export function CardPeelReveal({
           onPointerCancel={handlePointerUpOrCancel}
           onKeyDown={handleKeyDown}
           style={{ touchAction: 'none' }}
-          className="relative rounded-2xl overflow-hidden select-none cursor-grab active:cursor-grabbing border border-cyan-400/40 bg-slate-950/90 p-2.5"
+          className="relative rounded-xl overflow-hidden select-none cursor-grab active:cursor-grabbing border border-emerald-400/35 bg-[#051216] p-2.5"
         >
           {/* Underlying Face-Up Real Cards (progressively uncovered as user drags!) */}
           <div className="flex items-center justify-center gap-2.5 py-1">
@@ -256,7 +256,7 @@ export function CardPeelReveal({
                 ? 'none'
                 : 'clip-path 240ms cubic-bezier(0.34, 1.56, 0.64, 1)',
             }}
-            className="absolute inset-0 card-back-pattern flex flex-col items-center justify-center gap-1.5 px-3 border border-indigo-400/45 shadow-inner"
+            className="absolute inset-0 card-back-pattern flex flex-col items-center justify-center gap-1.5 px-3 border border-[#D4B982]/40 shadow-inner"
           >
             {/* Subtle corner curl highlight line while peeling */}
             {peelPct > 2 && (
@@ -264,7 +264,7 @@ export function CardPeelReveal({
                 aria-hidden="true"
                 style={{
                   background:
-                    'linear-gradient(135deg, rgba(251,191,36,0.42) 0%, rgba(56,189,248,0.22) 35%, transparent 62%)',
+                    'linear-gradient(135deg, rgba(212,185,130,0.38) 0%, rgba(16,185,129,0.2) 35%, transparent 62%)',
                 }}
                 className="absolute inset-0 pointer-events-none"
               />
@@ -275,8 +275,8 @@ export function CardPeelReveal({
               <PlayingCard variant="hidden" size="sm" />
             </div>
 
-            <div className="relative z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-950/85 border border-cyan-400/50 text-[10.5px] font-extrabold text-cyan-200 shadow">
-              <Hand className="w-3 h-3 text-amber-300 shrink-0" />
+            <div className="relative z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#061317]/90 border border-emerald-400/40 text-[10.5px] font-bold text-emerald-100 shadow">
+              <Hand className="w-3 h-3 text-[#D4B982] shrink-0" />
               <span>
                 {peelPct > 5
                   ? `쪼이는 중... ${Math.min(100, Math.round((peelPct / CARD_PEEL_REVEAL_THRESHOLD_PCT) * 100))}%`
@@ -285,12 +285,12 @@ export function CardPeelReveal({
             </div>
 
             {/* Tactile Progress Micro-Bar */}
-            <div className="relative z-10 w-32 h-1 rounded-full bg-slate-800/90 overflow-hidden">
+            <div className="relative z-10 w-32 h-1 rounded-full bg-[#041014] overflow-hidden">
               <div
                 style={{
                   width: `${Math.min(100, Math.round((peelPct / CARD_PEEL_REVEAL_THRESHOLD_PCT) * 100))}%`,
                 }}
-                className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-amber-300 to-emerald-400 transition-[width] duration-75"
+                className="h-full rounded-full bg-gradient-to-r from-[#0B9668] via-[#10B981] to-[#D4B982] transition-[width] duration-75"
               />
             </div>
           </div>

@@ -557,26 +557,26 @@ export function FriendlyShareCardModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/85 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#020a0d]/84 backdrop-blur-sm sm:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="friendly-share-card-title"
     >
       <div
-        className="w-full max-w-md max-h-[94dvh] rounded-t-3xl sm:rounded-3xl bg-[#091521] border-t sm:border border-amber-400/50 shadow-2xl shadow-black/90 flex flex-col overflow-hidden"
+        className="w-full max-w-md max-h-[94dvh] rounded-t-2xl sm:rounded-2xl arena-elevated shadow-[0_24px_64px_rgba(0,0,0,0.78)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="shrink-0 px-4 pt-4 pb-3 border-b border-slate-800/90 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-amber-400/15 border border-amber-400/45 flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4 text-amber-300" />
+        <div className="shrink-0 px-4 pt-3.5 pb-3 border-b border-white/10 bg-[#061317]/65 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-[#D4B982]/14 border border-[#D4B982]/35 flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4 text-[#D4B982]" />
             </span>
             <div className="min-w-0">
               <h2
                 id="friendly-share-card-title"
-                className="text-sm sm:text-base font-black text-slate-50 truncate"
+                className="text-sm sm:text-base font-extrabold text-slate-50 truncate"
               >
                 단톡방 공유 카드
               </h2>
@@ -588,7 +588,7 @@ export function FriendlyShareCardModal({
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="p-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-400 hover:text-slate-200 touch-manipulation shrink-0"
+            className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white flex items-center justify-center touch-manipulation shrink-0 transition"
           >
             <X className="w-4 h-4" />
           </button>
@@ -603,12 +603,12 @@ export function FriendlyShareCardModal({
             <img
               src={previewUrl}
               alt="포켓 아레나 친선전 결과 공유 카드"
-              className="w-full max-w-[300px] sm:max-w-[320px] aspect-[3/4] rounded-2xl border border-amber-400/35 shadow-2xl shadow-black/70 object-contain bg-slate-950"
+              className="w-full max-w-[300px] sm:max-w-[320px] aspect-[3/4] rounded-xl border border-[#D4B982]/35 shadow-2xl shadow-black/70 object-contain bg-[#051216]"
             />
           )}
 
           {toastMsg && (
-            <div className="w-full rounded-xl bg-emerald-950/85 border border-emerald-400/50 px-3 py-2 text-xs font-bold text-emerald-200 flex items-center justify-center gap-1.5 text-center">
+            <div className="w-full rounded-xl bg-emerald-500/14 border border-emerald-400/40 px-3 py-2 text-xs font-bold text-emerald-200 flex items-center justify-center gap-1.5 text-center">
               <Check className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
               <span>{toastMsg}</span>
             </div>
@@ -616,12 +616,12 @@ export function FriendlyShareCardModal({
         </div>
 
         {/* Bottom Share & Download Actions (Safe-Zone Aware) */}
-        <div className="shrink-0 px-4 pt-2.5 pb-[calc(3.75rem+env(safe-area-inset-bottom))] sm:pb-4 border-t border-slate-800/80 bg-slate-950/90 grid grid-cols-2 gap-2">
+        <div className="shrink-0 px-4 pt-2.5 pb-[var(--safe-bottom-netlify)] sm:pb-4 border-t border-white/10 bg-[#061317]/90 grid grid-cols-2 gap-2">
           <button
             type="button"
             disabled={isProcessing}
             onClick={() => void handleNativeShare()}
-            className="min-h-[46px] px-3 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-amber-950/50 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+            className="min-h-[46px] px-3 py-2.5 rounded-xl arena-cta-emerald font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 disabled:opacity-50 touch-manipulation transition"
           >
             <Share2 className="w-4 h-4 shrink-0" />
             <span>카톡 · SNS 공유하기</span>
@@ -631,7 +631,7 @@ export function FriendlyShareCardModal({
             type="button"
             disabled={isProcessing}
             onClick={() => void handleSaveImage()}
-            className="min-h-[46px] px-3 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-100 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
+            className="min-h-[46px] px-3 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/12 text-slate-100 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition"
           >
             <Download className="w-4 h-4 shrink-0" />
             <span>이미지 저장</span>
