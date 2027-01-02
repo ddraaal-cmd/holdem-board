@@ -25,14 +25,8 @@
   --border-subtle: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.16);
 
-  /* Bottom safe clearance for Netlify badge (never hides badge; reserves layout space only) */
-  --safe-bottom-netlify: calc(48px + env(safe-area-inset-bottom));
-}
-
-@media (max-width: 767px) {
-  :root {
-    --safe-bottom-netlify: calc(76px + env(safe-area-inset-bottom));
-  }
+  /* Standard bottom safe padding (base padding + env(safe-area-inset-bottom)) */
+  --safe-bottom-netlify: calc(12px + env(safe-area-inset-bottom));
 }
 
 @layer base {
@@ -188,9 +182,13 @@
     min-height: 100dvh;
     overflow-y: auto;
   }
+
+  .tier-carousel-stage {
+    touch-action: pan-y;
+  }
 }
 
-/* Compact mobile height tuning (<=740px, e.g. iOS Safari 375x667) so the 76px+ bottom safe spacer never gets pushed off-screen */
+/* Compact mobile height tuning (<=740px, e.g. iOS Safari 375x667) so the lobby fits cleanly within 100dvh */
 @media (max-height: 740px) {
   .arena-rings-center-lobby {
     top: 32.5%;
@@ -238,7 +236,7 @@
 .tier-carousel-stage {
   perspective: 1080px;
   perspective-origin: 50% 48%;
-  touch-action: pan-y;
+  touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }

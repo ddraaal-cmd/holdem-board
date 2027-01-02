@@ -49,7 +49,12 @@ import {
   stopGodEyeAudio,
   unlockGodEyeAudio,
 } from '../utils/godEyeAudio';
-import { isSoundEnabled, playBadgeUnlock } from '../utils/soundEngine';
+import {
+  isSoundEnabled,
+  playBadgeUnlock,
+  playCardFlip,
+  primeAudioOnGesture,
+} from '../utils/soundEngine';
 import { CardPeelReveal } from './CardPeelReveal';
 import { PlayingCard } from './PlayingCard';
 
@@ -877,6 +882,8 @@ export function GodEyeReportModal({
 
   const handleRevealAllActive = () => {
     if (!activeHighlight) return;
+    primeAudioOnGesture();
+    playCardFlip();
     const hId = activeHighlight.highlight_id;
     const nextKeys = new Set(revealedCardKeysRef.current);
     for (const t of activePeelTargets) {
@@ -1262,17 +1269,6 @@ export function GodEyeReportModal({
                           : '참가자 홀카드 공개 완료'}
                       </span>
                     </span>
-
-                    {activeUnpeeledCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleRevealAllActive}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#D4B982]/14 hover:bg-[#D4B982]/22 border border-[#D4B982]/40 text-[10.5px] font-extrabold text-[#f3e5c5] active:scale-95 touch-manipulation transition"
-                      >
-                        <Unlock className="w-3 h-3" />
-                        <span>모든 숨겨진 패 한 번에 공개</span>
-                      </button>
-                    )}
                   </div>
 
                   <div className="grid grid-cols-1 gap-2">
@@ -1303,6 +1299,21 @@ export function GodEyeReportModal({
                       );
                     })}
                   </div>
+
+                  {/* External Compact Reveal-All Action (automatically hidden once all cards are open) */}
+                  {activeUnpeeledCount > 0 && (
+                    <div className="flex justify-end pt-0.5">
+                      <button
+                        type="button"
+                        data-testid="god-eye-reveal-all-btn"
+                        onClick={handleRevealAllActive}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D4B982]/14 hover:bg-[#D4B982]/22 border border-[#D4B982]/45 text-[11px] font-extrabold text-[#f3e5c5] active:scale-95 touch-manipulation transition"
+                      >
+                        <Unlock className="w-3.5 h-3.5 text-[#D4B982] shrink-0" />
+                        <span>한 번에 공개</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

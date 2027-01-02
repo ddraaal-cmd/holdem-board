@@ -28,6 +28,7 @@ import {
   playTimerWarningBeep,
   primeAudioOnGesture,
   setSoundEnabled,
+  SILENT_UNLOCK_WAV_DATA_URI,
   SOUND_ENABLED_STORAGE_KEY,
   toggleSoundEnabled,
 } from './soundEngine';
@@ -694,5 +695,141 @@ describe('Unified Global Sound Store, iOS AudioContext Recovery & Action Sound C
     playCardFlip();
     expect(ctx.createdBufferSources.length).toBe(0);
     expect(ctx.createdOscillators.length).toBe(0);
+  });
+
+  it('unlocks synchronously without thrashing across same-tap events, recovers via pointerup/focus, and runs 1-time silent WAV fallback when audioSession is unsupported', async () => {
+    // Remove navigator.audioSession to simulate older iOS / in-app WebViews
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {},
+      configurable: true,
+      writable: true,
+    });
+
+    let htmlPlayAttempts = 0;
+    let shouldRejectNextHtmlPlay = true;
+    const htmlAudioInstances: Array<{
+      src: string;
+      attrs: Map<string, string>;
+      paused: boolean;
+      play: ReturnType<typeof vi.fn>;
+      pause: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    class MockHtmlAudio {
+      preload = '';
+      muted = false;
+      currentTime = 0;
+      playsInline = false;
+      src = '';
+      paused = true;
+      attrs = new Map<string, string>();
+      setAttribute = vi.fn((k: string, v: string) => {
+        this.attrs.set(k, v);
+      });
+      pause = vi.fn(() => {
+        this.paused = true;
+      });
+      play = vi.fn(() => {
+        htmlPlayAttempts += 1;
+        if (shouldRejectNextHtmlPlay) {
+          return Promise.reject(new Error('NotAllowedError'));
+        }
+        this.paused = false;
+        return Promise.resolve();
+      });
+      constructor() {
+        htmlAudioInstances.push(this);
+      }
+    }
+
+    const prevAudio = (globalThis as { Audio?: unknown }).Audio;
+    Object.defineProperty(globalThis, 'Audio', {
+      value: MockHtmlAudio,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      installAudioUnlockListeners();
+
+      // Simulate fresh Incognito context starting in 'suspended' across a single tap sequence:
+      // touchstart -> pointerdown -> touchend -> pointerup -> click
+      MockAudioContext.nextInitialState = 'suspended';
+      env.dispatchWindow('touchstart');
+      expect(MockAudioContext.instances).toHaveLength(1);
+      const ctx1 = MockAudioContext.instances[0];
+      expect(ctx1.resumeCalls).toBe(1);
+      expect(ctx1.bufferSourceCount).toBe(1);
+      // touchstart alone should NOT run HTMLAudio fallback yet (waits for activation release)
+      expect(htmlPlayAttempts).toBe(0);
+
+      // Same tap: pointerdown & touchend must NOT close/thrash in-flight ctx1
+      env.dispatchWindow('pointerdown');
+      env.dispatchWindow('touchend');
+      expect(MockAudioContext.instances).toHaveLength(1);
+      expect(ctx1.closeCalls).toBe(0);
+      expect(ctx1.resumeCalls).toBeGreaterThanOrEqual(1);
+      expect(htmlPlayAttempts).toBe(1); // attempted on touchend, rejected silently
+
+      // Let rejected HTMLAudio promise settle quietly; next valid tap (pointerup) succeeds once!
+      await vi.advanceTimersByTimeAsync(10);
+      expect(__getAudioDiagnosticsForTest().silentHtmlAudioUnlocked).toBe(false);
+      expect(ctx1.state).toBe('running');
+
+      shouldRejectNextHtmlPlay = false;
+      env.dispatchWindow('pointerup');
+      await vi.advanceTimersByTimeAsync(10);
+      expect(htmlPlayAttempts).toBe(2);
+      expect(__getAudioDiagnosticsForTest().silentHtmlAudioUnlocked).toBe(true);
+      expect(htmlAudioInstances[0].src).toBe(SILENT_UNLOCK_WAV_DATA_URI);
+      expect(htmlAudioInstances[0].attrs.get('playsinline')).toBe('true');
+
+      // Further clicks do NOT re-play the 1-time silent WAV fallback
+      env.dispatchWindow('click');
+      await vi.advanceTimersByTimeAsync(10);
+      expect(htmlPlayAttempts).toBe(2);
+
+      // Simulate focus recovery when audio dropped to 'suspended' (e.g. in-app overlay closed)
+      ctx1.state = 'suspended';
+      env.dispatchWindow('focus');
+      expect(__getAudioDiagnosticsForTest().needsAudioRecovery).toBe(true);
+      expect(__getAudioDiagnosticsForTest().silentHtmlAudioUnlocked).toBe(false);
+
+      // pointerup synchronously recovers into fresh running ctx2 + re-runs silent WAV fallback
+      MockAudioContext.nextInitialState = 'running';
+      env.dispatchWindow('pointerup');
+      await vi.advanceTimersByTimeAsync(10);
+      expect(ctx1.closeCalls).toBe(1);
+      expect(MockAudioContext.instances).toHaveLength(2);
+      expect(__getAudioDiagnosticsForTest().contextState).toBe('running');
+      expect(__getAudioDiagnosticsForTest().silentHtmlAudioUnlocked).toBe(true);
+
+      // User manually mutes via toggle -> global gestures must NEVER unmute or play silent WAV
+      setSoundEnabled(false);
+      const attemptsBeforeMute = htmlPlayAttempts;
+      env.setVisibilityState('hidden');
+      env.dispatchDocument('visibilitychange');
+      env.setVisibilityState('visible');
+      env.dispatchDocument('visibilitychange');
+      env.dispatchWindow('focus');
+      env.dispatchWindow('pointerup');
+      env.dispatchWindow('click');
+      env.dispatchWindow('keydown');
+      expect(isSoundEnabled()).toBe(false);
+      expect(htmlPlayAttempts).toBe(attemptsBeforeMute);
+
+      // Turning sound back ON via existing toggle runs sync unlock + silent WAV fallback + 1 confirm click
+      expect(toggleSoundEnabled()).toBe(true);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(MockAudioContext.instances).toHaveLength(3);
+      expect(__getAudioDiagnosticsForTest().contextState).toBe('running');
+      expect(htmlPlayAttempts).toBe(attemptsBeforeMute + 1);
+    } finally {
+      Object.defineProperty(globalThis, 'Audio', {
+        value: prevAudio,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });

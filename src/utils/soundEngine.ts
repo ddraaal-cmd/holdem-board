@@ -32,6 +32,13 @@ export const CAROUSEL_TICK_COOLDOWN_MS = 38;
 /** 2.2~3.0kHz clarity band center frequency for coated playing-card friction on mobile speakers. */
 export const CARD_FRICTION_CLARITY_HZ = 2550;
 
+/**
+ * 46-byte silent WAV (8 kHz, 8-bit mono PCM, 2 silent samples) used as a lightweight
+ * one-time `<audio playsinline>` fallback on older iOS / in-app WebViews lacking `navigator.audioSession`.
+ */
+export const SILENT_UNLOCK_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQIAAACAgA==';
+
 const listeners = new Set<SoundListener>();
 let soundEnabledState: boolean = readInitialSoundEnabled();
 let sharedAudioCtx: AudioContext | null = null;
@@ -45,6 +52,9 @@ let lastObservedTime = -1;
 let lastObservedPerfNow = 0;
 let postResumeCheckTimer: ReturnType<typeof setTimeout> | null = null;
 let inFlightResumeCtx: AudioContext | null = null;
+let silentHtmlAudioEl: HTMLAudioElement | null = null;
+let silentHtmlAudioUnlocked = false;
+let silentHtmlAudioInFlight = false;
 
 function readInitialSoundEnabled(): boolean {
   if (typeof window === 'undefined') return true;
@@ -111,6 +121,14 @@ export function setSoundEnabled(next: boolean): void {
   notifyListeners();
 
   if (!prev && soundEnabledState) {
+    // Ensure persistent unlock listeners stay armed and run full synchronous unlock inside this click gesture
+    if (!unlockListenersInstalled) {
+      installAudioUnlockListeners();
+    }
+    const audioSessionSupported = configureAudioSession();
+    if (!audioSessionSupported) {
+      tryPlaySilentHtmlAudioFallback();
+    }
     const ctx = ensureAudioRunning({ fromUserGesture: true, forceRecreate: true });
     if (!ctx) return;
 
@@ -201,22 +219,34 @@ export function __resetSoundStoreForTest(): void {
   lastObservedTime = -1;
   lastObservedPerfNow = 0;
   inFlightResumeCtx = null;
+  if (silentHtmlAudioEl) {
+    try {
+      silentHtmlAudioEl.pause();
+    } catch {
+      // ignore
+    }
+    silentHtmlAudioEl = null;
+  }
+  silentHtmlAudioUnlocked = false;
+  silentHtmlAudioInFlight = false;
   soundEnabledState = readInitialSoundEnabled();
   notifyListeners();
 }
 
-/** Test-only inspection helper for iOS recovery diagnostics */
+/** Test-only inspection helper for cross-browser audio unlock & recovery diagnostics */
 export function __getAudioDiagnosticsForTest(): {
   hasContext: boolean;
   contextState: string | null;
   needsAudioRecovery: boolean;
   listenersInstalled: boolean;
+  silentHtmlAudioUnlocked: boolean;
 } {
   return {
     hasContext: sharedAudioCtx !== null,
     contextState: sharedAudioCtx ? (sharedAudioCtx.state as string) : null,
     needsAudioRecovery,
     listenersInstalled: unlockListenersInstalled,
+    silentHtmlAudioUnlocked,
   };
 }
 
@@ -243,19 +273,82 @@ function getAudioContextConstructor(): typeof AudioContext | null {
 /**
  * Configures iOS 16.4+ Safari `navigator.audioSession.type = 'playback'` so in-game SFX
  * and TTS stay consistent even when the hardware mute switch is toggled.
+ * Returns `true` when `navigator.audioSession` is supported and set to `'playback'`.
  * In-app mute is strictly enforced at the top of every playback function via `soundEnabledState`.
  */
-function configureAudioSession(): void {
-  if (typeof navigator === 'undefined') return;
+function configureAudioSession(): boolean {
+  if (typeof navigator === 'undefined') return false;
   try {
     if ('audioSession' in navigator) {
       const nav = navigator as NavigatorWithAudioSession;
-      if (nav.audioSession && nav.audioSession.type !== 'playback') {
-        nav.audioSession.type = 'playback';
+      if (nav.audioSession) {
+        if (nav.audioSession.type !== 'playback') {
+          nav.audioSession.type = 'playback';
+        }
+        return nav.audioSession.type === 'playback';
       }
     }
   } catch {
     // Ignore on browsers where audioSession is unsupported or read-only
+  }
+  return false;
+}
+
+/**
+ * Lightweight 1-time silent WAV `<audio playsinline>` fallback for older iOS (<=16.3)
+ * and in-app WebViews (Threads/Instagram/KakaoTalk) where `navigator.audioSession` is unavailable.
+ * Invoked synchronously inside a valid activation gesture (`click`/`touchend`/`pointerup`/`keydown`).
+ * Never throws or logs console errors if playback is blocked.
+ */
+function tryPlaySilentHtmlAudioFallback(): void {
+  if (!soundEnabledState || silentHtmlAudioUnlocked || silentHtmlAudioInFlight) return;
+  if (typeof Audio === 'undefined') return;
+
+  try {
+    if (!silentHtmlAudioEl) {
+      const el = new Audio();
+      el.preload = 'auto';
+      el.muted = false;
+      el.setAttribute('playsinline', 'true');
+      el.setAttribute('webkit-playsinline', 'true');
+      (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+      el.src = SILENT_UNLOCK_WAV_DATA_URI;
+      silentHtmlAudioEl = el;
+    }
+
+    const audio = silentHtmlAudioEl;
+    audio.muted = false;
+    silentHtmlAudioInFlight = true;
+    const playResult = audio.play();
+
+    if (playResult && typeof playResult.then === 'function') {
+      void playResult
+        .then(() => {
+          silentHtmlAudioInFlight = false;
+          silentHtmlAudioUnlocked = true;
+          try {
+            audio.pause();
+            audio.currentTime = 0;
+          } catch {
+            // Ignore pause/seek errors on data URI
+          }
+        })
+        .catch(() => {
+          silentHtmlAudioInFlight = false;
+          // Stay silently retryable on the next valid user gesture
+        });
+    } else {
+      silentHtmlAudioInFlight = false;
+      silentHtmlAudioUnlocked = true;
+      try {
+        audio.pause();
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    silentHtmlAudioInFlight = false;
+    // Ignore synchronous HTMLAudio errors in restricted WebViews
   }
 }
 
@@ -300,7 +393,15 @@ function attachStateChangeListener(ctx: AudioContext): void {
       const state = ctx.state as string;
       if (state === 'interrupted' || state === 'closed' || state === 'suspended') {
         needsAudioRecovery = true;
+        if (state === 'interrupted') {
+          silentHtmlAudioUnlocked = false;
+        }
+        // Re-ensure global unlock listeners are installed whenever audio drops out of running
+        if (!unlockListenersInstalled) {
+          installAudioUnlockListeners();
+        }
       } else if (state === 'running') {
+        needsAudioRecovery = false;
         lastObservedTime = safeCurrentTime(ctx);
         lastObservedPerfNow = getNowMs();
       }
@@ -311,8 +412,8 @@ function attachStateChangeListener(ctx: AudioContext): void {
 }
 
 /**
- * Schedules a 1-sample silent buffer on iOS WebKit inside a user gesture to immediately
- * wake the native audio render thread without producing any audible sound.
+ * Synchronously schedules a 1-sample silent buffer inside a user gesture to immediately
+ * wake the native Web Audio render thread without producing any audible sound.
  */
 function kickAudioContext(ctx: AudioContext): void {
   if (!soundEnabledState) return;
@@ -326,6 +427,7 @@ function kickAudioContext(ctx: AudioContext): void {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(ctx.destination);
+    source.onended = () => disconnectNodesSafely(source);
     source.start(0);
   } catch {
     // Ignore in restricted or mocked AudioContext environments
@@ -484,12 +586,19 @@ export function ensureAudioRunning(options: EnsureAudioRunningOptions = {}): Aud
   const ctx = sharedAudioCtx;
   const state = ctx.state as string;
   const clockFrozen = state === 'running' && isAudioClockFrozen(ctx);
+  // Avoid destroying a freshly created/resuming context whose resume() Promise is still settling
+  // across the same tap sequence (touchstart -> pointerdown -> touchend -> pointerup -> click).
+  const isResumeInFlight =
+    inFlightResumeCtx === ctx && (state === 'suspended' || state === 'running');
+  if (state === 'running' && isResumeInFlight && !clockFrozen) {
+    needsAudioRecovery = false;
+  }
 
   const mustRecreate =
     state === 'interrupted' ||
     state === 'closed' ||
     clockFrozen ||
-    (needsAudioRecovery && fromUserGesture);
+    (needsAudioRecovery && fromUserGesture && !isResumeInFlight);
 
   if (mustRecreate) {
     return recreateAudioContext(fromUserGesture);
@@ -517,6 +626,7 @@ export function ensureAudioRunning(options: EnsureAudioRunningOptions = {}): Aud
                 needsAudioRecovery = true;
               }
             } else {
+              needsAudioRecovery = false;
               schedulePostResumeHealthCheck(ctx);
             }
           })
@@ -548,6 +658,10 @@ export function ensureAudioRunning(options: EnsureAudioRunningOptions = {}): Aud
 
 export function unlockAudioContext(): void {
   if (!soundEnabledState) return;
+  const audioSessionSupported = configureAudioSession();
+  if (!audioSessionSupported) {
+    tryPlaySilentHtmlAudioFallback();
+  }
   ensureAudioRunning({ fromUserGesture: true });
 }
 
@@ -560,9 +674,12 @@ export function unlockAudioContext(): void {
  */
 export function primeAudioOnGesture(): void {
   if (!soundEnabledState) return;
-  configureAudioSession();
+  const audioSessionSupported = configureAudioSession();
   const existed = sharedAudioCtx !== null;
   const ctx = ensureAudioRunning({ fromUserGesture: true });
+  if (!audioSessionSupported) {
+    tryPlaySilentHtmlAudioFallback();
+  }
   if (!ctx) return;
 
   if (existed) {
@@ -581,8 +698,10 @@ export function primeAudioOnGesture(): void {
 }
 
 /**
- * Installs persistent app-lifecycle & gesture recovery listeners so iOS Safari / in-app WKWebView /
- * Android Chrome recover cleanly after backgrounding, app switching, Siri/calls, or BFCache restore.
+ * Installs persistent cross-browser lifecycle & gesture unlock listeners (NO `{ once: true }`)
+ * so iOS Safari, Android Chrome/Samsung Internet, PC browsers, and in-app WebViews
+ * (Threads/Instagram/KakaoTalk) unlock synchronously on first valid gesture and recover
+ * automatically after backgrounding, app switching, Siri/calls, focus return, or BFCache restore.
  */
 export function installAudioUnlockListeners(): void {
   if (typeof window === 'undefined' || unlockListenersInstalled) return;
@@ -595,6 +714,7 @@ export function installAudioUnlockListeners(): void {
     if (document.visibilityState === 'hidden') {
       wasDocumentHidden = true;
       needsAudioRecovery = true;
+      silentHtmlAudioUnlocked = false;
       clearPostResumeCheckTimer();
     } else if (document.visibilityState === 'visible') {
       configureAudioSession();
@@ -609,15 +729,39 @@ export function installAudioUnlockListeners(): void {
     configureAudioSession();
     if (event.persisted || wasDocumentHidden || sharedAudioCtx !== null) {
       needsAudioRecovery = true;
+      silentHtmlAudioUnlocked = false;
     }
     wasDocumentHidden = false;
   };
 
-  const handleUserGesture = () => {
-    // Strictly respect in-game mute toggle: keep recovery pending until unmuted
+  const handleWindowFocus = () => {
+    configureAudioSession();
+    if (
+      wasDocumentHidden ||
+      (sharedAudioCtx !== null && (sharedAudioCtx.state as string) !== 'running')
+    ) {
+      needsAudioRecovery = true;
+      silentHtmlAudioUnlocked = false;
+    }
+    wasDocumentHidden = false;
+  };
+
+  const handleUserGestureForType = (registeredType: string) => () => {
+    // Strictly respect in-game mute toggle: never unmute or play audio while user muted
     if (!soundEnabledState) return;
 
-    // Fast path on healthy running context: check clock only, avoid unnecessary allocations
+    const isActivationRelease =
+      registeredType === 'click' ||
+      registeredType === 'touchend' ||
+      registeredType === 'pointerup' ||
+      registeredType === 'keydown';
+
+    const audioSessionSupported = configureAudioSession();
+    if (!audioSessionSupported && isActivationRelease) {
+      tryPlaySilentHtmlAudioFallback();
+    }
+
+    // Fast path ONLY when AudioContext is confirmed healthy `'running'` and recovery is not armed
     if (
       sharedAudioCtx &&
       !needsAudioRecovery &&
@@ -627,29 +771,37 @@ export function installAudioUnlockListeners(): void {
       return;
     }
 
+    // Synchronously create/resume AudioContext + fire 1-sample silent buffer inside gesture token
     ensureAudioRunning({ fromUserGesture: true });
   };
+
+  const gestureHandlers = [
+    ['touchstart', handleUserGestureForType('touchstart')],
+    ['touchend', handleUserGestureForType('touchend')],
+    ['pointerdown', handleUserGestureForType('pointerdown')],
+    ['pointerup', handleUserGestureForType('pointerup')],
+    ['click', handleUserGestureForType('click')],
+    ['keydown', handleUserGestureForType('keydown')],
+  ] as const;
 
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibilityChange);
   }
   window.addEventListener('pageshow', handlePageShow);
-  window.addEventListener('touchstart', handleUserGesture, { capture: true, passive: true });
-  window.addEventListener('touchend', handleUserGesture, { capture: true, passive: true });
-  window.addEventListener('pointerdown', handleUserGesture, { capture: true, passive: true });
-  window.addEventListener('click', handleUserGesture, { capture: true, passive: true });
-  window.addEventListener('keydown', handleUserGesture, { capture: true, passive: true });
+  window.addEventListener('focus', handleWindowFocus);
+  for (const [type, handler] of gestureHandlers) {
+    window.addEventListener(type, handler, { capture: true, passive: true });
+  }
 
   uninstallListenersFn = () => {
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     }
     window.removeEventListener('pageshow', handlePageShow);
-    window.removeEventListener('touchstart', handleUserGesture, true);
-    window.removeEventListener('touchend', handleUserGesture, true);
-    window.removeEventListener('pointerdown', handleUserGesture, true);
-    window.removeEventListener('click', handleUserGesture, true);
-    window.removeEventListener('keydown', handleUserGesture, true);
+    window.removeEventListener('focus', handleWindowFocus);
+    for (const [type, handler] of gestureHandlers) {
+      window.removeEventListener(type, handler, true);
+    }
   };
 }
 

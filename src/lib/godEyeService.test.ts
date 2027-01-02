@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildPeelVisualGeometry,
+  CARD_PEEL_THRESHOLD_PCT,
+  computeWeightedPeelPct,
+  resolveCardPeelDirection,
+  type CardPeelDirection,
+} from './cardPeelPhysics';
+import {
   CARD_PEEL_REVEAL_THRESHOLD_PCT,
   INSUFFICIENT_HANDS_LABEL,
   computeCardPeelProgressPct,
@@ -98,16 +105,52 @@ describe('Step 4-3: AI God Eye Frontend State, Card Peeling & Quota Helpers', ()
     expect(exhausted.disabled).toBe(false);
   });
 
-  it('computes smooth card peel progress (0..100%) crossing the 55% reveal threshold cleanly', () => {
-    expect(computeCardPeelProgressPct(0, 0, 120)).toBe(0);
-    expect(computeCardPeelProgressPct(20, 20, 120)).toBeLessThan(CARD_PEEL_REVEAL_THRESHOLD_PCT);
-    expect(computeCardPeelProgressPct(60, 60, 120)).toBeGreaterThanOrEqual(
+  it('computes weighted card peel progress (0..100%) crossing the 70% threshold and resolves all 8 directions', () => {
+    expect(CARD_PEEL_REVEAL_THRESHOLD_PCT).toBe(70);
+    expect(CARD_PEEL_THRESHOLD_PCT).toBe(70);
+    expect(computeCardPeelProgressPct(0, 0, 162)).toBe(0);
+    // Early resistance: 60px drag stays well under 45% tension band
+    expect(computeCardPeelProgressPct(60, 0, 162)).toBeLessThan(40);
+    // Under threshold (< 120px) stays below 70%
+    expect(computeCardPeelProgressPct(0, 110, 162)).toBeLessThan(CARD_PEEL_REVEAL_THRESHOLD_PCT);
+    // Past ~126px crosses 70% reveal threshold cleanly
+    expect(computeCardPeelProgressPct(0, 130, 162)).toBeGreaterThanOrEqual(
       CARD_PEEL_REVEAL_THRESHOLD_PCT,
     );
-    expect(computeCardPeelProgressPct(0, 95, 120)).toBeGreaterThanOrEqual(
-      CARD_PEEL_REVEAL_THRESHOLD_PCT,
-    );
-    expect(computeCardPeelProgressPct(240, 240, 120)).toBe(100);
+    expect(computeCardPeelProgressPct(200, 200, 162)).toBe(100);
+
+    // 4 cardinal edge peels
+    expect(resolveCardPeelDirection(0.5, 0.85, 0, -35)).toBe('bottom');
+    expect(resolveCardPeelDirection(0.5, 0.15, 0, 35)).toBe('top');
+    expect(resolveCardPeelDirection(0.85, 0.5, -35, 0)).toBe('right');
+    expect(resolveCardPeelDirection(0.15, 0.5, 35, 0)).toBe('left');
+
+    // 4 diagonal corner peels
+    expect(resolveCardPeelDirection(0.15, 0.85, 28, -24)).toBe('bottom-left');
+    expect(resolveCardPeelDirection(0.85, 0.85, -28, -24)).toBe('bottom-right');
+    expect(resolveCardPeelDirection(0.15, 0.15, 28, 24)).toBe('top-left');
+    expect(resolveCardPeelDirection(0.85, 0.15, -28, 24)).toBe('top-right');
+
+    // Weighted axis projection & geometry generation across all 8 directions
+    const allDirs: CardPeelDirection[] = [
+      'bottom',
+      'top',
+      'left',
+      'right',
+      'bottom-left',
+      'bottom-right',
+      'top-left',
+      'top-right',
+    ];
+    for (const dir of allDirs) {
+      const geo = buildPeelVisualGeometry(45, dir);
+      expect(geo.coverClipPath).toContain('polygon(');
+      expect(geo.flapClipPath).toContain('polygon(');
+      expect(geo.shadowClipPath).toContain('polygon(');
+    }
+    // Reverse drag along chosen direction never goes negative
+    expect(computeWeightedPeelPct(0, 40, 'bottom', 162)).toBe(0);
+    expect(computeWeightedPeelPct(0, -130, 'bottom', 162)).toBeGreaterThanOrEqual(70);
   });
 
   it('formats relative Korean timestamps, category badges, and quota patches cleanly', () => {
