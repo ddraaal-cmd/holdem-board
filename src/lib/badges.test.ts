@@ -2,13 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   advanceIceHeartSniperState,
   BADGE_BY_ID,
+  filterNewlyUnlockedBadgesForPlayer,
   formatBadgeCollectionCount,
   formatBadgeMiniLabel,
   formatBadgePopoverRecord,
   formatRankedStandingLabel,
+  getBadgeDisplayProgressValue,
   getNextWeeklySettlementCountdown,
   getTierFromLp,
   getTierProgress,
+  isEligibleForFirstRankedBadge,
+  isPlayerSelfForfeitOrAfk,
   isTopHalfFinish,
   isWeeklyBadgeActive,
   OFFICIAL_BADGES,
@@ -352,6 +356,86 @@ describe('Step 3-5 Final: 18 Official Badges, Trump Card Tiers & Formatting', ()
     expect(cdNext.days).toBe(7);
     expect(cdNext.hours).toBe(0);
     expect(cdNext.minutes).toBe(0);
+  });
+
+  it('excludes first_ranked unlock & completion count on self-forfeit / AFK while keeping normal endings eligible (Step 4-8)', () => {
+    const normalParticipant = {
+      is_bot: false,
+      is_forfeited: false,
+      is_sitting_out: false,
+      has_left: false,
+    };
+    const explicitForfeit = {
+      is_bot: false,
+      is_forfeited: true,
+      is_sitting_out: true,
+      has_left: true,
+    };
+    const afkSitOutLoser = {
+      is_bot: false,
+      is_forfeited: false,
+      is_sitting_out: true,
+      has_left: false,
+    };
+    const leftPlayer = {
+      is_bot: false,
+      is_forfeited: false,
+      is_sitting_out: false,
+      has_left: true,
+    };
+    const aiBot = {
+      is_bot: true,
+      is_forfeited: false,
+      is_sitting_out: false,
+      has_left: false,
+    };
+
+    // Normal win, 1~2 hand normal all-in bust, and opponent-AFK forfeit win all have all 3 flags false
+    expect(isPlayerSelfForfeitOrAfk(normalParticipant)).toBe(false);
+    expect(isEligibleForFirstRankedBadge(normalParticipant)).toBe(true);
+    expect(
+      filterNewlyUnlockedBadgesForPlayer(['first_ranked', 'first_win'], normalParticipant),
+    ).toEqual(['first_ranked', 'first_win']);
+
+    // Self-forfeit / AFK / left players are strictly excluded from `first_ranked`
+    expect(isPlayerSelfForfeitOrAfk(explicitForfeit)).toBe(true);
+    expect(isEligibleForFirstRankedBadge(explicitForfeit)).toBe(false);
+    expect(
+      filterNewlyUnlockedBadgesForPlayer(['first_ranked', 'games_20'], explicitForfeit),
+    ).toEqual(['games_20']);
+
+    expect(isPlayerSelfForfeitOrAfk(afkSitOutLoser)).toBe(true);
+    expect(isEligibleForFirstRankedBadge(afkSitOutLoser)).toBe(false);
+    expect(filterNewlyUnlockedBadgesForPlayer(['first_ranked'], afkSitOutLoser)).toEqual([]);
+
+    expect(isPlayerSelfForfeitOrAfk(leftPlayer)).toBe(true);
+    expect(isEligibleForFirstRankedBadge(leftPlayer)).toBe(false);
+    expect(isEligibleForFirstRankedBadge(aiBot)).toBe(false);
+
+    // BadgeCollectionModal progress must NOT leak `profile.games_played = 1` from a forfeited game into `first_ranked`
+    expect(
+      getBadgeDisplayProgressValue('first_ranked', {
+        ownedBadgeIds: new Set<string>(),
+        progressMap: new Map<string, number>(),
+        profile: { games_played: 1, first_place_count: 0, current_win_streak: 0 },
+      }),
+    ).toBe(0);
+
+    // Once earned (owned or server progress = 1), `first_ranked` displays 1 / 1 cleanly
+    expect(
+      getBadgeDisplayProgressValue('first_ranked', {
+        ownedBadgeIds: new Set<string>(['first_ranked']),
+        progressMap: new Map<string, number>(),
+        profile: { games_played: 1, first_place_count: 0, current_win_streak: 0 },
+      }),
+    ).toBe(1);
+    expect(
+      getBadgeDisplayProgressValue('first_ranked', {
+        ownedBadgeIds: new Set<string>(),
+        progressMap: new Map<string, number>([['first_ranked', 1]]),
+        profile: { games_played: 1, first_place_count: 0, current_win_streak: 0 },
+      }),
+    ).toBe(1);
   });
 });
 

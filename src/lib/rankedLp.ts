@@ -362,3 +362,62 @@ export function formatForfeitResultToast(res: ForfeitRankedMatchResult): string 
 
   return baseText;
 }
+
+export type RankedStandingsLpTone = 'positive' | 'negative' | 'neutral' | 'shield';
+
+export interface RankedStandingsLpDisplay {
+  /** Signed LP delta text: `+24 LP`, `-18 LP`, `0 LP` (or `0 LP · 보호막` for my own shielded row) */
+  deltaLabel: string;
+  /** Semantic tone for badge styling */
+  deltaTone: RankedStandingsLpTone;
+  /** True strictly for my own row when Beginner Shield activated */
+  showShieldBadge: boolean;
+  /** Total post-match LP text (`1,030 LP`) — strictly shown ONLY on my own row, ALWAYS null for other humans & AI */
+  totalLpLabel: string | null;
+}
+
+/**
+ * Formats an official ranked LP delta consistently across humans and AI:
+ * `+24 LP`, `-18 LP`, or `0 LP`.
+ */
+export function formatRankedLpDelta(delta: number): string {
+  const safe = Number.isFinite(delta) ? Math.trunc(delta) : 0;
+  if (safe > 0) return `+${safe} LP`;
+  if (safe < 0) return `${safe} LP`;
+  return '0 LP';
+}
+
+/**
+ * Resolves right-column LP display in the Official Ranked result standings:
+ * - My row (`isMe = true`): displays BOTH total LP (`lpAfter`) and match delta (preserving Beginner Shield label).
+ * - Other players (`isMe = false`, humans & AI alike): hides total LP (`totalLpLabel = null`) and renders ONLY
+ *   the identical match LP delta format (`+24 LP`, `-18 LP`, `0 LP`).
+ */
+export function resolveRankedStandingsLpDisplay(params: {
+  isMe: boolean;
+  lpDelta: number;
+  lpAfter: number | null;
+  lpShieldApplied?: boolean | null;
+}): RankedStandingsLpDisplay {
+  const safeDelta = Number.isFinite(params.lpDelta) ? Math.trunc(params.lpDelta) : 0;
+  const showShieldBadge = params.isMe && Boolean(params.lpShieldApplied);
+  const deltaLabel = showShieldBadge ? '0 LP · 보호막' : formatRankedLpDelta(safeDelta);
+  const deltaTone: RankedStandingsLpTone = showShieldBadge
+    ? 'shield'
+    : safeDelta > 0
+      ? 'positive'
+      : safeDelta < 0
+        ? 'negative'
+        : 'neutral';
+  const totalLpLabel =
+    params.isMe && typeof params.lpAfter === 'number' && Number.isFinite(params.lpAfter)
+      ? `${Math.trunc(params.lpAfter).toLocaleString()} LP`
+      : null;
+
+  return {
+    deltaLabel,
+    deltaTone,
+    showShieldBadge,
+    totalLpLabel,
+  };
+}

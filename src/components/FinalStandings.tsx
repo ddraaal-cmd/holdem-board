@@ -24,7 +24,11 @@ import {
   Users,
   Volume2,
 } from 'lucide-react';
-import { BADGE_BY_ID, RARITY_META } from '../constants/badges';
+import {
+  BADGE_BY_ID,
+  filterNewlyUnlockedBadgesForPlayer,
+  RARITY_META,
+} from '../constants/badges';
 import { getRoomBadgeKind, MODE_LABELS } from '../constants/branding';
 import type {
   HandSettlementRecord,
@@ -45,7 +49,11 @@ import {
   mapGodEyeErrorKo,
   resolveGodEyeEntryState,
 } from '../lib/godEyeService';
-import { isLpFloorProtectedSnapshot } from '../lib/rankedLp';
+import {
+  formatRankedLpDelta,
+  isLpFloorProtectedSnapshot,
+  resolveRankedStandingsLpDisplay,
+} from '../lib/rankedLp';
 import { loadDeckColorMode } from '../lib/uiPrefs';
 import { unlockGodEyeAudio } from '../utils/godEyeAudio';
 import { playBadgeUnlock, playMatchWin } from '../utils/soundEngine';
@@ -74,12 +82,6 @@ interface FinalStandingsProps {
 }
 
 const LP_ANIMATION_DURATION_MS = 900;
-
-function formatLpDelta(delta: number): string {
-  if (delta > 0) return `+${delta} LP`;
-  if (delta < 0) return `${delta} LP`;
-  return '0 LP';
-}
 
 function formatSignedDelta(delta: number): string {
   return delta > 0 ? `+${delta}` : `${delta}`;
@@ -272,7 +274,7 @@ export function FinalStandings({
   const hasMyEloAdjustment = myEloDelta !== null && Math.abs(myEloDelta) >= 1 && myBaseDelta !== null;
 
   const newlyUnlockedBadgeDefs = isOfficialRanked
-    ? (me?.newly_unlocked_badges ?? [])
+    ? filterNewlyUnlockedBadgesForPlayer(me?.newly_unlocked_badges ?? [], me)
         .map((id) => BADGE_BY_ID[id])
         .filter((def): def is NonNullable<typeof def> => Boolean(def))
     : [];
@@ -546,7 +548,7 @@ export function FinalStandings({
                   ) : (
                     <TrendingDown className="w-3.5 h-3.5" />
                   )}
-                  <span>{formatLpDelta(myLpDelta)}</span>
+                  <span>{formatRankedLpDelta(myLpDelta)}</span>
                 </span>
               )}
             </div>
@@ -837,13 +839,21 @@ export function FinalStandings({
             const isMe = me?.id === p.id;
             const isFirst = rank === 1;
             const hasPlayerDelta = isOfficialRanked && p.lp_delta !== null;
-            const isPositiveDelta = (p.lp_delta ?? 0) > 0;
-            const isRowShielded = isOfficialRanked && Boolean(p.lp_shield_applied);
+            const lpDisplay = hasPlayerDelta
+              ? resolveRankedStandingsLpDisplay({
+                  isMe,
+                  lpDelta: p.lp_delta!,
+                  lpAfter: p.lp_after,
+                  lpShieldApplied: p.lp_shield_applied,
+                })
+              : null;
 
             return (
               <div
                 key={p.id}
                 className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl border ${
+                  isOfficialRanked ? 'min-h-[3.5rem]' : ''
+                } ${
                   isFirst
                     ? 'bg-gradient-to-r from-amber-500/20 to-emerald-950/60 border-amber-400/60'
                     : isMe
@@ -851,7 +861,7 @@ export function FinalStandings({
                       : 'bg-slate-950/70 border-slate-800/80'
                 }`}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <span
                     className={`min-w-[2.9rem] text-center px-1.5 py-1 rounded-xl text-[11px] font-extrabold shrink-0 ${
                       isFirst
@@ -898,28 +908,30 @@ export function FinalStandings({
                   </div>
                 </div>
 
-                {/* Right Column: Official Ranked LP Delta Badge OR Friendly Chip Count */}
-                {hasPlayerDelta ? (
-                  <div className="text-right shrink-0">
-                    {isRowShielded ? (
-                      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold border bg-teal-500/15 border-teal-400/55 text-teal-200">
+                {/* Right Column: Official Ranked LP (Me: total + delta / Others: delta only) OR Friendly Chip Count */}
+                {lpDisplay ? (
+                  <div className="flex flex-col items-end justify-center shrink-0 min-w-[5.5rem] sm:min-w-[6.75rem] text-right tabular-nums">
+                    {lpDisplay.showShieldBadge ? (
+                      <span className="inline-flex items-center justify-center gap-0.5 px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold border whitespace-nowrap bg-teal-500/15 border-teal-400/55 text-teal-200">
                         <ShieldCheck className="w-3 h-3 shrink-0" />
-                        <span>0 LP · 보호막</span>
+                        <span>{lpDisplay.deltaLabel}</span>
                       </span>
                     ) : (
                       <span
-                        className={`inline-block px-2 py-0.5 rounded-lg text-[11px] font-mono font-extrabold border ${
-                          isPositiveDelta
+                        className={`inline-flex items-center justify-center min-w-[4.5rem] sm:min-w-[4.75rem] px-2 py-0.5 rounded-lg text-[11px] font-mono font-extrabold border whitespace-nowrap tabular-nums ${
+                          lpDisplay.deltaTone === 'positive'
                             ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
-                            : 'bg-rose-500/10 border-rose-500/35 text-rose-300'
+                            : lpDisplay.deltaTone === 'negative'
+                              ? 'bg-rose-500/10 border-rose-500/35 text-rose-300'
+                              : 'bg-slate-800/85 border-slate-600/60 text-slate-300'
                         }`}
                       >
-                        {formatLpDelta(p.lp_delta!)}
+                        {lpDisplay.deltaLabel}
                       </span>
                     )}
-                    {p.lp_after !== null && (
-                      <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                        {p.lp_after.toLocaleString()} LP
+                    {lpDisplay.totalLpLabel !== null && (
+                      <div className="text-[10px] font-mono font-semibold text-slate-300 mt-0.5 whitespace-nowrap tabular-nums">
+                        {lpDisplay.totalLpLabel}
                       </div>
                     )}
                   </div>

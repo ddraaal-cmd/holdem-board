@@ -18,6 +18,7 @@ import {
   formatBadgeCollectionCount,
   formatRankedStandingLabel,
   formatUnlockedDate,
+  getBadgeDisplayProgressValue,
   getTierFromLp,
   isWeeklyBadgeActive,
   OFFICIAL_BADGES,
@@ -87,6 +88,7 @@ export function BadgeCollectionModal({
 
   const nowMs = Date.now() + serverClockOffsetMs;
   const badgeMap = new Map<string, UserBadge>(myBadges.map((b) => [b.badge_id, b]));
+  const ownedBadgeIds = new Set<string>(badgeMap.keys());
   const progressMap = new Map<string, number>(
     myBadgeProgress.map((p) => [p.badge_id, p.current_value]),
   );
@@ -125,24 +127,12 @@ export function BadgeCollectionModal({
     }
   };
 
-  const getProgressValue = (badgeId: string): number => {
-    if (badgeId === 'win_streak_3') {
-      return Math.max(progressMap.get(badgeId) ?? 0, myProfile?.current_win_streak ?? 0);
-    }
-    if (badgeId === 'games_20') {
-      return Math.max(progressMap.get(badgeId) ?? 0, myProfile?.games_played ?? 0);
-    }
-    if (badgeId === 'first_ranked') {
-      return Math.min(1, Math.max(progressMap.get(badgeId) ?? 0, myProfile?.games_played ?? 0));
-    }
-    if (badgeId === 'first_win') {
-      return Math.min(
-        1,
-        Math.max(progressMap.get(badgeId) ?? 0, myProfile?.first_place_count ?? 0),
-      );
-    }
-    return progressMap.get(badgeId) ?? 0;
-  };
+  const getProgressValue = (badgeId: string): number =>
+    getBadgeDisplayProgressValue(badgeId, {
+      ownedBadgeIds,
+      progressMap,
+      profile: myProfile,
+    });
 
   return (
     <div

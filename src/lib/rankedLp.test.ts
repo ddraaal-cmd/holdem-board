@@ -9,9 +9,11 @@ import {
   computeExpectedForfeitRank,
   formatCooldownMMSS,
   formatForfeitResultToast,
+  formatRankedLpDelta,
   getBaseLpDeltaForRank,
   isLpFloorProtectedSnapshot,
   isPlayerSpectatingEliminated,
+  resolveRankedStandingsLpDisplay,
 } from './rankedLp';
 
 describe('Step 3-3: 6-Max Ranked 2/2/2 Zero-Sum LP Calculator', () => {
@@ -390,5 +392,105 @@ describe('Step 3-3: 6-Max Ranked 2/2/2 Zero-Sum LP Calculator', () => {
     ).toBe(
       '기권 완료 (6위 확정) · 초심자 보호막 발동 (0 LP · 현재 1,000 LP) · 반복 조기 기권으로 5분간 공식 랭크전이 제한됩니다.',
     );
+  });
+
+  it('hides other players total LP and shows unified delta-only format for other humans and AI (Step 4-8)', () => {
+    expect(formatRankedLpDelta(24)).toBe('+24 LP');
+    expect(formatRankedLpDelta(-18)).toBe('-18 LP');
+    expect(formatRankedLpDelta(0)).toBe('0 LP');
+
+    // My row (Me): keeps BOTH total LP and match delta
+    expect(
+      resolveRankedStandingsLpDisplay({
+        isMe: true,
+        lpDelta: 24,
+        lpAfter: 1030,
+        lpShieldApplied: false,
+      }),
+    ).toEqual({
+      deltaLabel: '+24 LP',
+      deltaTone: 'positive',
+      showShieldBadge: false,
+      totalLpLabel: '1,030 LP',
+    });
+
+    // My row with Beginner Shield: keeps shield label + total LP
+    expect(
+      resolveRankedStandingsLpDisplay({
+        isMe: true,
+        lpDelta: 0,
+        lpAfter: 1000,
+        lpShieldApplied: true,
+      }),
+    ).toEqual({
+      deltaLabel: '0 LP · 보호막',
+      deltaTone: 'shield',
+      showShieldBadge: true,
+      totalLpLabel: '1,000 LP',
+    });
+
+    // My row with 0 LP (800 LP floor, no shield): neutral tone + total LP
+    expect(
+      resolveRankedStandingsLpDisplay({
+        isMe: true,
+        lpDelta: 0,
+        lpAfter: 800,
+        lpShieldApplied: false,
+      }),
+    ).toEqual({
+      deltaLabel: '0 LP',
+      deltaTone: 'neutral',
+      showShieldBadge: false,
+      totalLpLabel: '800 LP',
+    });
+
+    // Other human player (gain / loss / shielded 0 LP): NEVER exposes total LP or shield distinction
+    const otherHumanGain = resolveRankedStandingsLpDisplay({
+      isMe: false,
+      lpDelta: 24,
+      lpAfter: 1030,
+      lpShieldApplied: false,
+    });
+    const aiBotGain = resolveRankedStandingsLpDisplay({
+      isMe: false,
+      lpDelta: 24,
+      lpAfter: 1185,
+      lpShieldApplied: false,
+    });
+    expect(otherHumanGain).toEqual({
+      deltaLabel: '+24 LP',
+      deltaTone: 'positive',
+      showShieldBadge: false,
+      totalLpLabel: null,
+    });
+    expect(aiBotGain).toEqual(otherHumanGain);
+
+    expect(
+      resolveRankedStandingsLpDisplay({
+        isMe: false,
+        lpDelta: -18,
+        lpAfter: 988,
+        lpShieldApplied: false,
+      }),
+    ).toEqual({
+      deltaLabel: '-18 LP',
+      deltaTone: 'negative',
+      showShieldBadge: false,
+      totalLpLabel: null,
+    });
+
+    expect(
+      resolveRankedStandingsLpDisplay({
+        isMe: false,
+        lpDelta: 0,
+        lpAfter: 1000,
+        lpShieldApplied: true,
+      }),
+    ).toEqual({
+      deltaLabel: '0 LP',
+      deltaTone: 'neutral',
+      showShieldBadge: false,
+      totalLpLabel: null,
+    });
   });
 });

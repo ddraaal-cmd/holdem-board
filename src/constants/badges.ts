@@ -395,7 +395,7 @@ export const OFFICIAL_BADGES: readonly BadgeDefinition[] = [
     name: '아레나 입문자',
     rarity: 'common',
     displayMode: 'milestone',
-    description: '공식 랭크전 첫 판 완주',
+    description: '공식 랭크전 첫 판 완주 (기권·자리비움 제외)',
     target: 1,
     unitLabel: '판',
     iconKey: 'shield',
@@ -968,4 +968,88 @@ export function getNextWeeklySettlementCountdown(nowMs: number = Date.now()): We
     label: `${days}일 ${String(hours).padStart(2, '0')}시간 ${String(minutes).padStart(2, '0')}분`,
     nextSettlementAt: new Date(nextMondayKstUtcMs),
   };
+}
+
+export interface PlayerBadgeParticipationFlags {
+  is_bot?: boolean | null;
+  is_forfeited?: boolean | null;
+  is_sitting_out?: boolean | null;
+  has_left?: boolean | null;
+}
+
+/**
+ * Pure mirror of server SQL Step 4-8 (`settle_ranked_room_lp` & `settle_forfeited_ranked_player_lp`):
+ * Returns true when this player themselves ended via forfeit or AFK (`is_forfeited`, `is_sitting_out`, `has_left`).
+ */
+export function isPlayerSelfForfeitOrAfk(
+  player: PlayerBadgeParticipationFlags | null | undefined,
+): boolean {
+  if (!player) return false;
+  return Boolean(player.is_forfeited || player.is_sitting_out || player.has_left);
+}
+
+/**
+ * Returns true when a human player completed an official ranked match normally
+ * (normal win, normal elimination even in 1~2 hands, or opponent-AFK forfeit win)
+ * and is therefore eligible to unlock `'first_ranked'` ('아레나 입문자').
+ */
+export function isEligibleForFirstRankedBadge(
+  player: PlayerBadgeParticipationFlags | null | undefined,
+): boolean {
+  if (!player || player.is_bot) return false;
+  return !isPlayerSelfForfeitOrAfk(player);
+}
+
+/**
+ * Defense-in-depth filter for result-screen newly unlocked badge notifications/cards:
+ * keeps frontend display 100% consistent with server Step 4-8 by excluding `'first_ranked'`
+ * whenever the player ended via self-forfeit or AFK.
+ */
+export function filterNewlyUnlockedBadgesForPlayer(
+  badgeIds: readonly string[] | null | undefined,
+  player: PlayerBadgeParticipationFlags | null | undefined,
+): string[] {
+  if (!badgeIds || badgeIds.length === 0) return [];
+  if (isEligibleForFirstRankedBadge(player)) {
+    return [...badgeIds];
+  }
+  return badgeIds.filter((id) => id !== 'first_ranked');
+}
+
+export interface BadgeProgressProfileFallback {
+  games_played?: number | null;
+  first_place_count?: number | null;
+  current_win_streak?: number | null;
+}
+
+/**
+ * Computes displayed badge progress value for BadgeCollectionModal cards.
+ * Crucially, `'first_ranked'` NEVER falls back to `profile.games_played`, because forfeited/AFK
+ * games still increment `games_played` (for Beginner Shield anti-abuse) without counting toward
+ * `'아레나 입문자'`.
+ */
+export function getBadgeDisplayProgressValue(
+  badgeId: string,
+  params: {
+    ownedBadgeIds: ReadonlySet<string>;
+    progressMap: ReadonlyMap<string, number>;
+    profile?: BadgeProgressProfileFallback | null;
+  },
+): number {
+  const { ownedBadgeIds, progressMap, profile } = params;
+  const serverProgress = Math.max(0, progressMap.get(badgeId) ?? 0);
+
+  if (badgeId === 'first_ranked') {
+    return ownedBadgeIds.has('first_ranked') ? 1 : Math.min(1, serverProgress);
+  }
+  if (badgeId === 'win_streak_3') {
+    return Math.max(serverProgress, profile?.current_win_streak ?? 0);
+  }
+  if (badgeId === 'games_20') {
+    return Math.max(serverProgress, profile?.games_played ?? 0);
+  }
+  if (badgeId === 'first_win') {
+    return Math.min(1, Math.max(serverProgress, profile?.first_place_count ?? 0));
+  }
+  return serverProgress;
 }
