@@ -1,5 +1,40 @@
 @import "tailwindcss";
 
+:root {
+  /* Mind Sports (Deep Teal + Emerald) Shared Design Tokens (Phase 1 & Phase 2 SSOT) */
+  --bg-arena-deep-start: #061317;
+  --bg-arena-deep-mid: #08181d;
+  --bg-arena-deep-end: #0a1d22;
+  --bg-arena-deep: linear-gradient(180deg, #061317 0%, #08181d 52%, #0a1d22 100%);
+  --bg-arena-spotlight: radial-gradient(
+    ellipse 82% 48% at 50% 0%,
+    rgba(16, 185, 129, 0.16) 0%,
+    rgba(13, 66, 74, 0.12) 48%,
+    transparent 76%
+  );
+  --surface-panel: rgba(13, 33, 38, 0.78);
+  --surface-elevated: rgba(18, 44, 50, 0.88);
+  --surface-inset: rgba(6, 19, 23, 0.74);
+
+  --accent-emerald: #10b981;
+  --accent-emerald-highlight: #34d399;
+  --accent-emerald-soft: rgba(16, 185, 129, 0.16);
+  --accent-gold: #d4b982;
+  --accent-gold-soft: rgba(212, 185, 130, 0.15);
+
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  /* Bottom safe clearance for Netlify badge (never hides badge; reserves layout space only) */
+  --safe-bottom-netlify: calc(48px + env(safe-area-inset-bottom));
+}
+
+@media (max-width: 767px) {
+  :root {
+    --safe-bottom-netlify: calc(76px + env(safe-area-inset-bottom));
+  }
+}
+
 @layer base {
   html,
   body,
@@ -15,10 +50,9 @@
   }
 
   body {
-    background:
-      radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.14), transparent 55%),
-      radial-gradient(circle at 50% 100%, rgba(245, 158, 11, 0.08), transparent 50%),
-      #07111a;
+    background-color: var(--bg-arena-deep-start);
+    background-image: var(--bg-arena-spotlight), var(--bg-arena-deep);
+    background-attachment: fixed;
     font-family:
       'Pretendard Variable',
       'Pretendard',
@@ -30,6 +64,272 @@
   }
 }
 
+/* Shared Mind Sports Arena Surfaces & Controls (reusable across Phase 1 & Phase 2) */
+.arena-backdrop {
+  background-color: var(--bg-arena-deep-start);
+  background-image: var(--bg-arena-spotlight), var(--bg-arena-deep);
+}
+
+/* Base Deep Teal canvas for screens with dedicated z-0 ArenaStageRings layer */
+.arena-stage-base {
+  background-color: var(--bg-arena-deep-start);
+  background-image: var(--bg-arena-deep);
+}
+
+/* Top-center emerald-teal spotlight inside dedicated z-0 ArenaStageRings layer */
+.arena-stage-spotlight {
+  background-image: radial-gradient(
+    ellipse 75% 50% at 50% 0%,
+    rgba(16, 185, 129, 0.16) 0%,
+    rgba(13, 55, 62, 0.1) 45%,
+    transparent 75%
+  );
+}
+
+/* Bullseye vertical anchor behind the Home Lobby 3D tier carousel */
+.arena-rings-center-lobby {
+  top: 35.5%;
+}
+
+/* In-Game Outer Backdrop: Extreme restraint (calm deep-teal vignette only, zero arena rings) */
+.arena-ingame-backdrop {
+  background-color: var(--bg-arena-deep-start);
+  background-image:
+    radial-gradient(
+      ellipse 88% 80% at 50% 48%,
+      rgba(10, 29, 34, 0.22) 0%,
+      rgba(6, 19, 23, 0.72) 64%,
+      rgba(3, 10, 13, 0.94) 100%
+    ),
+    var(--bg-arena-deep);
+}
+
+/* Broadcast 3-Layer Oval Poker Table (Outer Matte Rail -> Center Felt Spotlight -> Inner Betting Line) */
+.poker-table-rail {
+  background: linear-gradient(180deg, #0d262d 0%, #091b20 56%, #071519 100%);
+  border: 1px solid rgba(52, 211, 153, 0.2);
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.55),
+    inset 0 2px 10px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.poker-table-felt {
+  background-color: #06181c;
+  background-image: radial-gradient(
+    ellipse 76% 68% at 50% 58%,
+    #113b3c 0%,
+    #0a262a 54%,
+    #06181c 100%
+  );
+  box-shadow:
+    inset 0 6px 22px rgba(0, 0, 0, 0.65),
+    inset 0 -4px 16px rgba(0, 0, 0, 0.45),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+.poker-table-betline {
+  border: 1px solid rgba(52, 211, 153, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+
+.arena-panel {
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.arena-elevated {
+  background-color: var(--surface-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.arena-inset {
+  background-color: var(--surface-inset);
+  border: 1px solid var(--border-subtle);
+}
+
+.arena-cta-emerald {
+  background: linear-gradient(180deg, #1cc98e 0%, #10b981 56%, #0b9668 100%);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 10px 24px -10px rgba(16, 185, 129, 0.58),
+    0 2px 6px rgba(0, 0, 0, 0.45);
+  color: #041510;
+}
+
+.arena-cta-emerald:hover:not(:disabled) {
+  background: linear-gradient(180deg, #27d69a 0%, #14c58a 56%, #0da372 100%);
+}
+
+.arena-cta-emerald:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.arena-safe-bottom {
+  padding-bottom: var(--safe-bottom-netlify);
+}
+
+/* Full-bleed Home Lobby Viewport: strict 100dvh fit on portrait mobile; scroll fallback only on ultra-short/landscape */
+.lobby-viewport {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+@media (max-height: 560px), (orientation: landscape) and (max-height: 520px) {
+  .lobby-viewport {
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-y: auto;
+  }
+}
+
+/* Compact mobile height tuning (<=740px, e.g. iOS Safari 375x667) so the 76px+ bottom safe spacer never gets pushed off-screen */
+@media (max-height: 740px) {
+  .arena-rings-center-lobby {
+    top: 32.5%;
+  }
+
+  .lobby-shell {
+    padding-top: 6px;
+  }
+
+  .lobby-brand-row {
+    margin-top: 4px;
+    margin-bottom: 0;
+  }
+
+  .lobby-carousel-stage {
+    height: 174px !important;
+  }
+
+  .lobby-carousel-orbit {
+    transform: scale(0.9);
+  }
+
+  .lobby-flip-controls {
+    margin-top: 0;
+    margin-bottom: 6px;
+  }
+
+  .lobby-gauge {
+    height: 48px !important;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .lobby-bottom-footer {
+    gap: 6px;
+    padding-top: 4px;
+  }
+
+  .lobby-action-dock {
+    padding: 8px;
+  }
+}
+
+/* v7 3D Infinite Circular Tier Carousel & 2-Layer Flip Architecture */
+.tier-carousel-stage {
+  perspective: 1080px;
+  perspective-origin: 50% 48%;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.card-slot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-style: preserve-3d;
+  will-change: transform, opacity;
+}
+
+.card-flipper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.card-flipper.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.card-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.card-face-front {
+  transform: rotateY(0deg);
+}
+
+.card-face-back {
+  transform: rotateY(180deg);
+}
+
+.tier-card-back-pattern {
+  background-color: #081c22;
+  background-image:
+    radial-gradient(circle at 50% 36%, rgba(16, 185, 129, 0.22), transparent 62%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(212, 185, 130, 0.11) 0px,
+      rgba(212, 185, 130, 0.11) 1px,
+      transparent 1px,
+      transparent 9px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(16, 185, 129, 0.11) 0px,
+      rgba(16, 185, 129, 0.11) 1px,
+      transparent 1px,
+      transparent 9px
+    );
+}
+
+@keyframes arenaEmeraldPulse {
+  0% {
+    transform: scale(0.88);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+.arena-emerald-pulse {
+  animation: arenaEmeraldPulse 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-flipper {
+    transition-duration: 0.22s;
+  }
+
+  .arena-emerald-pulse {
+    animation: none;
+  }
+}
+
 /* Custom range slider for thumb-friendly mobile raising */
 input[type='range'].poker-slider {
   -webkit-appearance: none;
@@ -38,46 +338,46 @@ input[type='range'].poker-slider {
 }
 
 input[type='range'].poker-slider::-webkit-slider-runnable-track {
-  height: 8px;
+  height: 7px;
   border-radius: 9999px;
-  background: linear-gradient(90deg, #065f46 0%, #10b981 60%, #f59e0b 100%);
+  background: linear-gradient(90deg, #0b5d47 0%, #10b981 68%, #d4b982 100%);
 }
 
 input[type='range'].poker-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 26px;
-  height: 26px;
-  margin-top: -9px;
+  width: 24px;
+  height: 24px;
+  margin-top: -8.5px;
   border-radius: 9999px;
-  background: #fef3c7;
-  border: 3px solid #f59e0b;
-  box-shadow: 0 2px 10px rgba(245, 158, 11, 0.55);
+  background: #f8fafc;
+  border: 3px solid #10b981;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.5);
   cursor: pointer;
 }
 
 input[type='range'].poker-slider::-moz-range-track {
-  height: 8px;
+  height: 7px;
   border-radius: 9999px;
-  background: linear-gradient(90deg, #065f46 0%, #10b981 60%, #f59e0b 100%);
+  background: linear-gradient(90deg, #0b5d47 0%, #10b981 68%, #d4b982 100%);
 }
 
 input[type='range'].poker-slider::-moz-range-thumb {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 9999px;
-  background: #fef3c7;
-  border: 3px solid #f59e0b;
-  box-shadow: 0 2px 10px rgba(245, 158, 11, 0.55);
+  background: #f8fafc;
+  border: 3px solid #10b981;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.5);
   cursor: pointer;
 }
 
 @keyframes turnPulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45), 0 0 22px rgba(16, 185, 129, 0.2);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.52), 0 0 18px rgba(16, 185, 129, 0.2);
   }
   50% {
-    box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.2), 0 0 28px rgba(245, 158, 11, 0.35);
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.28), 0 0 24px rgba(16, 185, 129, 0.34);
   }
 }
 
@@ -87,18 +387,48 @@ input[type='range'].poker-slider::-moz-range-thumb {
 
 @keyframes showdownRevealFocus {
   0% {
-    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.72), 0 0 22px rgba(56, 189, 248, 0.38);
+    box-shadow: 0 0 0 0 rgba(212, 185, 130, 0.7), 0 0 20px rgba(16, 185, 129, 0.32);
   }
   45% {
-    box-shadow: 0 0 0 3px rgba(125, 211, 252, 0.42), 0 0 26px rgba(56, 189, 248, 0.48);
+    box-shadow: 0 0 0 3px rgba(212, 185, 130, 0.4), 0 0 24px rgba(212, 185, 130, 0.38);
   }
   100% {
-    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.16), 0 0 12px rgba(56, 189, 248, 0.2);
+    box-shadow: 0 0 0 2px rgba(212, 185, 130, 0.18), 0 0 10px rgba(16, 185, 129, 0.2);
   }
 }
 
 .showdown-reveal-focus {
   animation: showdownRevealFocus 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Mind Sports Deep Teal / Forest Felt Mat for In-Game Community Showcase */
+.arena-felt-mat {
+  background-color: #071e20;
+  background-image:
+    radial-gradient(ellipse 84% 72% at 50% 24%, rgba(16, 118, 92, 0.34) 0%, rgba(10, 48, 46, 0.52) 55%, rgba(6, 22, 25, 0.94) 100%);
+  border: 1px solid rgba(52, 211, 153, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 14px 32px -14px rgba(0, 0, 0, 0.65);
+}
+
+/* High-contrast Champagne Gold CTA for All-In emphasis */
+.arena-cta-gold {
+  background: linear-gradient(180deg, #e5ce9c 0%, #d4b982 56%, #b6985e 100%);
+  border: 1px solid rgba(242, 223, 179, 0.58);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 10px 22px -10px rgba(212, 185, 130, 0.5),
+    0 2px 6px rgba(0, 0, 0, 0.45);
+  color: #061317;
+}
+
+.arena-cta-gold:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ecd8aa 0%, #dec48e 56%, #c1a368 100%);
+}
+
+.arena-cta-gold:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 /* Dynamic viewport height with progressive fallback for older browsers */
@@ -258,15 +588,15 @@ input[type='range'].poker-slider::-moz-range-thumb {
 @keyframes cardPeelGlowPop {
   0% {
     transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.7);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65);
   }
   55% {
     transform: scale(1.03);
-    box-shadow: 0 0 26px 4px rgba(251, 191, 36, 0.5);
+    box-shadow: 0 0 24px 3px rgba(212, 185, 130, 0.45);
   }
   100% {
     transform: scale(1);
-    box-shadow: 0 0 14px 0 rgba(56, 189, 248, 0.25);
+    box-shadow: 0 0 12px 0 rgba(16, 185, 129, 0.22);
   }
 }
 
@@ -318,22 +648,22 @@ input[type='range'].poker-slider::-moz-range-thumb {
   display: none;
 }
 
-/* Geometric diamond back pattern for face-down playing cards */
+/* Unified Deep Teal + Emerald + Champagne Gold geometric back pattern (matches Phase 1 lobby cards) */
 .card-back-pattern {
-  background-color: #0e2240;
+  background-color: #081c22;
   background-image:
-    radial-gradient(circle at 50% 50%, rgba(56, 189, 248, 0.14), transparent 70%),
+    radial-gradient(circle at 50% 42%, rgba(16, 185, 129, 0.2), transparent 66%),
     repeating-linear-gradient(
       45deg,
-      rgba(148, 163, 184, 0.14) 0px,
-      rgba(148, 163, 184, 0.14) 1px,
+      rgba(212, 185, 130, 0.12) 0px,
+      rgba(212, 185, 130, 0.12) 1px,
       transparent 1px,
       transparent 7px
     ),
     repeating-linear-gradient(
       -45deg,
-      rgba(148, 163, 184, 0.14) 0px,
-      rgba(148, 163, 184, 0.14) 1px,
+      rgba(16, 185, 129, 0.12) 0px,
+      rgba(16, 185, 129, 0.12) 1px,
       transparent 1px,
       transparent 7px
     );

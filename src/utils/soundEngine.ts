@@ -27,6 +27,10 @@ export const ACTION_SOUND_THROTTLE_MS = 80;
 export const ACTION_SOUND_VARIATION_PCT = 0.05;
 /** Output low-pass cutoff (Hz) on clay chip hits to soften ear-fatiguing upper frequencies. */
 export const CHIP_OUTPUT_LOWPASS_HZ = 2600;
+/** Minimum cooldown (ms) between carousel card-crossing ticks during high-speed inertia flicks. */
+export const CAROUSEL_TICK_COOLDOWN_MS = 38;
+/** 2.2~3.0kHz clarity band center frequency for coated playing-card friction on mobile speakers. */
+export const CARD_FRICTION_CLARITY_HZ = 2550;
 
 const listeners = new Set<SoundListener>();
 let soundEnabledState: boolean = readInitialSoundEnabled();
@@ -244,9 +248,11 @@ function getAudioContextConstructor(): typeof AudioContext | null {
 function configureAudioSession(): void {
   if (typeof navigator === 'undefined') return;
   try {
-    const nav = navigator as NavigatorWithAudioSession;
-    if (nav.audioSession && nav.audioSession.type !== 'playback') {
-      nav.audioSession.type = 'playback';
+    if ('audioSession' in navigator) {
+      const nav = navigator as NavigatorWithAudioSession;
+      if (nav.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
     }
   } catch {
     // Ignore on browsers where audioSession is unsupported or read-only
@@ -543,6 +549,35 @@ export function ensureAudioRunning(options: EnsureAudioRunningOptions = {}): Aud
 export function unlockAudioContext(): void {
   if (!soundEnabledState) return;
   ensureAudioRunning({ fromUserGesture: true });
+}
+
+/**
+ * Proactive mobile gesture audio primer (Defense #1 + #2):
+ * Call synchronously inside the very first `pointerdown` / `touchstart` (e.g., 3D carousel swipe)
+ * to configure `navigator.audioSession.type = 'playback'`, call `audioCtx.resume()`, and fire
+ * a 1-sample silent buffer so the very first swipe is never silent or attenuated on mobile Safari/Chrome.
+ * Strictly no-ops when global app sound is OFF.
+ */
+export function primeAudioOnGesture(): void {
+  if (!soundEnabledState) return;
+  configureAudioSession();
+  const existed = sharedAudioCtx !== null;
+  const ctx = ensureAudioRunning({ fromUserGesture: true });
+  if (!ctx) return;
+
+  if (existed) {
+    if ((ctx.state as string) !== 'running') {
+      try {
+        const res = ctx.resume();
+        if (res && typeof res.catch === 'function') {
+          void res.catch(() => {});
+        }
+      } catch {
+        // ignore resume failures in restricted environments
+      }
+      kickAudioContext(ctx);
+    }
+  }
 }
 
 /**
@@ -1328,6 +1363,141 @@ export function playChatPop(): void {
       freqEnd: 1320,
       peakGain: 0.02,
       attack: 0.005,
+    });
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * 10. 3D Lobby Carousel coated-card tick ("드르륵"):
+ * - Fires when a card crosses the center slot during drag or inertial coasting.
+ * - Modulates pitch & loudness subtly by swipe velocity with a 38ms minimum cooldown.
+ * - Includes dedicated 2.2~3.0kHz clarity band reinforcement so coated-card friction stays
+ *   crisp and audible even at low mobile speaker volume, calibrated to match single clay chip hits.
+ */
+export function playCardCarouselTick(velocity = 1): void {
+  if (!soundEnabledState) return;
+  try {
+    const ctx = getPlayableContext();
+    if (!ctx) return;
+    if (shouldThrottleSound('carousel_tick', CAROUSEL_TICK_COOLDOWN_MS)) return;
+
+    const now = ctx.currentTime;
+    const speed = Math.max(
+      0.35,
+      Math.min(2.4, Number.isFinite(velocity) ? Math.abs(velocity) : 1),
+    );
+    const speedNorm = (speed - 0.35) / 2.05; // 0..1
+    const variation = randomVariationFactor(0.03);
+    const pitchFactor = (0.92 + speedNorm * 0.16) * variation;
+    const gainFactor = 0.78 + speedNorm * 0.3;
+
+    // Clamped strictly inside 2.2~3.0kHz clarity window (Defense #3)
+    const clarityFreqStart = Math.max(
+      2200,
+      Math.min(3000, Math.round(CARD_FRICTION_CLARITY_HZ * pitchFactor)),
+    );
+    const clarityFreqEnd = Math.max(2200, Math.round(clarityFreqStart * 0.92));
+
+    // Coated-card edge friction body
+    scheduleNoiseBurst(ctx, now, 0.032, {
+      filterType: 'bandpass',
+      freqStart: 1620 * pitchFactor,
+      freqEnd: 1180 * pitchFactor,
+      q: 1.7,
+      peakGain: 0.102 * gainFactor,
+      attack: 0.0025,
+      playbackRate: pitchFactor,
+    });
+
+    // Dedicated 2.2~3.0kHz presence clarity layer for low-volume mobile legibility
+    scheduleNoiseBurst(ctx, now + 0.002, 0.025, {
+      filterType: 'bandpass',
+      freqStart: clarityFreqStart,
+      freqEnd: clarityFreqEnd,
+      q: 1.9,
+      peakGain: 0.092 * gainFactor,
+      attack: 0.002,
+      playbackRate: Math.min(1.15, pitchFactor * 1.03),
+    });
+
+    // Subtle tactile card-stock micro pulse
+    scheduleTone(ctx, now, 0.015, {
+      type: 'sine',
+      freqStart: 185 * pitchFactor,
+      freqEnd: 92,
+      peakGain: 0.028 * gainFactor,
+      attack: 0.0018,
+    });
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * 11. 3D Lobby Card Flip ("스윽- 착!"):
+ * - Phase 1: Soft air-sweep & coated card rotation rustle ("스윽")
+ * - Phase 2: Crisp 2.2~3.0kHz landing snap timed with the 0.85s ease-out settle ("착!")
+ * - Calibrated in perceived loudness to match single clay chip hits and strictly gated by global sound.
+ */
+export function playCardFlip(): void {
+  if (!soundEnabledState) return;
+  try {
+    const ctx = getPlayableContext();
+    if (!ctx) return;
+    if (shouldThrottleSound('card_flip', 140)) return;
+
+    const now = ctx.currentTime;
+    const variation = randomVariationFactor(0.03);
+
+    // Phase 1: Rotational card-in-air sweep ("스윽")
+    scheduleNoiseBurst(ctx, now, 0.155, {
+      filterType: 'bandpass',
+      freqStart: 940 * variation,
+      freqEnd: 2420 * variation,
+      q: 1.35,
+      peakGain: 0.076,
+      attack: 0.024,
+      playbackRate: variation,
+    });
+    scheduleNoiseBurst(ctx, now + 0.045, 0.095, {
+      filterType: 'bandpass',
+      freqStart: Math.max(2200, Math.min(2950, 2380 * variation)),
+      freqEnd: 2220,
+      q: 1.8,
+      peakGain: 0.046,
+      attack: 0.016,
+      playbackRate: variation,
+    });
+
+    // Phase 2: Flip settle landing snap ("착!") aligned with cubic-bezier(0.22, 1, 0.36, 1)
+    const landAt = now + 0.285;
+    const snapFreq = Math.max(2200, Math.min(3000, Math.round(2640 * variation)));
+    scheduleNoiseBurst(ctx, landAt, 0.036, {
+      filterType: 'bandpass',
+      freqStart: snapFreq,
+      freqEnd: 2240,
+      q: 1.8,
+      peakGain: 0.116,
+      attack: 0.0025,
+      playbackRate: variation,
+    });
+    scheduleNoiseBurst(ctx, landAt, 0.044, {
+      filterType: 'bandpass',
+      freqStart: 1380 * variation,
+      freqEnd: 920,
+      q: 1.6,
+      peakGain: 0.082,
+      attack: 0.003,
+      playbackRate: variation,
+    });
+    scheduleTone(ctx, landAt, 0.024, {
+      type: 'sine',
+      freqStart: 178 * variation,
+      freqEnd: 78,
+      peakGain: 0.052,
+      attack: 0.002,
     });
   } catch {
     // ignore

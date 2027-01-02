@@ -4,6 +4,8 @@ import {
   __resetSoundStoreForTest,
   ACTION_SOUND_THROTTLE_MS,
   ACTION_SOUND_VARIATION_PCT,
+  CARD_FRICTION_CLARITY_HZ,
+  CAROUSEL_TICK_COOLDOWN_MS,
   CHIP_OUTPUT_LOWPASS_HZ,
   classifyActionSound,
   ensureAudioRunning,
@@ -13,6 +15,8 @@ import {
   playActionSoundByText,
   playAllIn,
   playBadgeUnlock,
+  playCardCarouselTick,
+  playCardFlip,
   playChatPop,
   playCheck,
   playChipBet,
@@ -22,6 +26,7 @@ import {
   playFold,
   playPotWin,
   playTimerWarningBeep,
+  primeAudioOnGesture,
   setSoundEnabled,
   SOUND_ENABLED_STORAGE_KEY,
   toggleSoundEnabled,
@@ -626,5 +631,68 @@ describe('Unified Global Sound Store, iOS AudioContext Recovery & Action Sound C
 
     // 5. White noise buffer was created strictly ONCE and reused across every action sound
     expect(ctx.createBuffer.mock.calls.length - kickCreateBufCalls).toBe(1);
+  });
+
+  it('synthesizes coated-card carousel ticks (2.2~3kHz clarity + cooldown) & card flip sweep/snap, primed on first gesture and gated by mute', () => {
+    expect(CAROUSEL_TICK_COOLDOWN_MS).toBeGreaterThanOrEqual(30);
+    expect(CARD_FRICTION_CLARITY_HZ).toBeGreaterThanOrEqual(2200);
+    expect(CARD_FRICTION_CLARITY_HZ).toBeLessThanOrEqual(3000);
+
+    // Defense #1 & #2: primeAudioOnGesture unlocks AudioContext with silent buffer + sets audioSession playback
+    MockAudioContext.nextInitialState = 'suspended';
+    primeAudioOnGesture();
+    expect(env.audioSession.type).toBe('playback');
+    expect(MockAudioContext.instances).toHaveLength(1);
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx.resumeCalls).toBeGreaterThanOrEqual(1);
+    expect(ctx.bufferSourceCount).toBe(1); // 1-sample silent unlock kick
+
+    // Simulate resolved running state
+    ctx.state = 'running';
+    ctx.currentTime = 1.0;
+    ctx.createdBufferSources.length = 0;
+    ctx.createdFilters.length = 0;
+    ctx.createdOscillators.length = 0;
+
+    // Carousel tick emits coated friction + 2.2~3.0kHz clarity layer
+    playCardCarouselTick(1.4);
+    expect(ctx.createdBufferSources.length).toBe(2);
+    const clarityFreqs = ctx.createdFilters
+      .filter((f) => f.type === 'bandpass')
+      .map((f) => f.frequency.setValueAtTime.mock.calls[0][0] as number);
+    expect(clarityFreqs.some((f) => f >= 2200 && f <= 3000)).toBe(true);
+
+    // Rapid tick within cooldown is suppressed
+    vi.advanceTimersByTime(15);
+    playCardCarouselTick(2.0);
+    expect(ctx.createdBufferSources.length).toBe(2);
+
+    // After cooldown expires, tick fires again
+    vi.advanceTimersByTime(35);
+    playCardCarouselTick(2.0);
+    expect(ctx.createdBufferSources.length).toBe(4);
+
+    // Card flip emits sweep + landing snap ("스윽- 착!")
+    ctx.createdBufferSources.length = 0;
+    ctx.createdFilters.length = 0;
+    ctx.createdOscillators.length = 0;
+    playCardFlip();
+    expect(ctx.createdBufferSources.length).toBe(4);
+    expect(ctx.createdOscillators.length).toBe(1);
+    const flipBandFreqs = ctx.createdFilters
+      .filter((f) => f.type === 'bandpass')
+      .map((f) => f.frequency.setValueAtTime.mock.calls[0][0] as number);
+    expect(flipBandFreqs.some((f) => f >= 2200 && f <= 3000)).toBe(true);
+
+    // Muted global toggle strictly silences both new card SFX & gesture priming
+    setSoundEnabled(false);
+    vi.advanceTimersByTime(200);
+    ctx.createdBufferSources.length = 0;
+    ctx.createdOscillators.length = 0;
+    primeAudioOnGesture();
+    playCardCarouselTick(1.2);
+    playCardFlip();
+    expect(ctx.createdBufferSources.length).toBe(0);
+    expect(ctx.createdOscillators.length).toBe(0);
   });
 });

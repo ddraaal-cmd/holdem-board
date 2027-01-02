@@ -157,10 +157,10 @@ export function BlindEventBanner({ event }: BlindEventBannerProps) {
     >
       <div
         key={displayed.nonce}
-        className={`relative overflow-hidden rounded-2xl border-2 backdrop-blur-md px-4 sm:px-5 py-3.5 sm:py-4 text-center transition-all duration-400 break-keep ${
+        className={`relative overflow-hidden rounded-2xl border backdrop-blur-md px-4 sm:px-5 py-3.5 sm:py-4 text-center transition-all duration-400 break-keep ${
           isFinalTurbo
-            ? 'border-amber-400/95 bg-gradient-to-b from-[#361a04]/95 via-[#240e06]/95 to-slate-950/95 shadow-[0_0_42px_rgba(251,146,60,0.58),0_16px_42px_rgba(0,0,0,0.92)]'
-            : 'border-rose-500/95 bg-gradient-to-b from-[#2e0914]/95 via-[#180811]/95 to-slate-950/95 shadow-[0_0_38px_rgba(244,63,94,0.52),0_16px_42px_rgba(0,0,0,0.92)]'
+            ? 'border-[#D4B982]/75 bg-gradient-to-b from-[#172c2a]/96 via-[#0c1d22]/96 to-[#061317]/96 shadow-[0_0_36px_rgba(212,185,130,0.34),0_16px_42px_rgba(0,0,0,0.9)]'
+            : 'border-rose-400/75 bg-gradient-to-b from-[#251018]/96 via-[#140d15]/96 to-[#061317]/96 shadow-[0_0_32px_rgba(244,63,94,0.35),0_16px_42px_rgba(0,0,0,0.9)]'
         } ${
           isFadingOut
             ? 'opacity-0 -translate-y-2 scale-95'
@@ -171,22 +171,22 @@ export function BlindEventBanner({ event }: BlindEventBannerProps) {
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute inset-x-4 top-0 h-[2px] rounded-full bg-gradient-to-r from-transparent to-transparent ${
-            isFinalTurbo ? 'via-amber-300/95' : 'via-rose-400/95'
+            isFinalTurbo ? 'via-[#D4B982]/90' : 'via-rose-400/90'
           }`}
         />
 
         {isFinalTurbo ? (
           <>
-            <p className="text-base sm:text-xl font-black tracking-tight text-amber-200 drop-shadow-[0_0_14px_rgba(251,146,60,0.8)] leading-snug">
+            <p className="text-base sm:text-xl font-black tracking-tight text-[#f3e5c5] leading-snug">
               <span aria-hidden="true" className="mr-1.5">
                 🔥
               </span>
               FINAL TURBO · 결승전 돌입!
             </p>
-            <p className="mt-1 text-xs sm:text-sm font-bold text-orange-100 leading-snug">
+            <p className="mt-1 text-xs sm:text-sm font-bold text-slate-200 leading-snug">
               이제 5핸드마다 블라인드가 오릅니다
             </p>
-            <p className="mt-1.5 inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/55 text-[11px] sm:text-xs font-mono font-extrabold text-amber-200">
+            <p className="mt-1.5 inline-flex items-center justify-center px-2.5 py-0.5 rounded-lg bg-[#D4B982]/16 border border-[#D4B982]/45 text-[11px] sm:text-xs font-mono font-extrabold text-[#f3e5c5]">
               {displayed.prevLabel
                 ? `${displayed.prevLabel} → ${displayed.nextLabel} · 5핸드마다 블라인드 업`
                 : `최고 블라인드 ${displayed.nextLabel} 유지 · 결승 헤즈업`}
@@ -194,13 +194,13 @@ export function BlindEventBanner({ event }: BlindEventBannerProps) {
           </>
         ) : (
           <>
-            <p className="text-base sm:text-xl font-black tracking-tight text-rose-100 drop-shadow-[0_0_14px_rgba(244,63,94,0.8)] leading-snug">
+            <p className="text-base sm:text-xl font-black tracking-tight text-rose-100 leading-snug">
               <span aria-hidden="true" className="mr-1.5">
                 💀
               </span>
               탈락 발생! 블라인드 업
             </p>
-            <p className="mt-1.5 inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/55 text-xs sm:text-sm font-mono font-extrabold text-rose-200">
+            <p className="mt-1.5 inline-flex items-center justify-center px-2.5 py-0.5 rounded-lg bg-rose-500/18 border border-rose-400/45 text-xs sm:text-sm font-mono font-extrabold text-rose-200">
               {displayed.prevLabel
                 ? `${displayed.prevLabel} → ${displayed.nextLabel} · 카운트 리셋`
                 : `${displayed.nextLabel} · 카운트 리셋`}

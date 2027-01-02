@@ -150,15 +150,18 @@ export function RecentMatchesModal({
     [fallbackTickets, onStoredTicketsSynced],
   );
 
-  const handleReportStatusChanged = useCallback((targetRoomId: string, nextStatus: GodEyeReportStatus) => {
-    setMatches((prev) =>
-      prev.map((m) =>
-        m.room_id === targetRoomId
-          ? { ...m, is_unlocked: true, report_status: nextStatus, can_open_god_eye: true }
-          : m,
-      ),
-    );
-  }, []);
+  const handleReportStatusChanged = useCallback(
+    (targetRoomId: string, nextStatus: GodEyeReportStatus) => {
+      setMatches((prev) =>
+        prev.map((m) =>
+          m.room_id === targetRoomId
+            ? { ...m, is_unlocked: true, report_status: nextStatus, can_open_god_eye: true }
+            : m,
+        ),
+      );
+    },
+    [],
+  );
 
   const handleOpenMatchGodEye = async (match: RecentMatchSummary) => {
     if (openingRoomId) return;
@@ -177,7 +180,6 @@ export function RecentMatchesModal({
       return;
     }
 
-    // Immediately stop any previous replay audio & synchronously unlock for mobile autoplay
     stopGodEyeAudio(godEyeAudioRef.current, { clearSource: true });
     godEyeAudioRef.current = unlockGodEyeAudio();
 
@@ -234,26 +236,26 @@ export function RecentMatchesModal({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#020a0d]/82 backdrop-blur-sm p-0 sm:p-4"
         onClick={onClose}
         role="dialog"
         aria-modal="true"
         aria-labelledby="recent-matches-modal-title"
       >
         <div
-          className="w-full sm:max-w-md max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-slate-900 border-t sm:border border-cyan-400/45 shadow-2xl shadow-black/80 overflow-hidden"
+          className="w-full sm:max-w-md max-h-[88dvh] flex flex-col rounded-t-2xl sm:rounded-2xl arena-elevated shadow-[0_24px_64px_rgba(0,0,0,0.75)] overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Pinned Header */}
-          <div className="shrink-0 px-4 pt-4 pb-3 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-8 h-8 rounded-xl bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center shrink-0">
-                <ScrollText className="w-4 h-4 text-cyan-300" />
+          <div className="shrink-0 px-4 pt-4 pb-3 border-b border-white/10 bg-[#061317]/65 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center shrink-0">
+                <ScrollText className="w-4 h-4 text-emerald-300" />
               </span>
               <div className="min-w-0">
                 <h2
                   id="recent-matches-modal-title"
-                  className="text-sm sm:text-base font-black text-slate-50 truncate"
+                  className="text-sm sm:text-base font-extrabold text-slate-50 truncate"
                 >
                   최근 전적 (최대 10판)
                 </h2>
@@ -266,7 +268,7 @@ export function RecentMatchesModal({
                 disabled={isLoading || !canLoadRecentMatches}
                 onClick={() => void loadData()}
                 aria-label="새로고침"
-                className="w-8 h-8 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-300 flex items-center justify-center active:scale-95 disabled:opacity-40 touch-manipulation transition"
+                className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-emerald-200 flex items-center justify-center active:scale-95 disabled:opacity-40 touch-manipulation transition"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
               </button>
@@ -274,7 +276,7 @@ export function RecentMatchesModal({
                 type="button"
                 onClick={onClose}
                 aria-label="닫기"
-                className="w-8 h-8 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-300 flex items-center justify-center active:scale-95 touch-manipulation transition"
+                className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white flex items-center justify-center active:scale-95 touch-manipulation transition"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -282,38 +284,38 @@ export function RecentMatchesModal({
           </div>
 
           {/* Pinned Top Quota Summary HUD Bar */}
-          <div className="shrink-0 px-4 py-2.5 bg-gradient-to-r from-indigo-950/80 via-slate-900 to-cyan-950/60 border-b border-indigo-400/30 flex items-center justify-between gap-2 text-[11px]">
+          <div className="shrink-0 px-4 py-2.5 bg-[#061317]/45 border-b border-white/[0.08] flex items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-1.5 min-w-0">
-              <Sparkles className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span className="font-bold text-slate-200 truncate">
                 오늘 무료 분석:{' '}
-                <strong className="font-mono text-cyan-200">
+                <strong className="font-mono text-emerald-300">
                   {freeRemaining} / {freeLimit}
                 </strong>{' '}
                 <span className="text-[10px] font-medium text-slate-400">(매일 00:00 초기화)</span>
               </span>
             </div>
 
-            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-400/15 border border-amber-400/45 text-amber-200 font-extrabold shrink-0">
-              <Ticket className="w-3 h-3 text-amber-300 shrink-0" />
-              <span>보유 우승 티켓: {storedTickets}장</span>
+            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#D4B982]/14 border border-[#D4B982]/35 text-[#D4B982] font-bold shrink-0">
+              <Ticket className="w-3 h-3 shrink-0" />
+              <span>티켓 {storedTickets}장</span>
             </div>
           </div>
 
           {/* Inline Notification Toast */}
           {toastMsg && (
-            <div className="shrink-0 mx-4 mt-2.5 rounded-2xl bg-amber-950/85 border border-amber-400/60 px-3 py-2 flex items-start gap-2 text-[11px] font-bold text-amber-100">
-              <AlertCircle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+            <div className="shrink-0 mx-4 mt-2.5 rounded-xl bg-[#D4B982]/14 border border-[#D4B982]/35 px-3 py-2 flex items-start gap-2 text-[11px] font-bold text-[#f3e6c8]">
+              <AlertCircle className="w-4 h-4 text-[#D4B982] shrink-0 mt-0.5" />
               <span className="leading-snug">{toastMsg}</span>
             </div>
           )}
 
-          {/* Scrollable Matches List (with Mobile Safe-Zone bottom clearance) */}
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-2.5">
+          {/* Scrollable Matches List (Safe-Zone bottom clearance preserved) */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-3 pb-[var(--safe-bottom-netlify)] sm:pb-6 space-y-2">
             {!canLoadRecentMatches ? (
-              <div className="rounded-3xl bg-slate-950/75 border border-cyan-500/25 px-5 py-10 text-center space-y-3">
-                <div className="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center mx-auto">
-                  <ScrollText className="w-5 h-5 text-cyan-300" />
+              <div className="rounded-xl arena-inset px-5 py-10 text-center space-y-3">
+                <div className="w-11 h-11 rounded-xl bg-emerald-500/12 border border-emerald-400/30 flex items-center justify-center mx-auto">
+                  <ScrollText className="w-5 h-5 text-emerald-300" />
                 </div>
                 <p className="text-sm font-extrabold text-slate-100 leading-snug break-keep">
                   닉네임을 설정하고 한 판 플레이하면 최근 전적이 기록됩니다.
@@ -331,7 +333,7 @@ export function RecentMatchesModal({
                         onClose();
                         onOpenNicknameSetup();
                       }}
-                      className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs active:scale-95 touch-manipulation transition"
+                      className="inline-flex items-center justify-center px-4 py-2 rounded-xl arena-cta-emerald font-black text-xs touch-manipulation transition"
                     >
                       닉네임 설정하기
                     </button>
@@ -339,28 +341,28 @@ export function RecentMatchesModal({
                 )}
               </div>
             ) : isLoading && matches.length === 0 ? (
-              <div className="space-y-2.5 py-2">
+              <div className="space-y-2 py-2">
                 {[0, 1, 2, 3].map((i) => (
                   <div
                     key={i}
-                    className="h-[74px] rounded-2xl bg-slate-950/75 border border-slate-800 animate-pulse"
+                    className="h-[74px] rounded-xl bg-[#061317]/70 border border-white/[0.07] animate-pulse"
                   />
                 ))}
               </div>
             ) : loadError ? (
-              <div className="rounded-2xl bg-rose-950/50 border border-rose-500/45 p-4 text-center space-y-2.5">
+              <div className="rounded-xl bg-rose-950/55 border border-rose-500/35 p-4 text-center space-y-2.5">
                 <p className="text-xs font-semibold text-rose-200">{loadError}</p>
                 <button
                   type="button"
                   onClick={() => void loadData()}
-                  className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-100"
+                  className="px-3.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-xs font-bold text-slate-100"
                 >
                   다시 시도
                 </button>
               </div>
             ) : matches.length === 0 ? (
-              <div className="rounded-3xl bg-slate-950/75 border border-slate-800/90 px-4 py-10 text-center space-y-2">
-                <div className="w-11 h-11 rounded-2xl bg-slate-900 border border-slate-700 flex items-center justify-center mx-auto">
+              <div className="rounded-xl arena-inset px-4 py-10 text-center space-y-2">
+                <div className="w-11 h-11 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-center mx-auto">
                   <Eye className="w-5 h-5 text-slate-500" />
                 </div>
                 <p className="text-sm font-extrabold text-slate-200">
@@ -394,31 +396,31 @@ export function RecentMatchesModal({
                 return (
                   <div
                     key={m.room_id}
-                    className={`rounded-2xl border p-3 flex items-center justify-between gap-2.5 transition ${
+                    className={`rounded-xl border p-3 flex items-center justify-between gap-2.5 transition ${
                       m.is_unlocked
-                        ? 'bg-gradient-to-r from-slate-950/90 via-slate-900/90 to-cyan-950/35 border-cyan-500/35'
-                        : 'bg-slate-950/80 border-slate-800/90'
+                        ? 'bg-emerald-500/[0.08] border-emerald-400/30'
+                        : 'bg-[#061317]/65 border-white/[0.08]'
                     }`}
                   >
                     {/* Left Info: Mode, Rank, LP Delta, Hands, Relative Time */}
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
-                          className={`text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full border shrink-0 ${
+                          className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md border shrink-0 ${
                             m.match_type === 'ranked'
-                              ? 'bg-amber-400/15 border-amber-400/50 text-amber-200'
-                              : 'bg-slate-800 border-slate-700 text-slate-300'
+                              ? 'bg-[#D4B982]/14 border-[#D4B982]/35 text-[#D4B982]'
+                              : 'bg-white/[0.05] border-white/10 text-slate-300'
                           }`}
                         >
                           {m.match_type === 'ranked' ? '랭크전' : '친선전'}
                         </span>
 
                         <span
-                          className={`inline-flex items-center gap-0.5 text-xs font-black ${
-                            isFirst ? 'text-amber-300' : 'text-slate-100'
+                          className={`inline-flex items-center gap-0.5 text-xs font-extrabold ${
+                            isFirst ? 'text-[#D4B982]' : 'text-slate-100'
                           }`}
                         >
-                          {isFirst && <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                          {isFirst && <Crown className="w-3.5 h-3.5 text-[#D4B982] shrink-0" />}
                           <span>
                             {m.my_final_rank ? `${m.my_final_rank}위` : '-'}
                             {m.total_players > 0 ? ` / ${m.total_players}인` : ''}
@@ -427,12 +429,12 @@ export function RecentMatchesModal({
 
                         {m.match_type === 'ranked' && m.my_lp_delta !== null && (
                           <span
-                            className={`text-[10.5px] font-mono font-extrabold px-1.5 py-0.5 rounded-md border ${
+                            className={`text-[10.5px] font-mono font-bold px-1.5 py-0.5 rounded-md border ${
                               m.my_lp_delta > 0
-                                ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
+                                ? 'bg-emerald-500/14 border-emerald-400/35 text-emerald-300'
                                 : m.my_lp_delta < 0
-                                  ? 'bg-rose-500/15 border-rose-400/40 text-rose-300'
-                                  : 'bg-slate-800 border-slate-700 text-slate-300'
+                                  ? 'bg-rose-500/12 border-rose-400/30 text-rose-300'
+                                  : 'bg-white/[0.05] border-white/10 text-slate-300'
                             }`}
                           >
                             {m.my_lp_delta > 0 ? `+${m.my_lp_delta} LP` : `${m.my_lp_delta} LP`}
@@ -465,12 +467,12 @@ export function RecentMatchesModal({
                       onClick={() => void handleOpenMatchGodEye(m)}
                       className={`shrink-0 min-h-[42px] px-3 py-1.5 rounded-xl border text-center transition active:scale-[0.98] touch-manipulation flex flex-col items-center justify-center leading-tight ${
                         entry.statusKind === 'unlocked'
-                          ? 'bg-gradient-to-r from-emerald-500/20 to-cyan-500/25 hover:from-emerald-500/30 hover:to-cyan-500/35 border-cyan-400/65 text-cyan-100'
+                          ? 'bg-emerald-500/16 hover:bg-emerald-500/24 border-emerald-400/45 text-emerald-100'
                           : entry.statusKind === 'insufficient_hands'
-                            ? 'bg-slate-900/90 border-slate-800 text-slate-500 cursor-not-allowed'
+                            ? 'bg-white/[0.03] border-white/[0.07] text-slate-500 cursor-not-allowed'
                             : entry.statusKind === 'exhausted'
-                              ? 'bg-slate-900/90 border-slate-700 text-slate-400 hover:border-amber-400/40'
-                              : 'bg-gradient-to-r from-indigo-600 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 border-cyan-300/60 text-white shadow-md shadow-indigo-950/50'
+                              ? 'bg-white/[0.04] border-white/10 text-slate-400 hover:border-[#D4B982]/40'
+                              : 'arena-cta-emerald'
                       }`}
                     >
                       {isOpeningThis ? (
@@ -479,8 +481,8 @@ export function RecentMatchesModal({
                           <span>여는 중...</span>
                         </span>
                       ) : entry.statusKind === 'unlocked' ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-black text-emerald-200">
-                          <Volume2 className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                        <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-200">
+                          <Volume2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                           <span>다시 보기 (무료)</span>
                         </span>
                       ) : entry.statusKind === 'insufficient_hands' ? (
@@ -496,9 +498,9 @@ export function RecentMatchesModal({
                           <span
                             className={`text-[9.5px] font-bold mt-0.5 ${
                               entry.statusKind === 'daily_free'
-                                ? 'text-cyan-100'
+                                ? 'text-[#041510]/80'
                                 : entry.statusKind === 'ticket'
-                                  ? 'text-amber-200'
+                                  ? 'text-[#041510]/85'
                                   : 'text-slate-400'
                             }`}
                           >
@@ -519,7 +521,7 @@ export function RecentMatchesModal({
         </div>
       </div>
 
-      {/* Nested God Eye Report Overlay (keyed by roomId for strict per-match isolation) */}
+      {/* Nested God Eye Report Overlay */}
       <GodEyeReportModal
         key={activeReport?.roomId ?? 'closed'}
         isOpen={Boolean(activeReport)}

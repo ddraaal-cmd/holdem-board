@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {
   ArrowDown,
@@ -59,17 +60,21 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
   const { soundEnabled: isGlobalSoundEnabled } = useSoundEnabled();
   const [draft, setDraft] = useState('');
   const [viewport, setViewport] = useState<ViewportMetrics>(() => readViewportMetrics());
+  const [isInputFocused, setIsInputFocused] = useState(false);
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
   const [isQuickExpandedOnKeyboard, setIsQuickExpandedOnKeyboard] = useState(false);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const isComposingRef = useRef(false);
+  const isSubmittingRef = useRef(false);
   const isNearBottomRef = useRef(true);
   const prevMsgCountRef = useRef(0);
   const wasOpenRef = useRef(false);
+  const focusSyncTimersRef = useRef<number[]>([]);
 
-  // Track visualViewport for iOS Safari / KakaoTalk in-app virtual keyboard adaptation
+  // Track visualViewport for iOS Safari / Android Chrome / in-app WebView virtual keyboard adaptation
   useEffect(() => {
     if (!chat.isEnabled) return;
 
@@ -87,6 +92,10 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
       window.removeEventListener('resize', update);
       vv?.removeEventListener('resize', update);
       vv?.removeEventListener('scroll', update);
+      for (const timerId of focusSyncTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      focusSyncTimersRef.current = [];
     };
   }, [chat.isEnabled]);
 
@@ -120,9 +129,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
     wasOpenRef.current = chat.isOpen;
   }, [chat.isOpen, chat.messages.length, scrollToBottom]);
 
-  // Smart auto-scroll on new messages:
-  // - Always scroll if the newest message is mine
-  // - Otherwise only scroll if user is already near the bottom
+  // Smart auto-scroll on new messages
   useEffect(() => {
     if (!chat.isOpen) {
       prevMsgCountRef.current = chat.messages.length;
@@ -145,13 +152,18 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
     }
   }, [chat.isOpen, chat.messages, chat.mySenderId, scrollToBottom]);
 
-  // Keep bottom messages visible when mobile virtual keyboard shrinks the viewport
+  // Keep bottom messages & input visible when mobile virtual keyboard shrinks the viewport
   useEffect(() => {
-    if (chat.isOpen && !viewport.isDesktop && viewport.keyboardInset > 80 && isNearBottomRef.current) {
+    if (
+      chat.isOpen &&
+      !viewport.isDesktop &&
+      (viewport.keyboardInset > 80 || isInputFocused) &&
+      isNearBottomRef.current
+    ) {
       const raf = window.requestAnimationFrame(() => scrollToBottom('auto'));
       return () => window.cancelAnimationFrame(raf);
     }
-  }, [chat.isOpen, viewport.isDesktop, viewport.keyboardInset, viewport.height, scrollToBottom]);
+  }, [chat.isOpen, viewport.isDesktop, viewport.keyboardInset, viewport.height, isInputFocused, scrollToBottom]);
 
   // Reset compact keyboard quick-bar toggle when keyboard closes
   useEffect(() => {
@@ -174,14 +186,53 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
     }
   };
 
+  // Re-sync visualViewport metrics across mobile keyboard open animation (~60-240ms)
+  const handleInputFocus = () => {
+    setIsInputFocused(true);
+    if (viewport.isDesktop) return;
+    for (const timerId of focusSyncTimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    focusSyncTimersRef.current = [60, 220].map((delay) =>
+      window.setTimeout(() => {
+        setViewport(readViewportMetrics());
+        if (isNearBottomRef.current) {
+          scrollToBottom('auto');
+        }
+      }, delay),
+    );
+  };
+
+  const handleInputBlur = () => {
+    isComposingRef.current = false;
+    setIsInputFocused(false);
+    if (!viewport.isDesktop) {
+      window.setTimeout(() => setViewport(readViewportMetrics()), 80);
+    }
+  };
+
+  // Guard Korean/CJK IME composition Enter so composing syllables never duplicate-submit
+  const handleInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    if (isComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+      e.preventDefault();
+    }
+  };
+
   const handleFormSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (chat.isCooldownActive) return;
+    if (isComposingRef.current || isSubmittingRef.current || chat.isCooldownActive) return;
     const trimmed = draft.trim();
     if (!trimmed) return;
-    const sent = await chat.sendMessage(trimmed, 'text');
-    if (sent) {
-      setDraft('');
+
+    isSubmittingRef.current = true;
+    try {
+      const sent = await chat.sendMessage(trimmed, 'text');
+      if (sent) {
+        setDraft('');
+      }
+    } finally {
+      isSubmittingRef.current = false;
     }
   };
 
@@ -199,7 +250,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
 
   const mobileSheetHeightPx = isMobileKeyboardOpen
     ? Math.max(240, Math.min(Math.round(viewport.height * 0.92), viewport.height - 8))
-    : Math.max(340, Math.min(Math.round(viewport.height * 0.7), 560));
+    : Math.max(400, Math.min(Math.round(viewport.height * 0.76), 620));
 
   const mobileDrawerStyle = !viewport.isDesktop
     ? {
@@ -225,7 +276,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
         <div
           aria-hidden="true"
           onClick={chat.closeChat}
-          className="fixed inset-0 z-[44] bg-black/50 backdrop-blur-[1px] md:hidden"
+          className="fixed inset-0 z-[44] bg-[#020a0d]/60 backdrop-blur-[1px] md:hidden"
         />
       )}
 
@@ -237,7 +288,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
         aria-label="친선전 실시간 채팅"
         aria-hidden={!chat.isOpen}
         style={mobileDrawerStyle}
-        className={`fixed z-[45] inset-x-0 md:inset-x-auto md:top-3 md:bottom-16 md:right-3 md:w-[360px] md:max-w-[92vw] flex flex-col bg-[#081520]/98 backdrop-blur-xl border-t md:border border-emerald-600/45 rounded-t-3xl md:rounded-3xl md:overflow-hidden shadow-2xl shadow-black/85 transition-transform duration-200 ease-out ${
+        className={`fixed z-[45] inset-x-0 max-h-[calc(100dvh-12px)] md:max-h-none md:inset-x-auto md:top-3 md:bottom-16 md:right-3 md:w-[360px] md:max-w-[92vw] flex flex-col bg-[#081b21]/96 backdrop-blur-xl border-t md:border border-white/12 rounded-t-2xl md:rounded-2xl md:overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.82)] transition-transform duration-200 ease-out ${
           chat.isOpen
             ? 'translate-y-0 md:translate-x-0 pointer-events-auto'
             : 'translate-y-full md:translate-y-0 md:translate-x-[calc(100%+1.5rem)] pointer-events-none'
@@ -245,13 +296,13 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
       >
         {/* Mobile Sheet Grabber */}
         <div className="md:hidden shrink-0 pt-2 pb-0.5 flex justify-center">
-          <span className="w-10 h-1 rounded-full bg-slate-700/90" />
+          <span className="w-10 h-1 rounded-full bg-white/18" />
         </div>
 
         {/* Drawer Header */}
-        <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-2.5 border-b border-emerald-900/60">
+        <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10 bg-[#061317]/65">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="w-7 h-7 rounded-xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center shrink-0">
+            <span className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-400/32 flex items-center justify-center shrink-0">
               <MessageCircle className="w-3.5 h-3.5 text-emerald-300" />
             </span>
             <div className="min-w-0">
@@ -262,11 +313,11 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
                 <span
                   title={chat.isConnected ? '실시간 연결됨' : '연결 중...'}
                   className={`inline-block w-2 h-2 rounded-full shrink-0 ${
-                    chat.isConnected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+                    chat.isConnected ? 'bg-emerald-400' : 'bg-[#D4B982] animate-pulse'
                   }`}
                 />
                 {humanCount > 0 && (
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-slate-300 shrink-0">
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-white/[0.05] border border-white/10 text-slate-300 shrink-0">
                     {humanCount}명
                   </span>
                 )}
@@ -282,10 +333,10 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
               title={chatSoundTitle}
               aria-label={chatSoundTitle}
               aria-pressed={!chat.isChatSoundMuted}
-              className={`h-8 px-2 rounded-xl border text-[10.5px] font-bold inline-flex items-center gap-1 active:scale-95 touch-manipulation transition ${
+              className={`h-8 px-2 rounded-lg border text-[10.5px] font-bold inline-flex items-center gap-1 active:scale-95 touch-manipulation transition ${
                 isEffectiveChatSoundOn
-                  ? 'bg-emerald-950/80 border-emerald-500/45 text-emerald-200 hover:border-emerald-400'
-                  : 'bg-slate-900/90 border-slate-700/80 text-slate-400 hover:text-slate-200'
+                  ? 'bg-emerald-500/14 border-emerald-400/35 text-emerald-200 hover:border-emerald-400/55'
+                  : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-slate-200'
               }`}
             >
               {isEffectiveChatSoundOn ? (
@@ -300,7 +351,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
               type="button"
               onClick={chat.closeChat}
               aria-label="채팅 닫기"
-              className="w-8 h-8 rounded-xl bg-slate-900/90 border border-slate-700/80 text-slate-300 hover:text-white hover:border-slate-500 flex items-center justify-center active:scale-95 touch-manipulation transition"
+              className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white flex items-center justify-center active:scale-95 touch-manipulation transition"
             >
               <X className="w-4 h-4" />
             </button>
@@ -316,12 +367,10 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
           >
             {chat.messages.length === 0 ? (
               <div className="h-full min-h-[120px] flex flex-col items-center justify-center text-center px-4 gap-1.5">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-950/70 border border-emerald-700/40 flex items-center justify-center">
-                  <Sparkles className="w-5 h-5 text-emerald-300/80" />
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/12 border border-emerald-400/30 flex items-center justify-center">
+                  <Sparkles className="w-5 h-5 text-emerald-300/85" />
                 </div>
-                <p className="text-xs font-bold text-slate-300">
-                  아직 대화가 없습니다
-                </p>
+                <p className="text-xs font-bold text-slate-200">아직 대화가 없습니다</p>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
                   아래 원터치 퀵챗이나 이모지로 가볍게 말을 걸어 보세요.
                   <br />
@@ -333,7 +382,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
                 if (msg.type === 'system') {
                   return (
                     <div key={msg.id} className="flex justify-center">
-                      <span className="px-2.5 py-1 rounded-full bg-slate-900/90 border border-slate-800 text-[10.5px] font-medium text-slate-400 text-center">
+                      <span className="px-2.5 py-1 rounded-md bg-white/[0.04] border border-white/[0.08] text-[10.5px] font-medium text-slate-400 text-center">
                         {msg.content}
                       </span>
                     </div>
@@ -364,18 +413,18 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
                       }`}
                     >
                       <div
-                        className={`rounded-2xl border break-words ${
+                        className={`rounded-xl border break-words ${
                           isEmoji
                             ? isMine
-                              ? 'px-3 py-1.5 bg-emerald-950/80 border-amber-400/50 text-2xl leading-none'
-                              : 'px-3 py-1.5 bg-slate-900/90 border-slate-700/80 text-2xl leading-none'
+                              ? 'px-3 py-1.5 bg-emerald-500/14 border-emerald-400/35 text-2xl leading-none'
+                              : 'px-3 py-1.5 bg-[#0c2329] border-white/10 text-2xl leading-none'
                             : isMine
                               ? isQuick
-                                ? 'px-3 py-2 bg-gradient-to-br from-emerald-800/90 to-emerald-950/95 border-amber-400/60 text-amber-50 text-xs font-bold leading-snug rounded-br-md'
-                                : 'px-3 py-2 bg-emerald-700/90 border-emerald-500/60 text-white text-xs font-medium leading-snug rounded-br-md'
+                                ? 'px-3 py-2 bg-emerald-500/20 border-[#D4B982]/45 text-[#f3e5c5] text-xs font-bold leading-snug rounded-br-sm'
+                                : 'px-3 py-2 bg-[#10785a] border-emerald-400/45 text-white text-xs font-medium leading-snug rounded-br-sm'
                               : isQuick
-                                ? 'px-3 py-2 bg-slate-800/95 border-amber-400/50 text-amber-100 text-xs font-bold leading-snug rounded-bl-md'
-                                : 'px-3 py-2 bg-slate-900/95 border-slate-700/80 text-slate-100 text-xs font-medium leading-snug rounded-bl-md'
+                                ? 'px-3 py-2 bg-[#0e262c] border-[#D4B982]/40 text-[#f3e5c5] text-xs font-bold leading-snug rounded-bl-sm'
+                                : 'px-3 py-2 bg-[#0c2228] border-white/10 text-slate-100 text-xs font-medium leading-snug rounded-bl-sm'
                         }`}
                       >
                         {msg.content}
@@ -398,7 +447,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
             <button
               type="button"
               onClick={() => scrollToBottom('smooth')}
-              className="absolute bottom-2 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-emerald-600/95 hover:bg-emerald-500 text-white text-[11px] font-extrabold shadow-lg shadow-black/60 active:scale-95 touch-manipulation transition"
+              className="absolute bottom-2 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg arena-cta-emerald text-[11px] font-black active:scale-95 touch-manipulation transition"
             >
               <span>새 메시지</span>
               <ArrowDown className="w-3 h-3" />
@@ -407,10 +456,10 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
         </div>
 
         {/* One-Touch Quick Chat & Emoji Bar */}
-        <div className="shrink-0 border-t border-emerald-900/50 bg-[#07111a]/90 px-3 pt-2 pb-1.5 space-y-1.5">
+        <div className="shrink-0 border-t border-white/[0.08] bg-[#06151a]/92 px-3 pt-2 pb-1.5 space-y-1.5">
           {showFullQuickBar ? (
             <>
-              {/* 6 Hold'em Quick Ment Pills */}
+              {/* 6 Hold'em Quick Ment Buttons */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                 {FRIENDLY_CHAT_QUICK_MESSAGES.map((phrase) => (
                   <button
@@ -418,7 +467,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
                     type="button"
                     disabled={chat.isCooldownActive}
                     onClick={() => handleQuickSend(phrase, 'quick')}
-                    className="shrink-0 h-7 px-2.5 rounded-full bg-slate-900/95 hover:bg-emerald-950/80 border border-slate-700/80 hover:border-amber-400/60 text-[11px] font-bold text-slate-100 active:scale-95 disabled:opacity-45 touch-manipulation transition whitespace-nowrap"
+                    className="shrink-0 h-7 px-2.5 rounded-lg bg-white/[0.04] hover:bg-emerald-500/14 border border-white/10 hover:border-emerald-400/40 text-[11px] font-bold text-slate-100 active:scale-95 disabled:opacity-45 touch-manipulation transition whitespace-nowrap"
                   >
                     {phrase}
                   </button>
@@ -434,7 +483,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
                     disabled={chat.isCooldownActive}
                     aria-label={`이모지 ${emoji} 보내기`}
                     onClick={() => handleQuickSend(emoji, 'emoji')}
-                    className="h-8 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-emerald-500/50 text-base leading-none flex items-center justify-center active:scale-90 disabled:opacity-45 touch-manipulation transition"
+                    className="h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] hover:border-emerald-400/35 text-base leading-none flex items-center justify-center active:scale-90 disabled:opacity-45 touch-manipulation transition"
                   >
                     {emoji}
                   </button>
@@ -446,7 +495,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
               <button
                 type="button"
                 onClick={() => setIsQuickExpandedOnKeyboard(true)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900 border border-slate-700/80 text-[10.5px] font-bold text-emerald-300 active:scale-95 touch-manipulation"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.05] border border-white/12 text-[10.5px] font-bold text-emerald-300 active:scale-95 touch-manipulation"
               >
                 <Sparkles className="w-3 h-3" />
                 <span>퀵챗 · 이모지 열기</span>
@@ -459,7 +508,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
                     disabled={chat.isCooldownActive}
                     aria-label={`이모지 ${emoji} 보내기`}
                     onClick={() => handleQuickSend(emoji, 'emoji')}
-                    className="w-7 h-7 rounded-lg bg-slate-900 border border-slate-800 text-sm flex items-center justify-center active:scale-90 disabled:opacity-45 touch-manipulation"
+                    className="w-7 h-7 rounded-lg bg-white/[0.04] border border-white/[0.08] text-sm flex items-center justify-center active:scale-90 disabled:opacity-45 touch-manipulation"
                   >
                     {emoji}
                   </button>
@@ -469,13 +518,13 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
           )}
         </div>
 
-        {/* Message Input Bar (Safe-Area & Virtual Keyboard Aware, 16px mobile font avoids iOS Safari zoom) */}
+        {/* Message Input Bar (Mobile Netlify Safe-Zone >= 76px, Virtual Keyboard, Form Submit & Korean IME Guard) */}
         <form
           onSubmit={(e) => void handleFormSubmit(e)}
-          className={`shrink-0 px-3 pt-1.5 bg-[#07111a] border-t border-slate-800/80 ${
+          className={`shrink-0 px-3 pt-2 bg-[#061317] border-t border-white/10 ${
             isMobileKeyboardOpen
-              ? 'pb-2.5'
-              : 'pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:pb-3.5'
+              ? 'pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:pb-3.5'
+              : 'pb-[var(--safe-bottom-netlify)] md:pb-3.5'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -483,6 +532,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
               <input
                 ref={inputRef}
                 type="text"
+                enterKeyHint="send"
                 value={draft}
                 maxLength={MAX_CHAT_MESSAGE_LENGTH}
                 autoComplete="off"
@@ -490,8 +540,18 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
                 spellCheck={false}
                 placeholder="친선전 메시지 입력..."
                 aria-label="친선전 채팅 메시지 입력"
+                onFocus={handleInputFocus}
+                onBlur={handleInputBlur}
+                onCompositionStart={() => {
+                  isComposingRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  isComposingRef.current = false;
+                  setDraft(e.currentTarget.value);
+                }}
+                onKeyDown={handleInputKeyDown}
                 onChange={(e) => setDraft(e.target.value)}
-                className="w-full h-10 rounded-2xl bg-slate-900/95 border border-slate-700/85 pl-3.5 pr-12 text-[16px] md:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/20"
+                className="w-full h-10 rounded-xl arena-inset border-white/12 pl-3.5 pr-12 text-[16px] md:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400/60 focus:ring-2 focus:ring-emerald-400/20"
               />
               {charCount >= 90 && (
                 <span
@@ -508,7 +568,7 @@ export function FriendlyChatOverlay({ chat, humanCount }: FriendlyChatOverlayPro
               type="submit"
               disabled={!canSendText}
               aria-label="메시지 전송"
-              className="w-10 h-10 rounded-2xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white flex items-center justify-center shadow-md shadow-emerald-950/60 active:scale-95 disabled:opacity-35 disabled:pointer-events-none touch-manipulation transition shrink-0"
+              className="w-10 h-10 rounded-xl arena-cta-emerald flex items-center justify-center disabled:opacity-35 disabled:pointer-events-none touch-manipulation transition shrink-0"
             >
               <Send className="w-4 h-4" />
             </button>

@@ -940,31 +940,31 @@ export function GodEyeReportModal({
 
   return (
     <div
-      className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-md p-0 sm:p-4"
+      className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-[#020a0d]/84 backdrop-blur-md p-0 sm:p-4"
       onClick={handleClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="god-eye-report-title"
     >
       <div
-        className="w-full sm:max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-gradient-to-b from-slate-900 via-[#0c1626] to-slate-950 border-t sm:border border-indigo-400/50 shadow-2xl shadow-indigo-950/70 overflow-hidden"
+        className="w-full sm:max-w-lg max-h-[92dvh] flex flex-col rounded-t-2xl sm:rounded-2xl arena-elevated shadow-[0_24px_64px_rgba(0,0,0,0.78)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Pinned Top Header with Global Voice Toggle */}
-        <div className="shrink-0 px-4 pt-3.5 pb-3 border-b border-slate-800/90 bg-slate-950/60 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500/35 to-cyan-500/25 border border-indigo-400/60 flex items-center justify-center shrink-0">
-              <Eye className="w-4 h-4 text-cyan-200" />
+        <div className="shrink-0 px-4 pt-3.5 pb-3 border-b border-white/10 bg-[#061317]/65 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-[#D4B982]/14 border border-[#D4B982]/35 flex items-center justify-center shrink-0">
+              <Eye className="w-4 h-4 text-[#D4B982]" />
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <h2
                   id="god-eye-report-title"
-                  className="text-sm sm:text-base font-black text-slate-50 truncate"
+                  className="text-sm sm:text-base font-extrabold text-slate-50 truncate"
                 >
                   AI 신의 시선 리포트
                 </h2>
-                <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/45 text-indigo-200 shrink-0">
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/14 border border-emerald-400/32 text-emerald-200 shrink-0">
                   {matchLabel}
                 </span>
               </div>
@@ -983,15 +983,15 @@ export function GodEyeReportModal({
               onClick={handleToggleVoiceEnabled}
               aria-pressed={voiceEnabled}
               aria-label={voiceEnabled ? '성우 음성 음소거' : '성우 음성 켜기'}
-              className={`h-8 px-2.5 rounded-xl border text-[10.5px] font-extrabold inline-flex items-center gap-1 active:scale-95 touch-manipulation transition ${
+              className={`h-8 px-2.5 rounded-lg border text-[10.5px] font-extrabold inline-flex items-center gap-1 active:scale-95 touch-manipulation transition ${
                 voiceEnabled
-                  ? 'bg-cyan-500/15 border-cyan-400/55 text-cyan-200 hover:bg-cyan-500/25'
-                  : 'bg-slate-800/90 border-slate-700 text-slate-400 hover:text-slate-200'
+                  ? 'bg-emerald-500/16 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/24'
+                  : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-slate-200'
               }`}
             >
               {voiceEnabled ? (
                 <>
-                  <Volume2 className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  <Volume2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                   <span>성우 ON</span>
                 </>
               ) : (
@@ -1006,7 +1006,7 @@ export function GodEyeReportModal({
               type="button"
               onClick={handleClose}
               aria-label="리포트 닫기"
-              className="w-8 h-8 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-300 flex items-center justify-center active:scale-95 touch-manipulation transition shrink-0"
+              className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white flex items-center justify-center active:scale-95 touch-manipulation transition shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1014,11 +1014,11 @@ export function GodEyeReportModal({
         </div>
 
         {/* Scrollable Content Body (with Mobile Safe-Zone bottom clearance) */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-3.5">
-          {/* Match Summary Card (Instant & Stable from facts_json — zero flicker, zero fallback banners) */}
-          <section className="rounded-2xl bg-gradient-to-br from-indigo-950/65 via-slate-900 to-slate-950 border border-indigo-400/40 p-3.5 space-y-2.5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-3 pb-[var(--safe-bottom-netlify)] sm:pb-6 space-y-3.5">
+          {/* Match Summary Card (Instant & Stable from facts_json) */}
+          <section className="rounded-xl arena-inset p-3.5 space-y-2.5">
             <div className="space-y-1.5">
-              <h3 className="text-base sm:text-lg font-black text-amber-300 leading-snug">
+              <h3 className="text-base sm:text-lg font-black text-[#f3e5c5] leading-snug">
                 {matchFlashSummary.headline}
               </h3>
               <p className="text-xs sm:text-[13px] text-slate-200 leading-relaxed">
@@ -1026,7 +1026,7 @@ export function GodEyeReportModal({
               </p>
             </div>
 
-            {/* Standings List: My-Row Highlight + Mode-Specific `+-Score` (`tabular-nums`, ZERO AI/bot labels) */}
+            {/* Standings List: My-Row Highlight + Mode-Specific `+-Score` */}
             {orderedSummaryPlayers.length > 0 && (
               <div className="space-y-1.5 pt-2.5 border-t border-white/10">
                 {orderedSummaryPlayers.map((p) => {
@@ -1042,32 +1042,32 @@ export function GodEyeReportModal({
                       key={`summary-seat-${p.seat}`}
                       className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border transition ${
                         isMe
-                          ? 'bg-cyan-500/12 border-cyan-400/55 ring-1 ring-cyan-400/20'
+                          ? 'bg-emerald-500/14 border-emerald-400/45'
                           : isFirst
-                            ? 'bg-amber-400/10 border-amber-400/40'
-                            : 'bg-slate-900/80 border-slate-800/90'
+                            ? 'bg-[#D4B982]/[0.09] border-[#D4B982]/35'
+                            : 'bg-[#081a20]/80 border-white/[0.07]'
                       }`}
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <span
-                          className={`inline-flex items-center justify-center gap-0.5 min-w-[2.45rem] px-1.5 py-0.5 rounded-lg text-[10.5px] font-black tabular-nums shrink-0 ${
+                          className={`inline-flex items-center justify-center gap-0.5 min-w-[2.45rem] px-1.5 py-0.5 rounded-md text-[10.5px] font-black tabular-nums shrink-0 ${
                             isFirst
-                              ? 'bg-amber-400/20 text-amber-200 border border-amber-400/45'
+                              ? 'bg-[#D4B982] text-[#061317]'
                               : isMe
-                                ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-300/45'
-                                : 'bg-slate-800/90 text-slate-300 border border-slate-700/80'
+                                ? 'bg-emerald-500/20 text-emerald-100 border border-emerald-400/40'
+                                : 'bg-white/[0.06] text-slate-300 border border-white/10'
                           }`}
                         >
-                          {isFirst && <Crown className="w-3 h-3 text-amber-300 shrink-0" />}
+                          {isFirst && <Crown className="w-3 h-3 shrink-0" />}
                           <span>{p.final_rank ? `${p.final_rank}위` : '-'}</span>
                         </span>
 
                         <span
                           className={`text-xs font-bold truncate ${
                             isMe
-                              ? 'text-cyan-100'
+                              ? 'text-emerald-100'
                               : isFirst
-                                ? 'text-amber-100'
+                                ? 'text-[#f3e5c5]'
                                 : 'text-slate-200'
                           }`}
                         >
@@ -1075,7 +1075,7 @@ export function GodEyeReportModal({
                         </span>
 
                         {isMe && (
-                          <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded-full bg-cyan-400/20 border border-cyan-300/60 text-cyan-200 leading-none shrink-0">
+                          <span className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 leading-none shrink-0">
                             나
                           </span>
                         )}
@@ -1083,12 +1083,12 @@ export function GodEyeReportModal({
 
                       {scoreDelta && (
                         <span
-                          className={`inline-flex items-center justify-end min-w-[4.25rem] px-2 py-0.5 rounded-lg border font-mono text-[11px] font-extrabold tabular-nums whitespace-nowrap shrink-0 ${
+                          className={`inline-flex items-center justify-end min-w-[4.25rem] px-2 py-0.5 rounded-md border font-mono text-[11px] font-extrabold tabular-nums whitespace-nowrap shrink-0 ${
                             scoreDelta.tone === 'positive'
-                              ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
+                              ? 'bg-emerald-500/14 border-emerald-400/35 text-emerald-300'
                               : scoreDelta.tone === 'negative'
-                                ? 'bg-rose-500/12 border-rose-400/40 text-rose-300'
-                                : 'bg-slate-800/90 border-slate-700 text-slate-300'
+                                ? 'bg-rose-500/12 border-rose-400/30 text-rose-300'
+                                : 'bg-white/[0.05] border-white/10 text-slate-300'
                           }`}
                         >
                           {scoreDelta.label}
@@ -1101,9 +1101,9 @@ export function GodEyeReportModal({
             )}
           </section>
 
-          {/* Highlight Navigation Tabs (기본 3개 + 초특급 보너스 1개) */}
+          {/* Highlight Navigation Tabs */}
           {highlights.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
               {highlights.map((h, idx) => {
                 const isSelected = idx === safeActiveIdx;
                 const cat = getGodEyeCategoryMeta(h.category_code);
@@ -1114,42 +1114,46 @@ export function GodEyeReportModal({
                     key={h.highlight_id}
                     type="button"
                     onClick={() => handleSelectTab(idx)}
-                    className={`relative shrink-0 px-3 py-2 rounded-2xl border text-left transition active:scale-[0.98] touch-manipulation ${
+                    className={`relative shrink-0 px-3 py-2 rounded-xl border text-left transition active:scale-[0.98] touch-manipulation ${
                       isSelected
                         ? isBonus
-                          ? 'bg-gradient-to-br from-orange-950/85 via-amber-950/70 to-slate-900 border-orange-400/80 shadow-md shadow-orange-950/60'
-                          : 'bg-gradient-to-br from-indigo-900/80 to-slate-900 border-cyan-400/75 shadow-md shadow-cyan-950/50'
+                          ? 'bg-[#D4B982]/16 border-[#D4B982]/55'
+                          : 'bg-emerald-500/16 border-emerald-400/50'
                         : isBonus
-                          ? 'bg-slate-900/85 border-orange-500/40 hover:border-orange-400/70'
-                          : 'bg-slate-900/75 border-slate-800 hover:border-slate-700'
+                          ? 'bg-[#081a20]/85 border-[#D4B982]/25 hover:border-[#D4B982]/45'
+                          : 'bg-[#081a20]/80 border-white/10 hover:border-white/20'
                     }`}
                   >
                     <div className="flex items-center gap-1.5">
                       <span
-                        className={`text-[11px] font-black ${
+                        className={`text-[11px] font-extrabold ${
                           isSelected
                             ? isBonus
-                              ? 'text-orange-200'
-                              : 'text-cyan-200'
-                            : 'text-slate-300'
+                              ? 'text-[#f3e5c5]'
+                              : 'text-emerald-200'
+                            : 'text-slate-200'
                         }`}
                       >
                         명장면 {idx + 1}
                       </span>
                       <span className="text-[10px] font-mono text-slate-400">#{h.hand_no}</span>
                       {isBonus && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full bg-orange-500/25 border border-orange-400/65 text-[9.5px] font-black text-orange-200">
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-md bg-[#D4B982]/18 border border-[#D4B982]/40 text-[9.5px] font-extrabold text-[#D4B982]">
                           🔥 보너스
                         </span>
                       )}
                       {unpeeled > 0 && (
                         <span
                           title="아직 쪼이지 않은 숨겨진 패 있음"
-                          className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"
+                          className="w-2 h-2 rounded-full bg-[#D4B982] animate-pulse"
                         />
                       )}
                     </div>
-                    <div className={`text-[10px] font-extrabold mt-0.5 ${cat.accentTextClass}`}>
+                    <div
+                      className={`text-[10px] font-bold mt-0.5 ${
+                        isBonus ? 'text-[#D4B982]' : 'text-emerald-300/90'
+                      }`}
+                    >
                       {cat.label}
                     </div>
                   </button>
@@ -1161,18 +1165,16 @@ export function GodEyeReportModal({
           {/* Active Highlight Content */}
           {activeHighlight && activeCatMeta && (
             <section className="space-y-3">
-              {/* Highlight Title & Spoiler-Free Teaser Banner */}
-              <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-3.5 space-y-2">
+              {/* Highlight Title & Fact Board */}
+              <div className="rounded-xl arena-inset p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span
-                      className={`px-2 py-0.5 rounded-full border text-[10.5px] font-extrabold ${activeCatMeta.pillClass}`}
-                    >
+                    <span className="px-2 py-0.5 rounded-md border bg-emerald-500/14 border-emerald-400/35 text-emerald-200 text-[10.5px] font-extrabold">
                       {activeCatMeta.label}
                     </span>
                     {activeHighlight.is_bonus && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-orange-500/25 to-amber-500/25 border border-orange-400/65 text-[10px] font-black text-orange-200">
-                        <Flame className="w-3 h-3 text-orange-300 shrink-0" />
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#D4B982]/16 border border-[#D4B982]/40 text-[10px] font-extrabold text-[#f3e5c5]">
+                        <Flame className="w-3 h-3 text-[#D4B982] shrink-0" />
                         <span>초특급 보너스</span>
                       </span>
                     )}
@@ -1180,20 +1182,20 @@ export function GodEyeReportModal({
                       Hand #{activeHighlight.hand_no}
                     </span>
                   </div>
-                  <span className="px-2 py-0.5 rounded-lg bg-amber-400/15 border border-amber-400/40 text-[11px] font-mono font-extrabold text-amber-200">
+                  <span className="px-2 py-0.5 rounded-md bg-[#D4B982]/14 border border-[#D4B982]/35 text-[11px] font-mono font-extrabold text-[#D4B982]">
                     {activeHighlight.pot_size.toLocaleString()}칩 · {activeHighlight.pot_in_bb} BB
                   </span>
                 </div>
 
                 {activeSnipeSeats.length > 0 && (
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-cyan-950/80 border border-cyan-300/60 text-[11px] font-black text-cyan-200">
-                    <Snowflake className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/14 border border-emerald-400/35 text-[11px] font-extrabold text-emerald-200">
+                    <Snowflake className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                     <span>❄️ 얼음심장 저격 성공!</span>
                   </div>
                 )}
 
                 {/* Fact Board: Community Cards + Key Actions Timeline */}
-                <div className="pt-2 border-t border-slate-800/80 space-y-2.5">
+                <div className="pt-2.5 border-t border-white/10 space-y-2.5">
                   <div>
                     <div className="text-[10px] font-bold text-slate-400 mb-1.5">
                       공용 보드 카드
@@ -1210,7 +1212,7 @@ export function GodEyeReportModal({
                         ))}
                       </div>
                     ) : (
-                      <div className="text-[11px] font-semibold text-slate-400 bg-slate-950/70 border border-slate-800 rounded-xl px-2.5 py-1.5">
+                      <div className="text-[11px] font-semibold text-slate-400 bg-[#051216] border border-white/[0.07] rounded-lg px-2.5 py-1.5">
                         플랍 진입 전(프리플랍)에서 승부가 갈린 핸드입니다.
                       </div>
                     )}
@@ -1225,14 +1227,14 @@ export function GodEyeReportModal({
                         {activeKeyActions.map((ka, idx) => (
                           <span
                             key={`ka-${activeHighlight.highlight_id}-${idx}`}
-                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[10.5px] font-bold ${
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-bold ${
                               ka.is_all_in || ka.action === 'all_in'
-                                ? 'bg-rose-500/15 border-rose-400/50 text-rose-200'
+                                ? 'bg-[#D4B982]/16 border-[#D4B982]/45 text-[#f3e5c5]'
                                 : ka.action === 'bet' || ka.action === 'raise'
-                                  ? 'bg-amber-500/15 border-amber-400/45 text-amber-200'
+                                  ? 'bg-emerald-500/14 border-emerald-400/35 text-emerald-200'
                                   : ka.action === 'fold'
-                                    ? 'bg-slate-900 border-slate-800 text-slate-400'
-                                    : 'bg-slate-900/90 border-slate-700 text-slate-200'
+                                    ? 'bg-white/[0.03] border-white/[0.07] text-slate-400'
+                                    : 'bg-white/[0.05] border-white/12 text-slate-200'
                             }`}
                           >
                             <span className="text-[9.5px] text-slate-400">
@@ -1252,8 +1254,8 @@ export function GodEyeReportModal({
               {activePeelTargets.length > 0 && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 px-0.5">
-                    <span className="text-xs font-extrabold text-cyan-200 flex items-center gap-1.5">
-                      <Eye className="w-3.5 h-3.5 text-cyan-300" />
+                    <span className="text-xs font-extrabold text-emerald-200 flex items-center gap-1.5">
+                      <Eye className="w-3.5 h-3.5 text-emerald-300" />
                       <span>
                         {activeUnpeeledCount > 0
                           ? `숨겨진 홀카드 쪼이기 (${activeUnpeeledCount}명 미공개)`
@@ -1265,7 +1267,7 @@ export function GodEyeReportModal({
                       <button
                         type="button"
                         onClick={handleRevealAllActive}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/50 text-[10.5px] font-extrabold text-amber-200 active:scale-95 touch-manipulation transition"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#D4B982]/14 hover:bg-[#D4B982]/22 border border-[#D4B982]/40 text-[10.5px] font-extrabold text-[#f3e5c5] active:scale-95 touch-manipulation transition"
                       >
                         <Unlock className="w-3 h-3" />
                         <span>모든 숨겨진 패 한 번에 공개</span>
@@ -1304,12 +1306,12 @@ export function GodEyeReportModal({
                 </div>
               )}
 
-              {/* Bottom Section: AI God's Eye Deep Commentary & TTS (loading -> ready; silently hidden on final failure/timeout) */}
+              {/* Bottom Section: AI God's Eye Deep Commentary & TTS */}
               {deepReportViewState !== 'hidden' && (
-                <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950/35 to-slate-950 border border-indigo-400/40 p-3.5 space-y-2.5">
+                <div className="rounded-xl arena-inset border-emerald-400/25 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-black text-indigo-200 flex items-center gap-1.5">
+                      <span className="text-xs font-extrabold text-emerald-200 flex items-center gap-1.5">
                         <span>🎙️ AI 신의 시선</span>
                       </span>
 
@@ -1317,35 +1319,35 @@ export function GodEyeReportModal({
                       {isThisSpeaking && (
                         <span
                           aria-label="심판 음성 재생 중"
-                          className="inline-flex items-end gap-[2.5px] h-3.5 px-1.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/50"
+                          className="inline-flex items-end gap-[2.5px] h-3.5 px-1.5 py-0.5 rounded-md bg-emerald-500/16 border border-emerald-400/35"
                         >
                           <span
-                            className="w-[2.5px] h-2.5 rounded-full bg-cyan-300 god-eye-wave-bar"
+                            className="w-[2.5px] h-2.5 rounded-full bg-emerald-300 god-eye-wave-bar"
                             style={{ animationDelay: '0ms' }}
                           />
                           <span
-                            className="w-[2.5px] h-3 rounded-full bg-amber-300 god-eye-wave-bar"
+                            className="w-[2.5px] h-3 rounded-full bg-[#D4B982] god-eye-wave-bar"
                             style={{ animationDelay: '160ms' }}
                           />
                           <span
-                            className="w-[2.5px] h-2 rounded-full bg-cyan-300 god-eye-wave-bar"
+                            className="w-[2.5px] h-2 rounded-full bg-emerald-300 god-eye-wave-bar"
                             style={{ animationDelay: '320ms' }}
                           />
                           <span
-                            className="w-[2.5px] h-2.5 rounded-full bg-emerald-300 god-eye-wave-bar"
+                            className="w-[2.5px] h-2.5 rounded-full bg-emerald-400 god-eye-wave-bar"
                             style={{ animationDelay: '480ms' }}
                           />
                         </span>
                       )}
                     </div>
 
-                    {/* Right side: Voice Controls & MVP Reaction (only when deep report is ready) */}
+                    {/* Right side: Voice Controls & MVP Reaction */}
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {isDeepReportReady && !isCommentaryLocked && activeHighlightId && (
                         <>
                           {voiceEnabled && isAudioStillPreparing && !activeReadyAudioSrc && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/45 text-[10px] font-extrabold text-cyan-200 animate-pulse">
-                              <Mic className="w-3 h-3 text-cyan-300 shrink-0" />
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/14 border border-emerald-400/35 text-[10px] font-bold text-emerald-200 animate-pulse">
+                              <Mic className="w-3 h-3 text-emerald-300 shrink-0" />
                               <span>🎙️ 심판 음성 준비 중...</span>
                             </span>
                           )}
@@ -1354,7 +1356,7 @@ export function GodEyeReportModal({
                             <button
                               type="button"
                               onClick={handlePauseAudio}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/95 hover:bg-slate-700 border border-cyan-400/50 text-[10px] font-extrabold text-cyan-200 active:scale-95 touch-manipulation transition"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-emerald-400/40 text-[10px] font-extrabold text-emerald-200 active:scale-95 touch-manipulation transition"
                             >
                               <Pause className="w-3 h-3" />
                               <span>일시정지</span>
@@ -1365,7 +1367,7 @@ export function GodEyeReportModal({
                             <button
                               type="button"
                               onClick={() => void handleResumeAudio()}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-[10px] font-extrabold text-cyan-100 active:scale-95 touch-manipulation transition"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/45 text-[10px] font-extrabold text-emerald-100 active:scale-95 touch-manipulation transition"
                             >
                               <Play className="w-3 h-3" />
                               <span>이어 듣기</span>
@@ -1378,9 +1380,9 @@ export function GodEyeReportModal({
                               onClick={() =>
                                 handleReplayActiveHighlight(activeAudioCacheKey, activeSignedUrl)
                               }
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-[10px] font-extrabold text-slate-200 active:scale-95 touch-manipulation transition"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-[10px] font-bold text-slate-200 active:scale-95 touch-manipulation transition"
                             >
-                              <RotateCcw className="w-3 h-3 text-amber-300" />
+                              <RotateCcw className="w-3 h-3 text-[#D4B982]" />
                               <span>다시 듣기</span>
                             </button>
                           )}
@@ -1388,7 +1390,7 @@ export function GodEyeReportModal({
                       )}
 
                       {isDeepReportReady && !isCommentaryLocked && activeAiHighlight && (
-                        <span className="animate-lp-pop inline-flex items-center px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400/25 to-fuchsia-500/25 border border-amber-400/60 text-[10.5px] font-black text-amber-200">
+                        <span className="animate-lp-pop inline-flex items-center px-2 py-0.5 rounded-md bg-[#D4B982]/16 border border-[#D4B982]/40 text-[10.5px] font-extrabold text-[#f3e5c5]">
                           {formatGodEyeDisplayText(activeAiHighlight.mvp_reaction)}
                         </span>
                       )}
@@ -1406,20 +1408,20 @@ export function GodEyeReportModal({
                         onClick={() =>
                           handleReplayActiveHighlight(activeAudioCacheKey, activeSignedUrl)
                         }
-                        className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-500/20 to-indigo-500/25 hover:from-cyan-500/30 hover:to-indigo-500/35 border border-cyan-400/60 text-xs font-extrabold text-cyan-100 flex items-center justify-center gap-1.5 active:scale-[0.99] touch-manipulation transition"
+                        className="w-full py-2 px-3 rounded-xl bg-emerald-500/16 hover:bg-emerald-500/24 border border-emerald-400/45 text-xs font-extrabold text-emerald-100 flex items-center justify-center gap-1.5 active:scale-[0.99] touch-manipulation transition"
                       >
-                        <Volume2 className="w-4 h-4 text-cyan-300 shrink-0" />
+                        <Volume2 className="w-4 h-4 text-emerald-300 shrink-0" />
                         <span>🔊 탭해서 심판 음성 듣기</span>
                       </button>
                     )}
 
                   {isDeepReportLoading ? (
-                    <div className="rounded-xl bg-slate-950/65 border border-indigo-400/25 px-3.5 py-4 flex flex-col items-center justify-center gap-2.5 text-center">
-                      <div className="inline-flex items-center gap-2 text-cyan-200">
-                        <Loader2 className="w-4 h-4 animate-spin text-cyan-300 shrink-0" />
+                    <div className="rounded-xl bg-[#051216]/85 border border-white/[0.08] px-3.5 py-4 flex flex-col items-center justify-center gap-2.5 text-center">
+                      <div className="inline-flex items-center gap-2 text-emerald-200">
+                        <Loader2 className="w-4 h-4 animate-spin text-emerald-400 shrink-0" />
                         <span
                           key={`loading-msg-${loadingStepIdx}`}
-                          className="text-xs sm:text-[13px] font-extrabold text-cyan-100 animate-god-eye-loading-fade"
+                          className="text-xs sm:text-[13px] font-extrabold text-emerald-100 animate-god-eye-loading-fade"
                         >
                           {activeLoadingMessage}
                         </span>
@@ -1430,8 +1432,8 @@ export function GodEyeReportModal({
                             key={`loading-dot-${idx}`}
                             className={`h-1.5 rounded-full transition-all duration-300 ${
                               idx === loadingStepIdx
-                                ? 'w-4 bg-cyan-300'
-                                : 'w-1.5 bg-slate-700'
+                                ? 'w-4 bg-emerald-400'
+                                : 'w-1.5 bg-white/15'
                             }`}
                           />
                         ))}
@@ -1440,11 +1442,11 @@ export function GodEyeReportModal({
                   ) : isCommentaryLocked ? (
                     <div className="space-y-2">
                       {activeAiHighlight?.spoiler_teaser && (
-                        <p className="text-xs font-semibold text-cyan-200/95 leading-relaxed">
+                        <p className="text-xs font-semibold text-emerald-200/95 leading-relaxed">
                           “{formatGodEyeDisplayText(activeAiHighlight.spoiler_teaser)}”
                         </p>
                       )}
-                      <div className="relative rounded-xl overflow-hidden bg-slate-950/85 border border-cyan-500/35 p-3.5">
+                      <div className="relative rounded-xl overflow-hidden bg-[#051216]/90 border border-emerald-400/25 p-3.5">
                         {/* Blurred dummy text — never exposes real spoiler text in screen DOM before reveal! */}
                         <div
                           aria-hidden="true"
@@ -1460,9 +1462,9 @@ export function GodEyeReportModal({
                         </div>
 
                         {/* Lock Overlay */}
-                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-slate-950/55 px-3 text-center">
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900/95 border border-cyan-400/55 text-[11px] font-extrabold text-cyan-100 shadow-lg">
-                            <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-[#051216]/60 px-3 text-center">
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0a1d22]/95 border border-emerald-400/40 text-[11px] font-bold text-emerald-100 shadow-lg">
+                            <Lock className="w-3.5 h-3.5 text-[#D4B982] shrink-0" />
                             <span>숨겨진 카드를 쪼여 확인하면 심판 해설이 열립니다</span>
                           </span>
                         </div>
@@ -1470,7 +1472,7 @@ export function GodEyeReportModal({
                     </div>
                   ) : activeAiHighlight ? (
                     <div className="animate-god-eye-unblur space-y-1.5">
-                      <h4 className="text-sm sm:text-[15px] font-black text-amber-200 leading-snug">
+                      <h4 className="text-sm sm:text-[15px] font-extrabold text-[#f3e5c5] leading-snug">
                         {formatGodEyeDisplayText(activeAiHighlight.witty_title)}
                       </h4>
                       <p className="text-xs sm:text-[13.5px] text-slate-100 leading-relaxed font-medium">

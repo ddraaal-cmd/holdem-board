@@ -101,9 +101,9 @@ export function App() {
 
   if (isBootstrapping) {
     return (
-      <div className="min-h-dvh flex flex-col items-center justify-center gap-3 text-slate-300">
-        <div className="w-12 h-12 rounded-2xl bg-emerald-950/80 border border-amber-400/40 flex items-center justify-center animate-pulse">
-          <Spade className="w-6 h-6 text-amber-400" />
+      <div className="min-h-dvh arena-backdrop flex flex-col items-center justify-center gap-3 text-slate-300">
+        <div className="w-12 h-12 rounded-2xl arena-panel border-emerald-400/35 flex items-center justify-center animate-pulse">
+          <Spade className="w-6 h-6 text-emerald-300" />
         </div>
         <div className="text-center">
           <p className="text-sm font-extrabold text-slate-100">{APP_NAME}</p>
@@ -124,10 +124,10 @@ export function App() {
       {/* Celebratory Auth / Promotion Toast */}
       {authToast && (
         <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-1.5rem)] max-w-md pointer-events-auto">
-          <div className="rounded-2xl bg-gradient-to-r from-emerald-950/95 via-slate-900/95 to-amber-950/95 border border-amber-400/65 px-3.5 py-2.5 shadow-2xl shadow-black/80 flex items-center justify-between gap-2.5">
+          <div className="rounded-2xl arena-elevated border-emerald-400/40 px-3.5 py-2.5 shadow-[0_18px_48px_rgba(0,0,0,0.72)] flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 min-w-0">
-              <PartyPopper className="w-4 h-4 text-amber-300 shrink-0" />
-              <span className="text-xs font-extrabold text-amber-100 leading-snug">
+              <PartyPopper className="w-4 h-4 text-[#D4B982] shrink-0" />
+              <span className="text-xs font-extrabold text-slate-100 leading-snug">
                 {authToast}
               </span>
             </div>
@@ -202,6 +202,7 @@ export function App() {
     <WaitingLobby
       room={room}
       players={players}
+      roomPlayerMetaByUserId={roomPlayerMetaByUserId}
       me={me}
       isHost={isHost}
       isBusy={isBusy}

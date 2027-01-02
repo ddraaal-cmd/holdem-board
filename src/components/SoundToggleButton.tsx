@@ -2,14 +2,14 @@ import { Volume2, VolumeX } from 'lucide-react';
 import { useSoundEnabled } from '../utils/soundEngine';
 
 interface SoundToggleButtonProps {
-  /** 'icon' for compact game header; 'pill' for lobby/waiting/result headers */
+  /** 'icon' for compact game/lobby header; 'pill' for lobby/result headers */
   variant?: 'icon' | 'pill';
   className?: string;
 }
 
 /**
  * Single unified global app sound ON/OFF toggle (`pocket_arena_sound_enabled`).
- * Controls all poker SFX, card deals, chip clicks, turn chimes, win fanfare & timer warning beeps.
+ * Controls all poker SFX, lobby card acoustics, chip clicks, turn chimes, win fanfare & timer beeps.
  */
 export function SoundToggleButton({
   variant = 'icon',
@@ -30,10 +30,10 @@ export function SoundToggleButton({
         title={label}
         aria-label={label}
         aria-pressed={soundEnabled}
-        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold active:scale-95 touch-manipulation transition shrink-0 ${
+        className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-xl border text-[11px] font-bold active:scale-95 touch-manipulation transition shrink-0 ${
           soundEnabled
-            ? 'bg-slate-900/90 border-emerald-600/55 text-emerald-200 hover:border-emerald-400/75'
-            : 'bg-slate-900/80 border-slate-800 text-slate-500 hover:text-slate-300'
+            ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200 hover:border-emerald-400/55'
+            : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-slate-200'
         } ${className}`}
       >
         {soundEnabled ? (
@@ -55,11 +55,11 @@ export function SoundToggleButton({
       aria-pressed={soundEnabled}
       className={`p-1.5 rounded-lg border active:scale-95 touch-manipulation transition shrink-0 ${
         soundEnabled
-          ? 'bg-slate-900 border-emerald-600/50 text-emerald-300 hover:border-emerald-400/70'
-          : 'bg-slate-900 border-slate-800 text-slate-500 hover:text-slate-300'
+          ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-300 hover:border-emerald-400/55'
+          : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-slate-200'
       } ${className}`}
     >
-      {soundEnabled ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
+      {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
     </button>
   );
 }

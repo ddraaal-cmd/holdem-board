@@ -55,14 +55,14 @@ export function PlayerBadgePopover({ meta, displayNickname, onClose }: PlayerBad
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 pb-[calc(4rem+env(safe-area-inset-bottom))]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#020a0d]/80 backdrop-blur-sm p-4 pb-[var(--safe-bottom-netlify)]"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="player-badge-popover-title"
     >
       <div
-        className="w-full max-w-xs rounded-3xl bg-slate-900/95 border border-emerald-700/60 p-4 shadow-2xl shadow-black/80 space-y-3.5"
+        className="w-full max-w-xs rounded-2xl arena-elevated p-4 shadow-[0_24px_64px_rgba(0,0,0,0.75)] space-y-3.5"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header: TierEmblem + Nickname + Tier Title (NO exact LP!) */}
@@ -72,11 +72,11 @@ export function PlayerBadgePopover({ meta, displayNickname, onClose }: PlayerBad
             <div className="min-w-0">
               <h2
                 id="player-badge-popover-title"
-                className="text-base font-black text-slate-50 truncate"
+                className="text-base font-extrabold text-slate-50 truncate"
               >
                 {displayNickname || meta.nickname}
               </h2>
-              <div className="text-[11px] font-bold text-amber-300 mt-0.5">
+              <div className="text-[11px] font-bold text-[#D4B982] mt-0.5">
                 {tier.title} · <span className="text-slate-400 font-medium">{tier.subtitle}</span>
               </div>
             </div>
@@ -86,7 +86,7 @@ export function PlayerBadgePopover({ meta, displayNickname, onClose }: PlayerBad
             type="button"
             onClick={onClose}
             aria-label="닫기"
-            className="p-1.5 rounded-xl bg-slate-800/80 text-slate-400 hover:text-slate-200 touch-manipulation shrink-0"
+            className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white flex items-center justify-center touch-manipulation shrink-0 transition"
           >
             <X className="w-4 h-4" />
           </button>
@@ -94,19 +94,19 @@ export function PlayerBadgePopover({ meta, displayNickname, onClose }: PlayerBad
 
         {/* Official Ranked Record (NO exact LP exposed at table) */}
         <div className="grid grid-cols-3 gap-1.5 text-center">
-          <div className="rounded-xl bg-slate-950/80 border border-slate-800 py-2 px-1.5">
+          <div className="rounded-xl arena-inset py-2 px-1.5">
             <div className="text-[10px] text-slate-400">랭크전</div>
             <div className="text-xs font-mono font-extrabold text-slate-100 mt-0.5">
               {meta.games_played}전
             </div>
           </div>
-          <div className="rounded-xl bg-slate-950/80 border border-slate-800 py-2 px-1.5">
+          <div className="rounded-xl arena-inset py-2 px-1.5">
             <div className="text-[10px] text-slate-400">1위 우승</div>
-            <div className="text-xs font-mono font-extrabold text-amber-300 mt-0.5">
+            <div className="text-xs font-mono font-extrabold text-[#D4B982] mt-0.5">
               {meta.first_place_count}승
             </div>
           </div>
-          <div className="rounded-xl bg-slate-950/80 border border-slate-800 py-2 px-1.5">
+          <div className="rounded-xl arena-inset py-2 px-1.5">
             <div className="text-[10px] text-slate-400">우승률</div>
             <div className="text-xs font-mono font-extrabold text-emerald-300 mt-0.5">
               {winRate}%
@@ -114,43 +114,44 @@ export function PlayerBadgePopover({ meta, displayNickname, onClose }: PlayerBad
           </div>
         </div>
 
-        {/* Equipped Official Badge Detail (Bespoke Badge Theme + Custom SVG) */}
+        {/* Equipped Official Badge Detail (Restrained Mind Sports Surface + Custom SVG) */}
         {showBadge && badgeDef && rarityMeta ? (
           <div
-            style={{
-              background: badgeDef.theme.cardBg,
-              borderColor: badgeDef.theme.pillBorder,
-              boxShadow: `0 6px 20px -6px ${badgeDef.theme.glowColor}`,
-            }}
-            className="rounded-2xl border p-3 space-y-2.5"
+            className={`rounded-xl border p-3 space-y-2.5 ${
+              badgeDef.rarity === 'legendary'
+                ? 'bg-[#122a2f]/90 border-[#D4B982]/40'
+                : 'bg-[#0b2329]/90 border-emerald-400/30'
+            }`}
           >
             <div className="flex items-center gap-2.5">
               <span
-                style={{
-                  backgroundColor: badgeDef.theme.pillBg,
-                  borderColor: badgeDef.theme.pillBorder,
-                  boxShadow: `0 0 10px ${badgeDef.theme.glowColor}`,
-                }}
-                className="w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0"
+                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${
+                  badgeDef.rarity === 'legendary'
+                    ? 'bg-[#D4B982]/12 border-[#D4B982]/35'
+                    : 'bg-emerald-500/12 border-emerald-400/30'
+                }`}
               >
                 <BadgeIcon badgeId={badgeDef.id} size="sm" className="scale-125" />
               </span>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span
-                    className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[9.5px] font-extrabold shrink-0 ${rarityMeta.pillClass}`}
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[9.5px] font-extrabold shrink-0 ${
+                      badgeDef.rarity === 'legendary'
+                        ? 'bg-[#D4B982]/16 border-[#D4B982]/40 text-[#D4B982]'
+                        : 'bg-emerald-500/14 border-emerald-400/35 text-emerald-200'
+                    }`}
                   >
                     {rarityMeta.label}
                   </span>
-                  <span className="text-sm font-black text-slate-50 truncate">{badgeDef.name}</span>
+                  <span className="text-sm font-extrabold text-slate-50 truncate">{badgeDef.name}</span>
                 </div>
               </div>
             </div>
 
-            {/* Record Highlight Box: Weekly / Cumulative / Best Record / Milestone */}
             {isWeekly ? (
-              <div className="rounded-xl bg-slate-950/75 border border-amber-400/50 px-2.5 py-2 flex items-center gap-1.5 text-[11px] font-extrabold text-amber-200 leading-snug">
-                <Crown className="w-4 h-4 text-amber-300 shrink-0" />
+              <div className="rounded-lg arena-inset border-[#D4B982]/35 px-2.5 py-2 flex items-center gap-1.5 text-[11px] font-bold text-[#D4B982] leading-snug">
+                <Crown className="w-4 h-4 shrink-0" />
                 <span>{recordText}</span>
               </div>
             ) : badgeDef.displayMode === 'milestone' ? (
@@ -159,8 +160,8 @@ export function PlayerBadgePopover({ meta, displayNickname, onClose }: PlayerBad
                 <span>{recordText}</span>
               </div>
             ) : (
-              <div className="rounded-xl bg-slate-950/65 border border-white/10 px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-extrabold text-slate-100 leading-snug">
-                <Sparkles className={`w-3.5 h-3.5 shrink-0 ${rarityMeta.accentTextClass}`} />
+              <div className="rounded-lg arena-inset px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-100 leading-snug">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                 <span>{recordText}</span>
               </div>
             )}
@@ -168,7 +169,7 @@ export function PlayerBadgePopover({ meta, displayNickname, onClose }: PlayerBad
             <p className="text-[11px] text-slate-300 leading-relaxed">{badgeDef.description}</p>
           </div>
         ) : (
-          <div className="rounded-2xl bg-slate-950/70 border border-slate-800 p-3 flex items-center gap-2 text-xs text-slate-400">
+          <div className="rounded-xl arena-inset p-3 flex items-center gap-2 text-xs text-slate-400">
             <Award className="w-4 h-4 text-slate-500 shrink-0" />
             <span>현재 장착 중인 공식 훈장이 없습니다.</span>
           </div>
