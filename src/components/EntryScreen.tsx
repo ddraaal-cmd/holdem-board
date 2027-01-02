@@ -27,7 +27,7 @@ import {
   isWeeklyBadgeActive,
   OFFICIAL_BADGES,
 } from '../constants/badges';
-import { APP_NAME, APP_NAME_EN, APP_SUBTITLE, MODE_LABELS } from '../constants/branding';
+import { APP_NAME, APP_NAME_EN, APP_SUBTITLE } from '../constants/branding';
 import type {
   ActiveRankedRoomInfo,
   AuthAccountState,
@@ -51,7 +51,6 @@ import {
   FRIENDLY_TURN_TIMER_OPTION_META,
   type FriendlyTurnTimerSeconds,
   formatTurnTimerLabel,
-  getFriendlyTurnTimerMeta,
 } from '../lib/turnTimer';
 import { formatProviderLabel } from '../utils/authHelper';
 import type { AccountLinkModalMode } from './AccountLinkModal';
@@ -147,7 +146,6 @@ export function EntryScreen({
   );
   const [friendlyInvitePreview, setFriendlyInvitePreview] =
     useState<FriendlyRoomInvitePreview | null>(null);
-  const [isLoadingInvitePreview, setIsLoadingInvitePreview] = useState(false);
 
   // Tier 3: Offline Chip Board accordion — collapsed by default (opens only for explicit offline invite)
   const [isOfflineOpen, setIsOfflineOpen] = useState(
@@ -176,23 +174,16 @@ export function EntryScreen({
 
   const normalizedFriendlyCode = sanitizeRoomCode(friendlyCode);
   const normalizedOfflineCode = sanitizeRoomCode(offlineCode);
-  const isFromFriendlyInviteLink = Boolean(
-    initialRoomCode &&
-      initialJoinMode === 'friendly' &&
-      normalizedFriendlyCode === sanitizeRoomCode(initialRoomCode),
-  );
   const effectiveNickname = myProfile?.nickname?.trim() ?? '';
 
-  // Live preview of invited/entered Friendly room's turn timer & occupancy (ranked/offline strictly hidden)
+  // Silently inspect entered 6-char Friendly room code ONLY to warn on real blockers (started/finished/full)
   useEffect(() => {
     if (!isSupabaseConfigured || friendlyTab !== 'join' || normalizedFriendlyCode.length !== 6) {
       setFriendlyInvitePreview(null);
-      setIsLoadingInvitePreview(false);
       return;
     }
 
     let cancelled = false;
-    setIsLoadingInvitePreview(true);
 
     const timer = window.setTimeout(() => {
       void fetchFriendlyRoomInvitePreview(normalizedFriendlyCode)
@@ -205,11 +196,6 @@ export function EntryScreen({
           if (!cancelled) {
             setFriendlyInvitePreview(null);
           }
-        })
-        .finally(() => {
-          if (!cancelled) {
-            setIsLoadingInvitePreview(false);
-          }
         });
     }, 150);
 
@@ -218,6 +204,16 @@ export function EntryScreen({
       window.clearTimeout(timer);
     };
   }, [friendlyTab, normalizedFriendlyCode]);
+
+  const friendlyJoinBlockerMessage = friendlyInvitePreview
+    ? friendlyInvitePreview.status === 'playing'
+      ? '이미 게임이 시작된 방입니다.'
+      : friendlyInvitePreview.status === 'finished'
+        ? '이미 종료된 방입니다.'
+        : friendlyInvitePreview.player_count >= friendlyInvitePreview.max_players
+          ? `정원(${friendlyInvitePreview.max_players}명)이 가득 찬 방입니다.`
+          : null
+    : null;
   const hasActiveRankedLock = Boolean(activeRankedRoom?.has_active_room && activeRankedRoom.room_id);
   const rankedGamesPlayed = myProfile?.games_played ?? 0;
   const beginnerShieldRemaining = Math.max(0, 3 - rankedGamesPlayed);
@@ -328,30 +324,32 @@ export function EntryScreen({
   };
 
   return (
-    <div className="min-h-dvh flex flex-col px-3.5 pt-3.5 pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pb-8 max-w-md mx-auto gap-3">
+    <div className="min-h-dvh flex flex-col px-3.5 pt-2.5 pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pb-8 max-w-md mx-auto gap-2.5">
       {/* Compact Brand Header — Pocket Arena */}
       <header className="flex items-center justify-between gap-2 px-0.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-800/90 to-slate-900 border border-amber-400/45 shadow-md shadow-emerald-950/60 flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-emerald-800/90 to-slate-900 border border-amber-400/45 shadow-md shadow-emerald-950/60 flex items-center justify-center shrink-0">
             <Spade className="w-5 h-5 text-amber-400 fill-amber-400/20" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-baseline gap-1.5">
-              <h1 className="text-lg sm:text-xl font-black tracking-tight text-slate-50 leading-none">
+            <div className="flex items-baseline flex-wrap gap-x-1.5 gap-y-0">
+              <h1 className="text-lg sm:text-xl font-black tracking-tight text-slate-50 leading-tight whitespace-nowrap">
                 {APP_NAME}
               </h1>
-              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-300/80">
+              <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-amber-300/80 whitespace-nowrap">
                 {APP_NAME_EN}
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 mt-0.5 truncate">{APP_SUBTITLE}</p>
+            <p className="text-[11px] font-medium text-slate-400 mt-0.5 leading-snug">
+              {APP_SUBTITLE}
+            </p>
           </div>
         </div>
         <SoundToggleButton variant="pill" />
       </header>
 
       {/* Top Profile Bar: Clickable TierEmblem (+ Guide), Nickname, Exact LP, Promotion Gauge & Quick Nav */}
-      <section className="rounded-2xl bg-slate-900/90 border border-amber-500/35 px-3 py-2.5 space-y-2 shadow-md shadow-black/40">
+      <section className="rounded-2xl bg-slate-900/90 border border-amber-500/35 px-3 py-2 space-y-1.5 shadow-md shadow-black/40">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -539,39 +537,19 @@ export function EntryScreen({
       )}
 
       {/* ================================================================= */}
-      {/* TIER 1 (Main Hero Card): 공식 랭크전                              */}
+      {/* TIER 1 (Main Hero Card): 랭크전                                   */}
       {/* ================================================================= */}
-      <section className="rounded-3xl bg-gradient-to-br from-emerald-950/90 via-slate-900/95 to-amber-950/60 border border-amber-400/55 p-4 shadow-xl shadow-black/50 space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-9 h-9 rounded-2xl bg-gradient-to-br from-amber-400/25 to-emerald-500/20 border border-amber-400/50 flex items-center justify-center shrink-0">
-              <Trophy className="w-5 h-5 text-amber-300" />
+      <section className="rounded-3xl bg-gradient-to-br from-emerald-950/90 via-slate-900/95 to-amber-950/60 border border-amber-400/55 p-3.5 shadow-xl shadow-black/50 space-y-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-400/25 to-emerald-500/20 border border-amber-400/50 flex items-center justify-center shrink-0">
+            <Trophy className="w-4 h-4 text-amber-300" />
+          </span>
+          <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+            <h2 className="text-base font-black text-slate-50 leading-tight shrink-0">랭크전</h2>
+            <span className="text-[11px] font-semibold text-amber-200/85 leading-snug">
+              6인 매칭 · LP·훈장
             </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h2 className="text-base font-black text-slate-50 leading-tight">공식 랭크전</h2>
-                <span className="px-1.5 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/45 text-[10px] font-extrabold text-amber-300">
-                  {MODE_LABELS.ranked}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-300/95 mt-0.5 leading-snug">
-                6명이 모여 실력을 겨루고 LP와 공식 훈장을 획득합니다.
-              </p>
-            </div>
           </div>
-        </div>
-
-        {/* Tier 1 Feature Badges */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-[10px] font-bold text-emerald-200">
-            6인 자동 매칭
-          </span>
-          <span className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-200">
-            LP·훈장 반영
-          </span>
-          <span className="px-2 py-0.5 rounded-full bg-slate-900/80 border border-emerald-600/40 text-[10px] font-bold text-slate-200">
-            25초 타이머
-          </span>
         </div>
 
         {/* Beginner 3-Game Shield Mint Badge (shown ONLY when ranked games < 3) */}
@@ -593,7 +571,7 @@ export function EntryScreen({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-300 min-w-0">
                 <Shield className="w-4 h-4 shrink-0" />
-                <span className="truncate">진행 중인 공식 랭크전이 있습니다</span>
+                <span className="truncate">진행 중인 랭크전이 있습니다</span>
               </div>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-900 border border-amber-400/40 text-amber-200 shrink-0 whitespace-nowrap">
                 {typeof activeRankedRoom?.alive_count === 'number' && activeRankedRoom.alive_count > 0
@@ -602,7 +580,7 @@ export function EntryScreen({
               </span>
             </div>
             <p className="text-[11px] text-slate-300 leading-snug">
-              현재 경기에 복귀하거나 기권 정산을 완료해야 새 공식 랭크전에 입장할 수 있습니다.
+              현재 경기에 복귀하거나 기권 정산을 완료해야 새 랭크전에 입장할 수 있습니다.
             </p>
             <div className="flex items-stretch gap-2">
               <button
@@ -637,7 +615,7 @@ export function EntryScreen({
               </span>
             </button>
             <p className="text-[10.5px] text-slate-400 text-center leading-snug">
-              친선 · 연습방과 오프라인 칩 보드는 제한 없이 바로 이용할 수 있습니다.
+              친선전과 오프라인 칩 보드는 제한 없이 바로 이용할 수 있습니다.
             </p>
           </div>
         ) : (
@@ -645,11 +623,11 @@ export function EntryScreen({
             type="button"
             disabled={isBusy || rankedQueue.isSubmitting || !isSupabaseConfigured}
             onClick={() => ensureNickAndRun({ type: 'ranked' })}
-            className="w-full min-h-[48px] py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-emerald-400 hover:from-amber-400 hover:to-emerald-300 text-slate-950 font-black text-sm sm:text-base shadow-lg shadow-amber-950/50 active:scale-[0.99] disabled:opacity-45 touch-manipulation transition flex items-center justify-between gap-2"
+            className="w-full min-h-[46px] py-2.5 px-4 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-emerald-400 hover:from-amber-400 hover:to-emerald-300 text-slate-950 font-black text-sm sm:text-base shadow-lg shadow-amber-950/50 active:scale-[0.99] disabled:opacity-45 touch-manipulation transition flex items-center justify-between gap-2"
           >
             <span className="flex items-center gap-2">
               <Shield className="w-4 h-4 shrink-0" />
-              <span>공식 랭크 매칭 시작</span>
+              <span>랭크전 매칭 시작</span>
             </span>
             <ArrowRight className="w-4 h-4 shrink-0" />
           </button>
@@ -657,37 +635,21 @@ export function EntryScreen({
       </section>
 
       {/* ================================================================= */}
-      {/* TIER 2 (Sub Card): 친선 · 연습방                                  */}
+      {/* TIER 2 (Sub Card): 친선전                                         */}
       {/* ================================================================= */}
       <section className="rounded-3xl bg-slate-900/85 border border-slate-700/80 p-3.5 shadow-lg shadow-black/40 space-y-2.5">
-        <div className="flex items-start gap-2.5">
-          <span className="w-8 h-8 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0 mt-0.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-8 h-8 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
             <Users className="w-4 h-4 text-slate-300" />
           </span>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-sm sm:text-base font-extrabold text-slate-100 leading-tight">
-              친선 · 연습방
+          <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-100 leading-tight shrink-0">
+              친선전
             </h2>
-            <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-              친구를 초대하거나, 혼자 방을 만들어 AI 봇과 6-Max를 연습하세요.
-            </p>
+            <span className="text-[11px] font-medium text-slate-400 leading-snug">
+              2~6인 · 코드 초대 · AI 봇
+            </span>
           </div>
-        </div>
-
-        {/* Tier 2 Badges (Calm Gray LP-Exempt Contrast + AI Bot Invite Highlight) */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="px-2 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-[10px] font-semibold text-slate-300">
-            2~6인
-          </span>
-          <span className="px-2 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-[10px] font-semibold text-slate-300">
-            코드 초대
-          </span>
-          <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/45 text-[10px] font-bold text-sky-200">
-            AI 봇 초대 가능
-          </span>
-          <span className="px-2 py-0.5 rounded-full bg-slate-800/95 border border-slate-600/80 text-[10px] font-bold text-slate-400">
-            LP 미반영
-          </span>
         </div>
 
         {/* Action Switch: Create Friendly Room vs Join by 6-Char Code */}
@@ -728,13 +690,10 @@ export function EntryScreen({
           <div className="space-y-2.5">
             {/* Friendly-Only Turn Timer Selector (25s / 45s Default / 60s) */}
             <div className="rounded-2xl bg-slate-950/75 border border-slate-800/90 p-2.5 space-y-2">
-              <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex items-center px-0.5">
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-200">
                   <Timer className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                   <span>턴 제한 시간</span>
-                </span>
-                <span className="text-[10px] font-semibold text-slate-400">
-                  대기실에서도 변경 가능
                 </span>
               </div>
               <div
@@ -776,46 +735,18 @@ export function EntryScreen({
               }
               className="w-full min-h-[44px] py-2.5 rounded-2xl font-bold text-sm bg-emerald-700 hover:bg-emerald-600 text-white shadow-md shadow-emerald-950/50 active:scale-[0.99] disabled:opacity-45 touch-manipulation transition"
             >
-              {isBusy ? '연결 중...' : `친선방 만들기 (${formatTurnTimerLabel(friendlyTurnTimer)})`}
+              {isBusy ? '연결 중...' : `친선전 만들기 (${formatTurnTimerLabel(friendlyTurnTimer)})`}
             </button>
-            <p className="text-[11px] text-slate-400 px-0.5 leading-snug">
-              혼자 방을 만든 뒤 대기실에서 AI 봇을 초대해 바로 연습할 수 있어요.
-            </p>
           </div>
         ) : (
           <div className="space-y-2">
-            {/* Friendly Invite / Code Preview Banner showing current turn timer setting */}
-            {friendlyInvitePreview ? (
-              <div className="rounded-2xl bg-emerald-950/45 border border-emerald-600/45 px-3 py-2 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-extrabold text-emerald-200 truncate">
-                      {isFromFriendlyInviteLink ? '친선방 초대' : '친선방 확인됨'}
-                    </span>
-                    <span className="text-[10px] font-mono font-bold text-slate-300 shrink-0">
-                      {friendlyInvitePreview.status === 'waiting'
-                        ? `대기 중 · ${friendlyInvitePreview.player_count}/${friendlyInvitePreview.max_players}명`
-                        : friendlyInvitePreview.status === 'playing'
-                          ? '이미 시작됨'
-                          : '종료된 방'}
-                    </span>
-                  </div>
-                </div>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-[10.5px] font-extrabold text-amber-200 whitespace-nowrap shrink-0">
-                  <Timer className="w-3 h-3 text-amber-300 shrink-0" />
-                  <span>
-                    {formatTurnTimerLabel(friendlyInvitePreview.turn_timer_seconds)}
-                    {getFriendlyTurnTimerMeta(friendlyInvitePreview.turn_timer_seconds)?.tag
-                      ? ` · ${getFriendlyTurnTimerMeta(friendlyInvitePreview.turn_timer_seconds)?.tag}`
-                      : ''}
-                  </span>
-                </span>
+            {/* Show feedback ONLY on actual blockers (started / finished / full) — omit redundant "확인됨" banner */}
+            {friendlyJoinBlockerMessage && (
+              <div className="rounded-2xl bg-rose-950/65 border border-rose-500/45 px-3 py-2 text-[11px] font-semibold text-rose-200 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <span>{friendlyJoinBlockerMessage}</span>
               </div>
-            ) : isFromFriendlyInviteLink && isLoadingInvitePreview ? (
-              <div className="rounded-2xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-[11px] text-slate-400">
-                초대받은 친선방의 턴 시간 설정을 확인 중...
-              </div>
-            ) : null}
+            )}
 
             <form onSubmit={handleFriendlyJoinSubmit} className="flex items-stretch gap-2">
               <input
@@ -844,7 +775,7 @@ export function EntryScreen({
                 onPaste={handleFriendlyPaste}
                 maxLength={6}
                 placeholder="방 코드 6자리"
-                aria-label="친선방 코드 6자리"
+                aria-label="친선전 코드 6자리"
                 className="flex-1 min-w-0 rounded-2xl bg-slate-950/90 border border-slate-700/80 px-3 py-2.5 text-center text-base font-mono font-bold uppercase tracking-[0.22em] text-amber-300 placeholder:text-slate-500 placeholder:normal-case placeholder:tracking-normal placeholder:font-sans placeholder:text-xs focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
               />
               <button
@@ -869,27 +800,16 @@ export function EntryScreen({
           aria-expanded={isOfflineOpen}
           className="w-full px-3.5 py-3 text-left flex items-center justify-between gap-2 hover:bg-slate-900/90 active:bg-slate-900 touch-manipulation transition"
         >
-          <div className="min-w-0 space-y-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-200">
-                <Coins className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>오프라인 칩 보드</span>
+          <div className="flex items-center gap-2 min-w-0">
+            <Coins className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+              <span className="text-xs sm:text-sm font-bold text-slate-200 leading-tight shrink-0">
+                오프라인 칩 보드
               </span>
-              <div className="flex items-center gap-1 flex-wrap">
-                <span className="px-1.5 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-700/50 text-[9px] font-semibold text-emerald-300">
-                  실물 카드용
-                </span>
-                <span className="px-1.5 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-[9px] font-semibold text-slate-400">
-                  타이머 없음
-                </span>
-                <span className="px-1.5 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-[9px] font-semibold text-slate-400">
-                  LP 미반영
-                </span>
-              </div>
+              <span className="text-[11px] font-medium text-slate-400 leading-snug">
+                실물 카드용 · 타이머 없음
+              </span>
             </div>
-            <p className="text-[11px] text-slate-400 leading-snug">
-              실제 카드로 모여서 칠 때 칩 계산과 블라인드만 대신 관리합니다.
-            </p>
           </div>
 
           <ChevronDown
@@ -937,7 +857,7 @@ export function EntryScreen({
             {offlineTab === 'create' ? (
               <div className="space-y-2">
                 <div className="text-[11px] text-slate-400 px-0.5">
-                  2~8인 지원 · 1,000칩 시작 · 매 8핸드 블라인드 상승 · 카드 딜링 없음
+                  2~8인 · 1,000칩 시작 · 매 8핸드 블라인드 상승
                 </div>
                 <button
                   type="button"
@@ -1151,6 +1071,7 @@ export function EntryScreen({
         hasProfileNickname={Boolean(effectiveNickname)}
         fallbackTickets={syncedStoredTickets ?? myProfile?.god_eye_tickets ?? 0}
         serverClockOffsetMs={serverClockOffsetMs}
+        myUserId={authState.userId}
         myNickname={myProfile?.nickname ?? null}
         onStoredTicketsSynced={setSyncedStoredTickets}
         onOpenNicknameSetup={handleOpenNicknameModal}

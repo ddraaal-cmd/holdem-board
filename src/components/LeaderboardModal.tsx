@@ -116,9 +116,7 @@ export function LeaderboardModal({
                 >
                   공식 Top 100 리더보드
                 </h2>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  공식 랭크전 실시간 순위 (실제 플레이어 전용)
-                </p>
+                <p className="text-[11px] text-slate-400 mt-0.5">실제 플레이어 전용</p>
               </div>
             </div>
 
@@ -195,7 +193,7 @@ export function LeaderboardModal({
               <Trophy className="w-8 h-8 text-slate-600 mx-auto" />
               <p className="text-sm font-bold text-slate-300">아직 등재된 랭커가 없습니다</p>
               <p className="text-xs text-slate-400 leading-relaxed">
-                공식 랭크전 10판을 완주하면 실시간 Top 100 리더보드에 이름을 올릴 수 있습니다!
+                랭크전 10판을 완주하면 실시간 Top 100 리더보드에 이름을 올릴 수 있습니다!
               </p>
             </div>
           ) : (

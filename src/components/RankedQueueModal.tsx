@@ -52,7 +52,7 @@ export function RankedQueueModal({
                 id="ranked-queue-modal-title"
                 className="text-base font-extrabold text-slate-50 mt-0.5"
               >
-                {queue.isEntering ? '매칭 완료' : '공식 랭크 매칭 중'}
+                {queue.isEntering ? '매칭 완료' : '랭크전 매칭 중'}
               </h2>
             </div>
           </div>
@@ -106,8 +106,8 @@ export function RankedQueueModal({
           </div>
         )}
 
-        <div className="text-[11px] text-center text-slate-400 leading-relaxed">
-          전원 1,000칩 · 블라인드 5/10 시작 · 25초 턴 타이머 자동 적용
+        <div className="text-[11px] text-center text-slate-400">
+          1,000칩 · 블라인드 5/10 시작
         </div>
 
         {/* Cancel Button */}

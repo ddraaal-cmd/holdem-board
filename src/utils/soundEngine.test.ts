@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   __getAudioDiagnosticsForTest,
   __resetSoundStoreForTest,
+  ACTION_SOUND_THROTTLE_MS,
+  ACTION_SOUND_VARIATION_PCT,
+  CHIP_OUTPUT_LOWPASS_HZ,
   classifyActionSound,
   ensureAudioRunning,
   installAudioUnlockListeners,
@@ -10,8 +13,13 @@ import {
   playActionSoundByText,
   playAllIn,
   playBadgeUnlock,
+  playChatPop,
+  playCheck,
   playChipBet,
+  playChipCall,
+  playChipRaise,
   playDealHoleCards,
+  playFold,
   playPotWin,
   playTimerWarningBeep,
   setSoundEnabled,
@@ -41,6 +49,36 @@ class MockAudioContext {
   closed = false;
   oscillatorCount = 0;
   bufferSourceCount = 0;
+  createdBufferSources: Array<{
+    buffer: unknown;
+    playbackRate: MockAudioParam;
+    connect: ReturnType<typeof vi.fn>;
+    disconnect: ReturnType<typeof vi.fn>;
+    start: ReturnType<typeof vi.fn>;
+    stop: ReturnType<typeof vi.fn>;
+    onended: (() => void) | null;
+  }> = [];
+  createdFilters: Array<{
+    type: string;
+    frequency: MockAudioParam;
+    Q: MockAudioParam;
+    connect: ReturnType<typeof vi.fn>;
+    disconnect: ReturnType<typeof vi.fn>;
+  }> = [];
+  createdOscillators: Array<{
+    type: string;
+    frequency: MockAudioParam;
+    connect: ReturnType<typeof vi.fn>;
+    disconnect: ReturnType<typeof vi.fn>;
+    start: ReturnType<typeof vi.fn>;
+    stop: ReturnType<typeof vi.fn>;
+    onended: (() => void) | null;
+  }> = [];
+  createdGains: Array<{
+    gain: MockAudioParam;
+    connect: ReturnType<typeof vi.fn>;
+    disconnect: ReturnType<typeof vi.fn>;
+  }> = [];
   resumeCalls = 0;
   closeCalls = 0;
   private readonly resumeSucceeds: boolean;
@@ -78,35 +116,54 @@ class MockAudioContext {
 
   createBufferSource = vi.fn(() => {
     this.bufferSourceCount += 1;
-    return {
-      buffer: null,
+    const node = {
+      buffer: null as unknown,
+      playbackRate: new MockAudioParam(),
       connect: vi.fn(),
+      disconnect: vi.fn(),
       start: vi.fn(),
       stop: vi.fn(),
+      onended: null as (() => void) | null,
     };
+    this.createdBufferSources.push(node);
+    return node;
   });
 
-  createBiquadFilter = vi.fn(() => ({
-    type: 'bandpass',
-    frequency: new MockAudioParam(),
-    Q: new MockAudioParam(),
-    connect: vi.fn(),
-  }));
+  createBiquadFilter = vi.fn(() => {
+    const node = {
+      type: 'bandpass',
+      frequency: new MockAudioParam(),
+      Q: new MockAudioParam(),
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    };
+    this.createdFilters.push(node);
+    return node;
+  });
 
-  createGain = vi.fn(() => ({
-    gain: new MockAudioParam(),
-    connect: vi.fn(),
-  }));
+  createGain = vi.fn(() => {
+    const node = {
+      gain: new MockAudioParam(),
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    };
+    this.createdGains.push(node);
+    return node;
+  });
 
   createOscillator = vi.fn(() => {
     this.oscillatorCount += 1;
-    return {
+    const node = {
       type: 'sine',
       frequency: new MockAudioParam(),
       connect: vi.fn(),
+      disconnect: vi.fn(),
       start: vi.fn(),
       stop: vi.fn(),
+      onended: null as (() => void) | null,
     };
+    this.createdOscillators.push(node);
+    return node;
   });
 }
 
@@ -398,6 +455,7 @@ describe('Unified Global Sound Store, iOS AudioContext Recovery & Action Sound C
     playTimerWarningBeep(1);
     playPotWin();
     playBadgeUnlock();
+    playChatPop();
     playActionSoundByText('철수 올인!');
 
     expect(ctx1.oscillatorCount).toBe(oscBeforeMute);
@@ -449,5 +507,124 @@ describe('Unified Global Sound Store, iOS AudioContext Recovery & Action Sound C
     setSoundEnabled(true);
     expect(ctx2.closeCalls).toBe(1);
     expect(MockAudioContext.instances).toHaveLength(3);
+  });
+
+  it('plays soft Web Audio chat pop when global sound is enabled and stays silent when muted', () => {
+    installAudioUnlockListeners();
+    env.dispatchWindow('click');
+    const ctx = MockAudioContext.instances[0];
+    const oscBefore = ctx.oscillatorCount;
+
+    playChatPop();
+    expect(ctx.oscillatorCount).toBe(oscBefore + 2);
+
+    const oscAfterPlay = ctx.oscillatorCount;
+    setSoundEnabled(false);
+    playChatPop();
+    expect(ctx.oscillatorCount).toBe(oscAfterPlay);
+  });
+
+  it('synthesizes single-hit dry clay chip sounds for Call and Bet/Raise with ±5% variation, 2.6kHz low-pass cut, 80ms throttle, and node cleanup', () => {
+    expect(ACTION_SOUND_THROTTLE_MS).toBe(80);
+    expect(ACTION_SOUND_VARIATION_PCT).toBe(0.05);
+    expect(CHIP_OUTPUT_LOWPASS_HZ).toBeGreaterThanOrEqual(2500);
+    expect(CHIP_OUTPUT_LOWPASS_HZ).toBeLessThanOrEqual(2800);
+
+    installAudioUnlockListeners();
+    env.dispatchWindow('click');
+    const ctx = MockAudioContext.instances[0];
+    ctx.currentTime = 1.0;
+
+    // Reset inspection arrays after initial 1-sample kick
+    const kickBufCount = ctx.bufferSourceCount;
+    const kickCreateBufCalls = ctx.createBuffer.mock.calls.length;
+    ctx.createdBufferSources.length = 0;
+    ctx.createdFilters.length = 0;
+    ctx.createdOscillators.length = 0;
+    ctx.createdGains.length = 0;
+
+    // 1. Call (`playChipCall` / `playChipBet`): strictly single hit (1 noise + 1 micro <=20ms low body thump)
+    playChipCall();
+    expect(ctx.bufferSourceCount - kickBufCount).toBe(1);
+    expect(ctx.createdBufferSources).toHaveLength(1);
+    expect(ctx.createdOscillators).toHaveLength(1);
+
+    const callNoise = ctx.createdBufferSources[0];
+    const callBandpass = ctx.createdFilters.find((f) => f.type === 'bandpass')!;
+    const callLowpass = ctx.createdFilters.find((f) => f.type === 'lowpass')!;
+    const callBodyOsc = ctx.createdOscillators[0];
+
+    const callBandFreq = callBandpass.frequency.setValueAtTime.mock.calls[0][0] as number;
+    expect(callBandFreq).toBeGreaterThanOrEqual(1400 * 0.95);
+    expect(callBandFreq).toBeLessThanOrEqual(1700 * 1.05);
+    expect(callLowpass.frequency.setValueAtTime.mock.calls[0][0]).toBe(CHIP_OUTPUT_LOWPASS_HZ);
+
+    const callPlaybackRate = callNoise.playbackRate.setValueAtTime.mock.calls[0][0] as number;
+    expect(callPlaybackRate).toBeGreaterThanOrEqual(0.95);
+    expect(callPlaybackRate).toBeLessThanOrEqual(1.05);
+
+    // Body thump is low-frequency (<220Hz) & ultra-short (16ms <= 20ms) — zero electronic "beep"
+    const callBodyFreq = callBodyOsc.frequency.setValueAtTime.mock.calls[0][0] as number;
+    expect(callBodyFreq).toBeLessThan(220);
+
+    // Trigger onended -> verifies clean node disconnection (zero memory leak)
+    callNoise.onended?.();
+    expect(callNoise.disconnect).toHaveBeenCalledTimes(1);
+    expect(callBandpass.disconnect).toHaveBeenCalledTimes(1);
+    expect(callLowpass.disconnect).toHaveBeenCalledTimes(1);
+
+    // 2. 80ms per-sound-type throttle blocks immediate duplicate Call (within 50ms)
+    vi.advanceTimersByTime(50);
+    playChipBet(); // shares `'call'` throttle key with playChipCall
+    expect(ctx.createdBufferSources).toHaveLength(1);
+
+    // Different sound type (Bet/Raise) is NOT blocked by Call's throttle!
+    ctx.createdBufferSources.length = 0;
+    ctx.createdFilters.length = 0;
+    ctx.createdOscillators.length = 0;
+
+    playChipRaise();
+    expect(ctx.createdBufferSources).toHaveLength(1); // strictly 1 hit (no 2-hit / 4-hit!)
+    expect(ctx.createdOscillators).toHaveLength(1);
+
+    const raiseBandpass = ctx.createdFilters.find((f) => f.type === 'bandpass')!;
+    const raiseLowpass = ctx.createdFilters.find((f) => f.type === 'lowpass')!;
+    const raiseBandFreq = raiseBandpass.frequency.setValueAtTime.mock.calls[0][0] as number;
+    expect(raiseBandFreq).toBeGreaterThanOrEqual(950 * 0.95);
+    expect(raiseBandFreq).toBeLessThanOrEqual(1200 * 1.05);
+    expect(raiseBandFreq).toBeLessThan(callBandFreq); // Raise is lower & weightier than Call
+    expect(raiseLowpass.frequency.setValueAtTime.mock.calls[0][0]).toBe(CHIP_OUTPUT_LOWPASS_HZ);
+
+    // After >= 80ms, Call plays cleanly again
+    vi.advanceTimersByTime(40); // total 90ms since first Call
+    const countBeforeSecondCall = ctx.createdBufferSources.length;
+    playChipCall();
+    expect(ctx.createdBufferSources.length).toBe(countBeforeSecondCall + 1);
+
+    // 3. Check is a single soft felt tap (1 noise + 1 low body thump, NOT 2-hit), Fold is pure noise
+    ctx.createdBufferSources.length = 0;
+    ctx.createdOscillators.length = 0;
+    playCheck();
+    expect(ctx.createdBufferSources).toHaveLength(1);
+    expect(ctx.createdOscillators).toHaveLength(1);
+
+    ctx.createdBufferSources.length = 0;
+    ctx.createdOscillators.length = 0;
+    playFold();
+    expect(ctx.createdBufferSources).toHaveLength(1);
+    expect(ctx.createdOscillators).toHaveLength(0);
+
+    // 4. All-In keeps dramatic multi-chip clay cascade without any high-pitched >2.8kHz oscillator
+    ctx.createdBufferSources.length = 0;
+    ctx.createdOscillators.length = 0;
+    playAllIn();
+    expect(ctx.createdBufferSources.length).toBeGreaterThanOrEqual(4);
+    for (const osc of ctx.createdOscillators) {
+      const f = osc.frequency.setValueAtTime.mock.calls[0][0] as number;
+      expect(f).toBeLessThan(250);
+    }
+
+    // 5. White noise buffer was created strictly ONCE and reused across every action sound
+    expect(ctx.createBuffer.mock.calls.length - kickCreateBufCalls).toBe(1);
   });
 });

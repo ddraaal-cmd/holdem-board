@@ -43,6 +43,9 @@ export interface RoomPlayerStandingInput {
   seat_index: number;
   nickname: string;
   is_bot: boolean;
+  chips?: number | null;
+  starting_chips?: number | null;
+  chip_delta?: number | null;
   finish_rank: number | null;
   lp_delta: number | null;
 }
@@ -54,10 +57,14 @@ export interface GodEyeFocusPlayer {
 
 export interface GodEyeMatchSummaryPlayer {
   seat: number;
+  user_id?: string | null;
   nickname: string;
   is_bot: boolean;
   final_rank: number | null;
   lp_delta: number | null;
+  starting_chips?: number | null;
+  final_chips?: number | null;
+  chip_delta?: number | null;
 }
 
 export interface GodEyeMatchSummary {

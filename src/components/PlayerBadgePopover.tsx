@@ -95,7 +95,7 @@ export function PlayerBadgePopover({ meta, displayNickname, onClose }: PlayerBad
         {/* Official Ranked Record (NO exact LP exposed at table) */}
         <div className="grid grid-cols-3 gap-1.5 text-center">
           <div className="rounded-xl bg-slate-950/80 border border-slate-800 py-2 px-1.5">
-            <div className="text-[10px] text-slate-400">공식 랭크</div>
+            <div className="text-[10px] text-slate-400">랭크전</div>
             <div className="text-xs font-mono font-extrabold text-slate-100 mt-0.5">
               {meta.games_played}전
             </div>

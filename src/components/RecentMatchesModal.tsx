@@ -26,7 +26,7 @@ import {
   mapGodEyeErrorKo,
   resolveGodEyeEntryState,
 } from '../lib/godEyeService';
-import { unlockGodEyeAudio } from '../utils/godEyeAudio';
+import { stopGodEyeAudio, unlockGodEyeAudio } from '../utils/godEyeAudio';
 import { GodEyeReportModal } from './GodEyeReportModal';
 
 interface RecentMatchesModalProps {
@@ -37,6 +37,7 @@ interface RecentMatchesModalProps {
   hasProfileNickname?: boolean;
   fallbackTickets?: number;
   serverClockOffsetMs?: number;
+  myUserId?: string | null;
   myNickname?: string | null;
   onStoredTicketsSynced?: (storedTickets: number) => void;
   onOpenNicknameSetup?: () => void;
@@ -49,6 +50,7 @@ export function RecentMatchesModal({
   hasProfileNickname,
   fallbackTickets = 0,
   serverClockOffsetMs = 0,
+  myUserId = null,
   myNickname = null,
   onStoredTicketsSynced,
   onOpenNicknameSetup,
@@ -69,6 +71,9 @@ export function RecentMatchesModal({
     initialResponse: GodEyeAnalyzeResponse;
   } | null>(null);
   const godEyeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const openRequestSeqRef = useRef(0);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -109,7 +114,13 @@ export function RecentMatchesModal({
   }, [canLoadRecentMatches, onStoredTicketsSynced]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      openRequestSeqRef.current += 1;
+      stopGodEyeAudio(godEyeAudioRef.current, { clearSource: true });
+      setActiveReport(null);
+      setOpeningRoomId(null);
+      return;
+    }
     setToastMsg(null);
     void loadData();
   }, [isOpen, loadData]);
@@ -166,13 +177,20 @@ export function RecentMatchesModal({
       return;
     }
 
-    // Synchronously unlock shared HTMLAudioElement inside user tap for mobile autoplay
+    // Immediately stop any previous replay audio & synchronously unlock for mobile autoplay
+    stopGodEyeAudio(godEyeAudioRef.current, { clearSource: true });
     godEyeAudioRef.current = unlockGodEyeAudio();
+
+    openRequestSeqRef.current += 1;
+    const reqSeq = openRequestSeqRef.current;
 
     setOpeningRoomId(match.room_id);
     setToastMsg(null);
     try {
       const res = await invokeAnalyzeGodEye(match.room_id, 'open');
+      if (reqSeq !== openRequestSeqRef.current || !isOpenRef.current) {
+        return;
+      }
       const quotaPatch = extractQuotaPatchFromResponse(res);
       if (quotaPatch) {
         applyQuotaPatch(quotaPatch);
@@ -200,7 +218,9 @@ export function RecentMatchesModal({
         initialResponse: res,
       });
     } finally {
-      setOpeningRoomId(null);
+      if (reqSeq === openRequestSeqRef.current) {
+        setOpeningRoomId(null);
+      }
     }
   };
 
@@ -237,9 +257,6 @@ export function RecentMatchesModal({
                 >
                   최근 전적 (최대 10판)
                 </h2>
-                <p className="text-[10.5px] text-slate-400">
-                  종료된 경기의 명장면을 AI 신의 시선으로 복기하세요
-                </p>
               </div>
             </div>
 
@@ -302,7 +319,7 @@ export function RecentMatchesModal({
                   닉네임을 설정하고 한 판 플레이하면 최근 전적이 기록됩니다.
                 </p>
                 <p className="text-[11.5px] text-slate-400 leading-relaxed break-keep">
-                  공식 랭크전이나 친선전을 3핸드 이상 플레이하고 종료하면
+                  랭크전이나 친선전을 3핸드 이상 플레이하고 종료하면
                   <br />
                   이곳에서 최근 10판의 명장면을 AI 신의 시선으로 복기할 수 있어요.
                 </p>
@@ -350,7 +367,7 @@ export function RecentMatchesModal({
                   아직 종료된 온라인 경기 기록이 없어요
                 </p>
                 <p className="text-[11.5px] text-slate-400 leading-relaxed">
-                  공식 랭크전이나 친선전을 3핸드 이상 플레이하고 종료하면
+                  랭크전이나 친선전을 3핸드 이상 플레이하고 종료하면
                   <br />
                   이곳에서 최근 10판의 명장면을 다시 복기할 수 있어요.
                 </p>
@@ -393,7 +410,7 @@ export function RecentMatchesModal({
                               : 'bg-slate-800 border-slate-700 text-slate-300'
                           }`}
                         >
-                          {m.match_type === 'ranked' ? '공식 랭크' : '친선전'}
+                          {m.match_type === 'ranked' ? '랭크전' : '친선전'}
                         </span>
 
                         <span
@@ -502,12 +519,14 @@ export function RecentMatchesModal({
         </div>
       </div>
 
-      {/* Nested God Eye Report Overlay */}
+      {/* Nested God Eye Report Overlay (keyed by roomId for strict per-match isolation) */}
       <GodEyeReportModal
+        key={activeReport?.roomId ?? 'closed'}
         isOpen={Boolean(activeReport)}
         roomId={activeReport?.roomId ?? null}
         initialResponse={activeReport?.initialResponse ?? null}
         audioElement={godEyeAudioRef.current}
+        myUserId={myUserId}
         myNickname={myNickname}
         onClose={() => setActiveReport(null)}
         onQuotaUpdated={applyQuotaPatch}

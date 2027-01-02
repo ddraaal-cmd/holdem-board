@@ -77,8 +77,13 @@ export function unlockGodEyeAudio(): HTMLAudioElement | null {
 
 /**
  * Immediately stops any active Leda narration playback and rewinds to `0`.
+ * When `clearSource` is true (e.g. closing modal or switching replays), also clears
+ * `src` so previously buffered audio can never leak into the next replay.
  */
-export function stopGodEyeAudio(audio: HTMLAudioElement | null): void {
+export function stopGodEyeAudio(
+  audio: HTMLAudioElement | null,
+  options?: { clearSource?: boolean },
+): void {
   if (!audio) return;
   try {
     audio.pause();
@@ -89,6 +94,17 @@ export function stopGodEyeAudio(audio: HTMLAudioElement | null): void {
     audio.currentTime = 0;
   } catch {
     // Ignore seek errors when no media is loaded
+  }
+  if (options?.clearSource) {
+    try {
+      if (typeof audio.removeAttribute === 'function') {
+        audio.removeAttribute('src');
+      } else {
+        audio.src = '';
+      }
+    } catch {
+      // Ignore src reset errors
+    }
   }
 }
 

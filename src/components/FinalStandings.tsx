@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   Check,
@@ -74,6 +74,7 @@ interface FinalStandingsProps {
   isHost: boolean;
   isBusy: boolean;
   error?: string | null;
+  chatHeaderButton?: ReactNode;
   onEquipBadge: (badgeId: string | null) => Promise<{ ok: boolean; error?: string }>;
   onOpenAccountLink?: () => void;
   onReturnToWaitingRoom: () => Promise<void>;
@@ -165,6 +166,7 @@ export function FinalStandings({
   isHost,
   isBusy,
   error,
+  chatHeaderButton,
   onEquipBadge,
   onOpenAccountLink,
   onReturnToWaitingRoom,
@@ -453,8 +455,9 @@ export function FinalStandings({
   return (
     <div className="h-screen-dynamic overflow-hidden flex flex-col max-w-md md:max-w-xl mx-auto px-3.5 pt-4 pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-6">
       {/* Compact Champion Header (shrink-0) */}
-      <div className="relative shrink-0 text-center pb-3">
-        <div className="absolute top-0 right-0">
+      <div className="relative shrink-0 text-center pb-3 overflow-visible">
+        <div className="absolute top-0 right-0 flex items-center gap-1.5 overflow-visible">
+          {chatHeaderButton}
           <SoundToggleButton variant="icon" />
         </div>
         <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-amber-500/20 border-2 border-amber-400 shadow-lg shadow-amber-950/60 mb-2">
@@ -631,9 +634,6 @@ export function FinalStandings({
                   ? `오늘의 첫 1위 보상! AI 신의 시선 티켓 +1 (보유 ${myTicketCount}장)`
                   : `오늘의 첫 1위 달성! AI 신의 시선 티켓 최대 보유 중 (${myTicketCount}/10장)`}
               </div>
-              <p className="text-[10.5px] text-indigo-200/80 mt-0.5">
-                Phase 4 AI 신의 시선 복기 기능에서 바로 사용할 수 있습니다.
-              </p>
             </div>
           </div>
         )}
@@ -1105,10 +1105,12 @@ export function FinalStandings({
       {/* Online Ranked & Friendly: Interactive AI God's Eye Report & Card Peeling Modal */}
       {isOnlineMode && (
         <GodEyeReportModal
+          key={room.id}
           isOpen={isGodEyeModalOpen}
           roomId={room.id}
           initialResponse={godEyeReportResponse}
           audioElement={godEyeAudioRef.current}
+          myUserId={me?.user_id ?? myProfile?.user_id ?? null}
           mySeat={me?.seat_index ?? null}
           myNickname={me?.nickname ?? myProfile?.nickname ?? null}
           onClose={() => setIsGodEyeModalOpen(false)}

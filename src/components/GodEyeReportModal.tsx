@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle,
   Crown,
   Eye,
   Flame,
+  Loader2,
   Lock,
   Mic,
   Pause,
   Play,
-  RefreshCw,
   RotateCcw,
   Snowflake,
-  Sparkles,
   Unlock,
   Volume2,
   VolumeX,
@@ -29,10 +27,20 @@ import {
   invokeAnalyzeGodEye,
   isPeelTargetRevealed,
   makeCardPeelKey,
-  mapGodEyeErrorKo,
   requiresPeelForTarget,
   resolveCardPeelBadgeKind,
 } from '../lib/godEyeService';
+import {
+  DEEP_REPORT_LOADING_INTERVAL_MS,
+  DEEP_REPORT_LOADING_MESSAGES,
+  DEEP_REPORT_WAIT_TIMEOUT_MS,
+  buildHighlightTextSignature,
+  buildInstantMatchFlashSummary,
+  formatGodEyeDisplayText,
+  formatMatchSummaryScoreDelta,
+  makeGodEyeAudioCacheKey,
+  resolveDeepReportViewState,
+} from '../lib/godEyeText';
 import { loadDeckColorMode } from '../lib/uiPrefs';
 import {
   getSharedGodEyeAudio,
@@ -50,6 +58,8 @@ interface GodEyeReportModalProps {
   roomId: string | null;
   initialResponse: GodEyeAnalyzeResponse | null;
   audioElement?: HTMLAudioElement | null;
+  /** Optional current user's Supabase Auth user_id (exact match for viewer summary & row highlight). */
+  myUserId?: string | null;
   /** Optional current user's seat index (exact match for `내 패` badge from FinalStandings). */
   mySeat?: number | null;
   /** Optional current user's nickname (fallback match for `내 패` badge from RecentMatchesModal). */
@@ -59,45 +69,74 @@ interface GodEyeReportModalProps {
   onReportStatusChanged?: (roomId: string, status: GodEyeReportStatus) => void;
 }
 
-const POLL_INTERVAL_MS = 2500;
-const MAX_AUTO_POLLS = 24;
+const POLL_INTERVAL_MS = 2_500;
+const AUDIO_POLL_TIMEOUT_MS = 20_000;
+const MAX_CONSECUTIVE_POLL_ERRORS = 2;
 
 export function GodEyeReportModal({
   isOpen,
   roomId,
   initialResponse,
   audioElement,
+  myUserId = null,
   mySeat = null,
   myNickname = null,
   onClose,
   onQuotaUpdated,
   onReportStatusChanged,
 }: GodEyeReportModalProps) {
-  const [report, setReport] = useState<GodEyeAnalyzeResponse | null>(initialResponse);
+  const [reportState, setReportState] = useState<{
+    roomId: string | null;
+    data: GodEyeAnalyzeResponse | null;
+  }>(() => ({ roomId, data: initialResponse }));
   const [activeIdx, setActiveIdx] = useState(0);
   // Single source of truth for card peel state within one modal-open session (`${highlightId}:${seat}:${cardIndex}`)
   const [revealedCardKeys, setRevealedCardKeys] = useState<Set<string>>(() => new Set());
-  const [isRetrying, setIsRetrying] = useState(false);
-  const [isManualPolling, setIsManualPolling] = useState(false);
-  const [pollLimitReached, setPollLimitReached] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [deepReportTimedOut, setDeepReportTimedOut] = useState(false);
+  const [deepReportFailed, setDeepReportFailed] = useState(false);
+  const [loadingStepIdx, setLoadingStepIdx] = useState(0);
 
-  // Step 4-4: Voice narration playback & MP3 Blob preload state
+  // Voice narration playback & text-hash-keyed MP3 Blob preload state (`${roomId}:${highlightId}:${textHash}`)
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(() => isSoundEnabled());
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
-  const [preloadingIds, setPreloadingIds] = useState<Set<string>>(() => new Set());
-  const [playingHighlightId, setPlayingHighlightId] = useState<string | null>(null);
+  const [preloadingKeys, setPreloadingKeys] = useState<Set<string>>(() => new Set());
+  const [playingAudioKey, setPlayingAudioKey] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
-  const [autoplayBlockedHighlightId, setAutoplayBlockedHighlightId] = useState<string | null>(null);
+  const [autoplayBlockedAudioKey, setAutoplayBlockedAudioKey] = useState<string | null>(null);
 
-  const pollCountRef = useRef(0);
+  const consecutivePollErrorsRef = useRef(0);
   const revealedCardKeysRef = useRef<Set<string>>(new Set());
   const blobUrlsRef = useRef<Record<string, string>>({});
   const inFlightPreloadRef = useRef<Set<string>>(new Set());
+  const preloadAbortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const preloadSessionIdRef = useRef(0);
-  const playedHighlightIdsRef = useRef<Set<string>>(new Set());
+  const playedAudioKeysRef = useRef<Set<string>>(new Set());
   const playbackTokenRef = useRef(0);
+  const activeRoomIdRef = useRef<string | null>(isOpen ? roomId : null);
+  const asyncRequestSeqRef = useRef(0);
+
+  // Synchronously track active room so late async responses from a previous match never overwrite state
+  activeRoomIdRef.current = isOpen ? roomId : null;
+
+  // Synchronously derive room-matched report during render so Render 1 of Match B
+  // NEVER exposes Match A's stale `audio_urls` or `ai_json` to effects.
+  const report = useMemo<GodEyeAnalyzeResponse | null>(() => {
+    if (!isOpen || !roomId) return null;
+    if (reportState.roomId === roomId && reportState.data) {
+      const dataRoomId = reportState.data.facts_json?.match_summary?.room_id;
+      if (!dataRoomId || dataRoomId === roomId) {
+        return reportState.data;
+      }
+    }
+    if (initialResponse) {
+      const initRoomId = initialResponse.facts_json?.match_summary?.room_id;
+      if (!initRoomId || initRoomId === roomId) {
+        return initialResponse;
+      }
+    }
+    return null;
+  }, [isOpen, roomId, reportState, initialResponse]);
 
   const deckColorMode = useMemo(() => loadDeckColorMode(), [isOpen]);
 
@@ -106,23 +145,35 @@ export function GodEyeReportModal({
     [audioElement],
   );
 
-  const stopCurrentPlayback = useCallback(() => {
-    playbackTokenRef.current += 1;
-    const audio = resolveAudio();
-    if (audio) {
-      audio.onended = null;
-      audio.onerror = null;
-      audio.onpause = null;
-      stopGodEyeAudio(audio);
-    }
-    setPlayingHighlightId(null);
-    setIsSpeaking(false);
-    setIsPaused(false);
-    setAutoplayBlockedHighlightId(null);
-  }, [resolveAudio]);
+  const stopCurrentPlayback = useCallback(
+    (opts?: { clearSource?: boolean }) => {
+      playbackTokenRef.current += 1;
+      const audio = resolveAudio();
+      if (audio) {
+        audio.onended = null;
+        audio.onerror = null;
+        audio.onpause = null;
+        stopGodEyeAudio(audio, { clearSource: opts?.clearSource });
+      }
+      setPlayingAudioKey(null);
+      setIsSpeaking(false);
+      setIsPaused(false);
+      setAutoplayBlockedAudioKey(null);
+    },
+    [resolveAudio],
+  );
 
   const revokeAllPreloadedBlobs = useCallback(() => {
     preloadSessionIdRef.current += 1;
+    for (const controller of preloadAbortControllersRef.current.values()) {
+      try {
+        controller.abort();
+      } catch {
+        // Ignore abort errors
+      }
+    }
+    preloadAbortControllersRef.current.clear();
+
     const current = blobUrlsRef.current;
     for (const url of Object.values(current)) {
       try {
@@ -134,19 +185,30 @@ export function GodEyeReportModal({
     blobUrlsRef.current = {};
     inFlightPreloadRef.current.clear();
     setBlobUrls({});
-    setPreloadingIds(new Set());
+    setPreloadingKeys(new Set());
   }, []);
 
-  // Ensure audio stops and Blob URLs are revoked cleanly on unmount
+  // Ensure audio stops, in-flight requests abort, and Blob URLs are revoked cleanly on unmount
   useEffect(() => {
     return () => {
+      asyncRequestSeqRef.current += 1;
       playbackTokenRef.current += 1;
+      preloadSessionIdRef.current += 1;
+      for (const controller of preloadAbortControllersRef.current.values()) {
+        try {
+          controller.abort();
+        } catch {
+          // Ignore abort errors
+        }
+      }
+      preloadAbortControllersRef.current.clear();
+
       const audio = resolveAudio();
       if (audio) {
         audio.onended = null;
         audio.onerror = null;
         audio.onpause = null;
-        stopGodEyeAudio(audio);
+        stopGodEyeAudio(audio, { clearSource: true });
       }
       for (const url of Object.values(blobUrlsRef.current)) {
         try {
@@ -156,34 +218,41 @@ export function GodEyeReportModal({
         }
       }
       blobUrlsRef.current = {};
+      inFlightPreloadRef.current.clear();
     };
   }, [resolveAudio]);
 
   // Reset modal view, card-peel state, audio state & preloaded blobs whenever opened/closed/changed
   useEffect(() => {
+    asyncRequestSeqRef.current += 1;
+
     if (!isOpen) {
-      stopCurrentPlayback();
+      stopCurrentPlayback({ clearSource: true });
       revokeAllPreloadedBlobs();
-      playedHighlightIdsRef.current.clear();
+      playedAudioKeysRef.current.clear();
       revealedCardKeysRef.current = new Set();
       setRevealedCardKeys(new Set());
+      setReportState({ roomId: null, data: null });
+      setDeepReportTimedOut(false);
+      setDeepReportFailed(false);
+      setLoadingStepIdx(0);
+      consecutivePollErrorsRef.current = 0;
       return;
     }
 
-    stopCurrentPlayback();
+    stopCurrentPlayback({ clearSource: true });
     revokeAllPreloadedBlobs();
-    playedHighlightIdsRef.current.clear();
+    playedAudioKeysRef.current.clear();
 
-    setReport(initialResponse);
+    setReportState({ roomId, data: initialResponse });
     setActiveIdx(0);
     revealedCardKeysRef.current = new Set();
     setRevealedCardKeys(new Set());
-    setIsRetrying(false);
-    setIsManualPolling(false);
-    setPollLimitReached(false);
-    setActionError(null);
+    setDeepReportTimedOut(false);
+    setDeepReportFailed(false);
+    setLoadingStepIdx(0);
     setVoiceEnabled(isSoundEnabled());
-    pollCountRef.current = 0;
+    consecutivePollErrorsRef.current = 0;
 
     if (initialResponse) {
       const quotaPatch = extractQuotaPatchFromResponse(initialResponse);
@@ -197,9 +266,11 @@ export function GodEyeReportModal({
   }, [isOpen, roomId, initialResponse, stopCurrentPlayback, revokeAllPreloadedBlobs]);
 
   const handleClose = useCallback(() => {
-    stopCurrentPlayback();
+    asyncRequestSeqRef.current += 1;
+    stopCurrentPlayback({ clearSource: true });
+    revokeAllPreloadedBlobs();
     onClose();
-  }, [stopCurrentPlayback, onClose]);
+  }, [stopCurrentPlayback, revokeAllPreloadedBlobs, onClose]);
 
   // Close cleanly on ESC key (immediately stopping audio)
   useEffect(() => {
@@ -212,146 +283,291 @@ export function GodEyeReportModal({
   }, [isOpen, handleClose]);
 
   const runPollOnce = useCallback(
-    async (targetRoomId: string): Promise<GodEyeAnalyzeResponse | null> => {
-      const res = await invokeAnalyzeGodEye(targetRoomId, 'poll');
-      if (res.ok && res.status) {
-        setReport((prev) => ({
-          ...prev,
-          ...res,
-          access: prev?.access,
-        }));
-        if (onReportStatusChanged) {
-          onReportStatusChanged(targetRoomId, res.status);
+    async (
+      targetRoomId: string,
+      phase: 'deep_report' | 'audio_only',
+    ): Promise<GodEyeAnalyzeResponse | null> => {
+      const reqSeq = asyncRequestSeqRef.current;
+      try {
+        const res = await invokeAnalyzeGodEye(targetRoomId, 'poll');
+        // Guard: discard late poll responses if modal closed or switched matches
+        if (reqSeq !== asyncRequestSeqRef.current || activeRoomIdRef.current !== targetRoomId) {
+          return null;
         }
-        return res;
+        if (res.ok && res.status) {
+          consecutivePollErrorsRef.current = 0;
+          setReportState((prev) => {
+            const prevData = prev.roomId === targetRoomId ? prev.data : null;
+            return {
+              roomId: targetRoomId,
+              data: {
+                ...prevData,
+                ...res,
+                access: prevData?.access,
+              },
+            };
+          });
+          if (onReportStatusChanged) {
+            onReportStatusChanged(targetRoomId, res.status);
+          }
+          return res;
+        }
+
+        if (phase === 'deep_report') {
+          consecutivePollErrorsRef.current += 1;
+          const isTerminalError =
+            res.error === 'UNAUTHORIZED' ||
+            res.error === 'FORBIDDEN' ||
+            res.error === 'REPORT_NOT_FOUND';
+          if (isTerminalError || consecutivePollErrorsRef.current >= MAX_CONSECUTIVE_POLL_ERRORS) {
+            // Silent fallback: hide bottom deep report section without showing error banners
+            setDeepReportFailed(true);
+          }
+        }
+        return null;
+      } catch {
+        if (reqSeq !== asyncRequestSeqRef.current || activeRoomIdRef.current !== targetRoomId) {
+          return null;
+        }
+        if (phase === 'deep_report') {
+          consecutivePollErrorsRef.current += 1;
+          if (consecutivePollErrorsRef.current >= MAX_CONSECUTIVE_POLL_ERRORS) {
+            setDeepReportFailed(true);
+          }
+        }
+        return null;
       }
-      if (res.error) {
-        setActionError(mapGodEyeErrorKo(res.error));
-      }
-      return null;
     },
     [onReportStatusChanged],
   );
 
-  // Automatic 2.5s polling while text OR Leda audio is generating (max 24 polls / ~60s)
-  const needsBackgroundPolling =
-    report?.status === 'generating' || report?.audio_status === 'generating';
+  const facts = report?.facts_json ?? null;
+  const ai = report?.ai_json ?? null;
+  const status = report?.status ?? 'generating';
+  const audioStatus = report?.audio_status ?? 'unavailable';
 
-  useEffect(() => {
-    if (!isOpen || !roomId || !needsBackgroundPolling) return;
-    if (pollLimitReached) return;
+  const highlights = Array.isArray(facts?.highlights) ? facts.highlights : [];
+  const summaryPlayers = Array.isArray(facts?.match_summary?.players)
+    ? facts.match_summary.players
+    : [];
 
-    let cancelled = false;
-    const timer = window.setInterval(() => {
-      if (cancelled) return;
-      pollCountRef.current += 1;
-      if (pollCountRef.current > MAX_AUTO_POLLS) {
-        window.clearInterval(timer);
-        setPollLimitReached(true);
-        return;
-      }
-
-      void runPollOnce(roomId).then((nextRes) => {
-        if (cancelled || !nextRes) return;
-        const stillWorking =
-          nextRes.status === 'generating' || nextRes.audio_status === 'generating';
-        if (!stillWorking) {
-          window.clearInterval(timer);
-          setPollLimitReached(false);
-        }
-      });
-    }, POLL_INTERVAL_MS);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [isOpen, roomId, needsBackgroundPolling, pollLimitReached, runPollOnce]);
-
-  // Preload signed MP3 URLs into in-memory Blob URLs as soon as `audio_urls` arrives
   const safeAudioUrls = useMemo<Record<string, string>>(() => {
     const raw = report?.audio_urls;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
     return raw;
   }, [report?.audio_urls]);
 
+  const reportAiHighlights = useMemo(
+    () => (Array.isArray(report?.ai_json?.highlights) ? report.ai_json.highlights : []),
+    [report?.ai_json?.highlights],
+  );
+
+  const safeActiveIdx = Math.min(Math.max(0, activeIdx), Math.max(0, highlights.length - 1));
+  const activeHighlight = highlights[safeActiveIdx] ?? null;
+  const activeHighlightId = activeHighlight?.highlight_id ?? null;
+  const activeAiHighlight = activeHighlight
+    ? reportAiHighlights.find((item) => item.highlight_id === activeHighlight.highlight_id) ?? null
+    : null;
+
+  const deepReportViewState = resolveDeepReportViewState({
+    status,
+    ai,
+    hasActiveAiHighlight: Boolean(activeAiHighlight),
+    timedOut: deepReportTimedOut,
+    failed: deepReportFailed,
+  });
+  const isDeepReportReady = deepReportViewState === 'ready';
+  const isDeepReportLoading = deepReportViewState === 'loading';
+
+  // Phase 1 polling: wait up to 30s for background AI deep report (`status === 'generating'`)
+  // On timeout or repeated network/API failure, stop cleanly and hide bottom section silently.
   useEffect(() => {
-    if (!isOpen) return;
-    const entries = Object.entries(safeAudioUrls).filter(
-      ([hId, signedUrl]) =>
-        Boolean(hId) &&
-        typeof signedUrl === 'string' &&
-        signedUrl.length > 0 &&
-        !blobUrlsRef.current[hId] &&
-        !inFlightPreloadRef.current.has(hId),
+    if (!isOpen || !roomId || status !== 'generating' || deepReportTimedOut || deepReportFailed) {
+      return;
+    }
+
+    let cancelled = false;
+    const deadlineTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      setDeepReportTimedOut(true);
+    }, DEEP_REPORT_WAIT_TIMEOUT_MS);
+
+    const pollTimer = window.setInterval(() => {
+      if (cancelled) return;
+      void runPollOnce(roomId, 'deep_report').then((nextRes) => {
+        if (cancelled || !nextRes) return;
+        if (nextRes.status && nextRes.status !== 'generating') {
+          window.clearTimeout(deadlineTimer);
+          window.clearInterval(pollTimer);
+        }
+      });
+    }, POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(deadlineTimer);
+      window.clearInterval(pollTimer);
+    };
+  }, [isOpen, roomId, status, deepReportTimedOut, deepReportFailed, runPollOnce]);
+
+  // Phase 2 polling: once AI deep report is `ready`, quietly wait for Leda TTS audio URLs if still generating
+  useEffect(() => {
+    if (
+      !isOpen ||
+      !roomId ||
+      status !== 'ready' ||
+      ai?.is_fallback ||
+      audioStatus !== 'generating'
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const audioPollTimer = window.setInterval(() => {
+      if (cancelled) return;
+      void runPollOnce(roomId, 'audio_only').then((nextRes) => {
+        if (cancelled || !nextRes) return;
+        if (nextRes.audio_status && nextRes.audio_status !== 'generating') {
+          window.clearInterval(audioPollTimer);
+          window.clearTimeout(audioDeadlineTimer);
+        }
+      });
+    }, POLL_INTERVAL_MS);
+
+    const audioDeadlineTimer = window.setTimeout(() => {
+      cancelled = true;
+      window.clearInterval(audioPollTimer);
+    }, AUDIO_POLL_TIMEOUT_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(audioPollTimer);
+      window.clearTimeout(audioDeadlineTimer);
+    };
+  }, [isOpen, roomId, status, ai?.is_fallback, audioStatus, runPollOnce]);
+
+  // Rotate bottom loading messages every 3.5s while deep report is loading;
+  // strictly clears `setInterval` on completion, modal close, or switching hands/matches.
+  useEffect(() => {
+    setLoadingStepIdx(0);
+    if (!isOpen || !isDeepReportLoading) return;
+
+    const intervalId = window.setInterval(() => {
+      setLoadingStepIdx((prev) => (prev + 1) % DEEP_REPORT_LOADING_MESSAGES.length);
+    }, DEEP_REPORT_LOADING_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [isOpen, roomId, activeHighlightId, isDeepReportLoading]);
+
+  // Preload signed MP3 URLs ONLY for completed AI deep reports, keyed strictly by `${roomId}:${highlightId}:${textHash}`
+  const highlightAudioEntries = useMemo(() => {
+    if (!isOpen || !roomId || !isDeepReportReady) return [];
+    const out: Array<{ highlightId: string; cacheKey: string; signedUrl: string }> = [];
+    for (const aiItem of reportAiHighlights) {
+      const hId = aiItem.highlight_id;
+      const signedUrl = safeAudioUrls[hId];
+      if (!hId || typeof signedUrl !== 'string' || signedUrl.length === 0) continue;
+      const textSig = buildHighlightTextSignature(aiItem);
+      const cacheKey = makeGodEyeAudioCacheKey(roomId, hId, textSig);
+      if (!cacheKey) continue;
+      out.push({ highlightId: hId, cacheKey, signedUrl });
+    }
+    return out;
+  }, [isOpen, roomId, isDeepReportReady, reportAiHighlights, safeAudioUrls]);
+
+  useEffect(() => {
+    if (!isOpen || !roomId) return;
+    const entries = highlightAudioEntries.filter(
+      ({ cacheKey }) =>
+        !blobUrlsRef.current[cacheKey] && !inFlightPreloadRef.current.has(cacheKey),
     );
     if (entries.length === 0) return;
 
     const sessionId = preloadSessionIdRef.current;
+    const targetRoomId = roomId;
 
-    for (const [hId, signedUrl] of entries) {
-      inFlightPreloadRef.current.add(hId);
-      setPreloadingIds((prev) => {
+    for (const { cacheKey, signedUrl } of entries) {
+      const controller = new AbortController();
+      preloadAbortControllersRef.current.set(cacheKey, controller);
+      inFlightPreloadRef.current.add(cacheKey);
+      setPreloadingKeys((prev) => {
         const next = new Set(prev);
-        next.add(hId);
+        next.add(cacheKey);
         return next;
       });
 
-      void fetch(signedUrl)
+      void fetch(signedUrl, { signal: controller.signal })
         .then(async (res) => {
           if (!res.ok) throw new Error(`HTTP_${res.status}`);
           const rawBlob = await res.blob();
+          if (
+            controller.signal.aborted ||
+            preloadSessionIdRef.current !== sessionId ||
+            activeRoomIdRef.current !== targetRoomId
+          ) {
+            return;
+          }
           const audioBlob =
             rawBlob.type && rawBlob.type.startsWith('audio/')
               ? rawBlob
               : new Blob([rawBlob], { type: 'audio/mpeg' });
           const objectUrl = URL.createObjectURL(audioBlob);
 
-          if (preloadSessionIdRef.current !== sessionId) {
+          if (
+            controller.signal.aborted ||
+            preloadSessionIdRef.current !== sessionId ||
+            activeRoomIdRef.current !== targetRoomId
+          ) {
             URL.revokeObjectURL(objectUrl);
             return;
           }
 
-          blobUrlsRef.current[hId] = objectUrl;
-          setBlobUrls((prev) => ({ ...prev, [hId]: objectUrl }));
+          blobUrlsRef.current[cacheKey] = objectUrl;
+          setBlobUrls((prev) => ({ ...prev, [cacheKey]: objectUrl }));
         })
         .catch(() => {
-          // Graceful fallback: direct signed URL remains usable if Blob preload fails
+          // Aborted or network failure: direct signed URL remains usable for active text-hash key
         })
         .finally(() => {
-          inFlightPreloadRef.current.delete(hId);
+          if (preloadAbortControllersRef.current.get(cacheKey) === controller) {
+            preloadAbortControllersRef.current.delete(cacheKey);
+          }
+          inFlightPreloadRef.current.delete(cacheKey);
           if (preloadSessionIdRef.current === sessionId) {
-            setPreloadingIds((prev) => {
-              if (!prev.has(hId)) return prev;
+            setPreloadingKeys((prev) => {
+              if (!prev.has(cacheKey)) return prev;
               const next = new Set(prev);
-              next.delete(hId);
+              next.delete(cacheKey);
               return next;
             });
           }
         });
     }
-  }, [isOpen, safeAudioUrls]);
+  }, [isOpen, roomId, highlightAudioEntries]);
 
   const playHighlightAudio = useCallback(
     async (
-      highlightId: string,
-      opts: { isAutoPlay: boolean; overrideSrc?: string },
+      audioCacheKey: string,
+      opts: { isAutoPlay: boolean; overrideSrc?: string | null; fallbackSignedUrl?: string | null },
     ): Promise<boolean> => {
       const src =
         opts.overrideSrc ??
-        blobUrlsRef.current[highlightId] ??
-        safeAudioUrls[highlightId];
+        blobUrlsRef.current[audioCacheKey] ??
+        opts.fallbackSignedUrl ??
+        null;
 
       if (!src) return false;
-      if (opts.isAutoPlay && playedHighlightIdsRef.current.has(highlightId)) {
+      if (opts.isAutoPlay && playedAudioKeysRef.current.has(audioCacheKey)) {
         return false;
       }
 
       const audio = resolveAudio();
       if (!audio) return false;
 
-      // Mark immediately so overlapping renders never double-autoplay the same highlight
-      playedHighlightIdsRef.current.add(highlightId);
+      // Mark immediately so overlapping renders never double-autoplay the same text-hash key
+      playedAudioKeysRef.current.add(audioCacheKey);
 
       playbackTokenRef.current += 1;
       const token = playbackTokenRef.current;
@@ -366,7 +582,7 @@ export function GodEyeReportModal({
 
       let usedSignedUrlFallback = false;
       const attemptSignedUrlFallback = async (): Promise<boolean> => {
-        const fallbackSignedUrl = safeAudioUrls[highlightId];
+        const fallbackSignedUrl = opts.fallbackSignedUrl ?? null;
         const currentSrc = audio.currentSrc || audio.src || src;
         if (
           usedSignedUrlFallback ||
@@ -386,15 +602,15 @@ export function GodEyeReportModal({
           }
           setIsSpeaking(true);
           setIsPaused(false);
-          setAutoplayBlockedHighlightId(null);
+          setAutoplayBlockedAudioKey(null);
           return true;
         } catch (fallbackErr) {
           if (playbackTokenRef.current !== token) return false;
           setIsSpeaking(false);
           setIsPaused(false);
-          setPlayingHighlightId(null);
+          setPlayingAudioKey(null);
           if (isAutoPlayBlockedError(fallbackErr)) {
-            setAutoplayBlockedHighlightId(highlightId);
+            setAutoplayBlockedAudioKey(audioCacheKey);
           }
           return false;
         }
@@ -404,7 +620,7 @@ export function GodEyeReportModal({
         if (playbackTokenRef.current !== token) return;
         setIsSpeaking(false);
         setIsPaused(false);
-        setPlayingHighlightId(null);
+        setPlayingAudioKey(null);
       };
 
       audio.onpause = () => {
@@ -417,7 +633,7 @@ export function GodEyeReportModal({
 
       audio.onerror = () => {
         if (playbackTokenRef.current !== token) return;
-        const fallbackSignedUrl = safeAudioUrls[highlightId];
+        const fallbackSignedUrl = opts.fallbackSignedUrl ?? null;
         const currentSrc = audio.currentSrc || audio.src || src;
         if (
           !usedSignedUrlFallback &&
@@ -430,13 +646,13 @@ export function GodEyeReportModal({
         }
         setIsSpeaking(false);
         setIsPaused(false);
-        setPlayingHighlightId(null);
+        setPlayingAudioKey(null);
       };
 
-      setPlayingHighlightId(highlightId);
+      setPlayingAudioKey(audioCacheKey);
       setIsSpeaking(true);
       setIsPaused(false);
-      setAutoplayBlockedHighlightId(null);
+      setAutoplayBlockedAudioKey(null);
 
       try {
         await audio.play();
@@ -454,14 +670,14 @@ export function GodEyeReportModal({
         }
         setIsSpeaking(false);
         setIsPaused(false);
-        setPlayingHighlightId(null);
+        setPlayingAudioKey(null);
         if (isAutoPlayBlockedError(err)) {
-          setAutoplayBlockedHighlightId(highlightId);
+          setAutoplayBlockedAudioKey(audioCacheKey);
         }
         return false;
       }
     },
-    [safeAudioUrls, resolveAudio],
+    [resolveAudio],
   );
 
   const handlePauseAudio = useCallback(() => {
@@ -478,28 +694,32 @@ export function GodEyeReportModal({
 
   const handleResumeAudio = useCallback(async () => {
     const audio = resolveAudio();
-    if (!audio || !playingHighlightId) return;
+    if (!audio || !playingAudioKey) return;
     setVoiceEnabled(true);
-    setAutoplayBlockedHighlightId(null);
+    setAutoplayBlockedAudioKey(null);
     try {
       await audio.play();
       setIsSpeaking(true);
       setIsPaused(false);
     } catch (err) {
       if (isAutoPlayBlockedError(err)) {
-        setAutoplayBlockedHighlightId(playingHighlightId);
+        setAutoplayBlockedAudioKey(playingAudioKey);
       }
     }
-  }, [playingHighlightId, resolveAudio]);
+  }, [playingAudioKey, resolveAudio]);
 
   const handleReplayActiveHighlight = useCallback(
-    (highlightId: string) => {
+    (audioCacheKey: string, signedUrl: string | null) => {
       setVoiceEnabled(true);
-      const src = blobUrlsRef.current[highlightId] ?? safeAudioUrls[highlightId];
+      const src = blobUrlsRef.current[audioCacheKey] ?? signedUrl;
       if (!src) return;
-      void playHighlightAudio(highlightId, { isAutoPlay: false, overrideSrc: src });
+      void playHighlightAudio(audioCacheKey, {
+        isAutoPlay: false,
+        overrideSrc: src,
+        fallbackSignedUrl: signedUrl,
+      });
     },
-    [playHighlightAudio, safeAudioUrls],
+    [playHighlightAudio],
   );
 
   const handleToggleVoiceEnabled = useCallback(() => {
@@ -523,73 +743,6 @@ export function GodEyeReportModal({
     },
     [activeIdx, voiceEnabled, stopCurrentPlayback],
   );
-
-  const handleManualRefreshPoll = async () => {
-    if (!roomId || isManualPolling) return;
-    setActionError(null);
-    setIsManualPolling(true);
-    try {
-      pollCountRef.current = 0;
-      const nextRes = await runPollOnce(roomId);
-      if (nextRes && (nextRes.status === 'generating' || nextRes.audio_status === 'generating')) {
-        setPollLimitReached(false);
-      }
-    } finally {
-      setIsManualPolling(false);
-    }
-  };
-
-  // 100% Free Retry after HTTP 429 / API fallback (`mode: 'retry'`, ZERO ticket deduction!)
-  const handleFreeRetry = async () => {
-    if (!roomId || isRetrying) return;
-    setActionError(null);
-    setIsRetrying(true);
-    stopCurrentPlayback();
-    revokeAllPreloadedBlobs();
-    playedHighlightIdsRef.current.clear();
-    try {
-      const res = await invokeAnalyzeGodEye(roomId, 'retry');
-      if (res.ok && res.status) {
-        pollCountRef.current = 0;
-        setPollLimitReached(false);
-        setReport((prev) => ({
-          ...prev,
-          ...res,
-          access: prev?.access,
-        }));
-        if (onReportStatusChanged) {
-          onReportStatusChanged(roomId, res.status);
-        }
-      } else {
-        setActionError(mapGodEyeErrorKo(res.error));
-        if (res.error === 'RETRY_LIMIT_REACHED') {
-          setReport((prev) => (prev ? { ...prev, can_retry: false, retry_count: 3 } : prev));
-        }
-      }
-    } finally {
-      setIsRetrying(false);
-    }
-  };
-
-  const facts = report?.facts_json ?? null;
-  const ai = report?.ai_json ?? null;
-  const status = report?.status ?? 'generating';
-  const audioStatus = report?.audio_status ?? 'unavailable';
-  const isGenerating = status === 'generating';
-  const isFallback = status === 'fallback';
-  const canRetry = Boolean(report?.can_retry && (report?.retry_count ?? 0) < 3);
-
-  const highlights = Array.isArray(facts?.highlights) ? facts.highlights : [];
-  const summaryPlayers = Array.isArray(facts?.match_summary?.players)
-    ? facts.match_summary.players
-    : [];
-  const aiHighlights = Array.isArray(ai?.highlights) ? ai.highlights : [];
-
-  const safeActiveIdx = Math.min(Math.max(0, activeIdx), Math.max(0, highlights.length - 1));
-  const activeHighlight = highlights[safeActiveIdx] ?? null;
-  const activeAiHighlight = activeHighlight
-    ? aiHighlights.find((item) => item.highlight_id === activeHighlight.highlight_id) ?? null
-    : null;
 
   const activePeelTargets = Array.isArray(activeHighlight?.peel_targets)
     ? activeHighlight.peel_targets
@@ -620,44 +773,54 @@ export function GodEyeReportModal({
     : 0;
   const isCommentaryLocked = activeUnpeeledCount > 0;
 
-  // Prefer in-memory Blob URL for zero-latency playback; fall back to signed URL once preload settles
-  const activeHighlightId = activeHighlight?.highlight_id ?? null;
-  const activeSignedUrl = activeHighlightId ? safeAudioUrls[activeHighlightId] ?? null : null;
-  const activeBlobUrl = activeHighlightId ? blobUrls[activeHighlightId] ?? null : null;
-  const isPreloadingActive = activeHighlightId ? preloadingIds.has(activeHighlightId) : false;
+  // Bind audio lookup STRICTLY to the completed AI deep report text hash (`${roomId}:${highlightId}:${textHash}`)
+  const activeTextSignature = isDeepReportReady
+    ? buildHighlightTextSignature(activeAiHighlight)
+    : '';
+  const activeAudioCacheKey = isDeepReportReady
+    ? makeGodEyeAudioCacheKey(roomId, activeHighlightId, activeTextSignature)
+    : null;
+  const activeSignedUrl =
+    isDeepReportReady && activeHighlightId && activeAudioCacheKey
+      ? safeAudioUrls[activeHighlightId] ?? null
+      : null;
+  const activeBlobUrl = activeAudioCacheKey ? blobUrls[activeAudioCacheKey] ?? null : null;
+  const isPreloadingActive = activeAudioCacheKey ? preloadingKeys.has(activeAudioCacheKey) : false;
   const activeReadyAudioSrc =
     activeBlobUrl ?? (!isPreloadingActive && activeSignedUrl ? activeSignedUrl : null);
   const activeAnyAudioSrc = activeBlobUrl ?? activeSignedUrl;
 
   const isAudioStillPreparing =
-    audioStatus === 'generating' ||
-    (audioStatus === 'ready' && Boolean(activeSignedUrl) && isPreloadingActive);
+    isDeepReportReady &&
+    (audioStatus === 'generating' ||
+      (audioStatus === 'ready' && Boolean(activeSignedUrl) && isPreloadingActive));
 
   // Strict Auto-Play Effect:
-  //   - Fires on pure-showdown highlights (0 hidden cards) right upon entering the tab
-  //   - Fires immediately when preloaded audio arrives AFTER user finished peeling all hidden cards
-  //   - NEVER fires if >= 1 hidden card remains unpeeled or if already in `playedHighlightIds`
+  //   - Fires ONLY when the bottom AI deep report is ready and all hidden cards are revealed
+  //   - Keyed by completed report text hash (`activeAudioCacheKey`) so it never conflicts with cache/AbortController
   useEffect(() => {
-    if (!isOpen || !activeHighlightId) return;
+    if (!isOpen || !isDeepReportReady || !activeAudioCacheKey) return;
     const canAutoPlay = shouldAutoPlayHighlightAudio({
-      highlightId: activeHighlightId,
-      isGeneratingText: isGenerating,
+      highlightId: activeAudioCacheKey,
+      isGeneratingText: !isDeepReportReady,
       unpeeledHiddenCount: activeUnpeeledCount,
       voiceEnabled,
       hasAudioSource: Boolean(activeReadyAudioSrc),
-      alreadyPlayedIds: playedHighlightIdsRef.current,
+      alreadyPlayedIds: playedAudioKeysRef.current,
     });
 
     if (canAutoPlay && activeReadyAudioSrc) {
-      void playHighlightAudio(activeHighlightId, {
+      void playHighlightAudio(activeAudioCacheKey, {
         isAutoPlay: true,
         overrideSrc: activeReadyAudioSrc,
+        fallbackSignedUrl: activeSignedUrl,
       });
     }
   }, [
     isOpen,
-    activeHighlightId,
-    isGenerating,
+    isDeepReportReady,
+    activeAudioCacheKey,
+    activeSignedUrl,
     activeUnpeeledCount,
     voiceEnabled,
     activeReadyAudioSrc,
@@ -689,22 +852,25 @@ export function GodEyeReportModal({
     }
 
     const immediateSrc = activeReadyAudioSrc ?? activeAnyAudioSrc;
-    const canPlayNow = shouldAutoPlayHighlightAudio({
-      highlightId,
-      isGeneratingText: isGenerating,
-      unpeeledHiddenCount: 0,
-      voiceEnabled,
-      hasAudioSource: Boolean(immediateSrc),
-      alreadyPlayedIds: playedHighlightIdsRef.current,
-    });
+    const canPlayNow =
+      isDeepReportReady &&
+      shouldAutoPlayHighlightAudio({
+        highlightId: activeAudioCacheKey,
+        isGeneratingText: false,
+        unpeeledHiddenCount: 0,
+        voiceEnabled,
+        hasAudioSource: Boolean(immediateSrc),
+        alreadyPlayedIds: playedAudioKeysRef.current,
+      });
 
-    if (canPlayNow && immediateSrc) {
+    if (canPlayNow && activeAudioCacheKey && immediateSrc) {
       // Invoke directly inside pointer/click gesture for maximum iOS Safari reliability
-      void playHighlightAudio(highlightId, {
+      void playHighlightAudio(activeAudioCacheKey, {
         isAutoPlay: true,
         overrideSrc: immediateSrc,
+        fallbackSignedUrl: activeSignedUrl,
       });
-    } else if (!voiceEnabled || audioStatus === 'unavailable') {
+    } else if (!voiceEnabled || !isDeepReportReady || audioStatus === 'unavailable') {
       window.setTimeout(() => playBadgeUnlock(), 180);
     }
   };
@@ -725,32 +891,52 @@ export function GodEyeReportModal({
     setRevealedCardKeys(nextKeys);
 
     const immediateSrc = activeReadyAudioSrc ?? activeAnyAudioSrc;
-    const canPlayNow = shouldAutoPlayHighlightAudio({
-      highlightId: hId,
-      isGeneratingText: isGenerating,
-      unpeeledHiddenCount: 0,
-      voiceEnabled,
-      hasAudioSource: Boolean(immediateSrc),
-      alreadyPlayedIds: playedHighlightIdsRef.current,
-    });
+    const canPlayNow =
+      isDeepReportReady &&
+      shouldAutoPlayHighlightAudio({
+        highlightId: activeAudioCacheKey,
+        isGeneratingText: false,
+        unpeeledHiddenCount: 0,
+        voiceEnabled,
+        hasAudioSource: Boolean(immediateSrc),
+        alreadyPlayedIds: playedAudioKeysRef.current,
+      });
 
-    if (canPlayNow && immediateSrc) {
-      void playHighlightAudio(hId, {
+    if (canPlayNow && activeAudioCacheKey && immediateSrc) {
+      void playHighlightAudio(activeAudioCacheKey, {
         isAutoPlay: true,
         overrideSrc: immediateSrc,
+        fallbackSignedUrl: activeSignedUrl,
       });
-    } else if (!voiceEnabled || audioStatus === 'unavailable') {
+    } else if (!voiceEnabled || !isDeepReportReady || audioStatus === 'unavailable') {
       playBadgeUnlock();
     }
   };
 
   const matchLabel = facts.match_summary.match_type === 'ranked' ? '공식 랭크전' : '친선전';
+  const matchFlashSummary = buildInstantMatchFlashSummary(facts, {
+    myUserId,
+    mySeat,
+    myNickname,
+  });
+  const orderedSummaryPlayers = [...summaryPlayers].sort((a, b) => {
+    const ra = a.final_rank ?? 999;
+    const rb = b.final_rank ?? 999;
+    if (ra !== rb) return ra - rb;
+    return a.seat - b.seat;
+  });
   const activeCatMeta = activeHighlight ? getGodEyeCategoryMeta(activeHighlight.category_code) : null;
-  const isThisSpeaking = Boolean(activeHighlightId && playingHighlightId === activeHighlightId && isSpeaking);
-  const isThisPaused = Boolean(activeHighlightId && playingHighlightId === activeHighlightId && isPaused);
-  const isThisAutoplayBlocked = Boolean(
-    activeHighlightId && autoplayBlockedHighlightId === activeHighlightId,
+  const isThisSpeaking = Boolean(
+    activeAudioCacheKey && playingAudioKey === activeAudioCacheKey && isSpeaking,
   );
+  const isThisPaused = Boolean(
+    activeAudioCacheKey && playingAudioKey === activeAudioCacheKey && isPaused,
+  );
+  const isThisAutoplayBlocked = Boolean(
+    activeAudioCacheKey && autoplayBlockedAudioKey === activeAudioCacheKey,
+  );
+  const activeLoadingMessage =
+    DEEP_REPORT_LOADING_MESSAGES[loadingStepIdx % DEEP_REPORT_LOADING_MESSAGES.length];
 
   return (
     <div
@@ -829,107 +1015,91 @@ export function GodEyeReportModal({
 
         {/* Scrollable Content Body (with Mobile Safe-Zone bottom clearance) */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-6 space-y-3.5">
-          {/* Match Summary Headline Card (Instant Facts + Live AI Skeleton/Headline) */}
+          {/* Match Summary Card (Instant & Stable from facts_json — zero flicker, zero fallback banners) */}
           <section className="rounded-2xl bg-gradient-to-br from-indigo-950/65 via-slate-900 to-slate-950 border border-indigo-400/40 p-3.5 space-y-2.5">
-            {isGenerating ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/50 text-[11px] font-extrabold text-cyan-200">
-                    <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                    <span>AI 심판이 리플레이 판독 중...</span>
-                  </span>
-                  {pollLimitReached && (
-                    <button
-                      type="button"
-                      disabled={isManualPolling}
-                      onClick={() => void handleManualRefreshPoll()}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10.5px] font-bold text-slate-200 active:scale-95 touch-manipulation"
-                    >
-                      <RefreshCw className={`w-3 h-3 ${isManualPolling ? 'animate-spin' : ''}`} />
-                      <span>새로고침</span>
-                    </button>
-                  )}
-                </div>
-                <div className="h-5 w-3/4 rounded-lg bg-slate-800/90 animate-pulse" />
-                <div className="h-3.5 w-full rounded-lg bg-slate-800/70 animate-pulse" />
-                <div className="h-3.5 w-2/3 rounded-lg bg-slate-800/60 animate-pulse" />
-              </div>
-            ) : ai ? (
-              <div className="space-y-1.5 animate-god-eye-unblur">
-                <h3 className="text-base sm:text-lg font-black text-amber-300 leading-snug">
-                  {ai.match_headline}
-                </h3>
-                <p className="text-xs sm:text-[13px] text-slate-200 leading-relaxed">
-                  {ai.match_one_liner}
-                </p>
-              </div>
-            ) : null}
+            <div className="space-y-1.5">
+              <h3 className="text-base sm:text-lg font-black text-amber-300 leading-snug">
+                {matchFlashSummary.headline}
+              </h3>
+              <p className="text-xs sm:text-[13px] text-slate-200 leading-relaxed">
+                {matchFlashSummary.oneLiner}
+              </p>
+            </div>
 
-            {/* Compact Standings Strip (ZERO AI/bot labels — pure nicknames!) */}
-            {summaryPlayers.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/10">
-                {summaryPlayers.map((p) => (
-                  <span
-                    key={`summary-seat-${p.seat}`}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10.5px] font-bold border ${
-                      p.final_rank === 1
-                        ? 'bg-amber-400/15 border-amber-400/50 text-amber-200'
-                        : 'bg-slate-900/90 border-slate-800 text-slate-300'
-                    }`}
-                  >
-                    {p.final_rank === 1 && <Crown className="w-3 h-3 text-amber-300 shrink-0" />}
-                    <span>{p.final_rank ? `${p.final_rank}위` : '-'}</span>
-                    <span className="truncate max-w-[78px]">{p.nickname}</span>
-                    {facts.match_summary.match_type === 'ranked' && p.lp_delta !== null && (
-                      <span
-                        className={`font-mono text-[10px] ${
-                          p.lp_delta > 0
-                            ? 'text-emerald-300'
-                            : p.lp_delta < 0
-                              ? 'text-rose-300'
-                              : 'text-slate-400'
-                        }`}
-                      >
-                        {p.lp_delta > 0 ? `+${p.lp_delta}` : p.lp_delta}
-                      </span>
-                    )}
-                  </span>
-                ))}
+            {/* Standings List: My-Row Highlight + Mode-Specific `+-Score` (`tabular-nums`, ZERO AI/bot labels) */}
+            {orderedSummaryPlayers.length > 0 && (
+              <div className="space-y-1.5 pt-2.5 border-t border-white/10">
+                {orderedSummaryPlayers.map((p) => {
+                  const isMe = matchFlashSummary.mySeat !== null && p.seat === matchFlashSummary.mySeat;
+                  const isFirst = p.final_rank === 1;
+                  const scoreDelta = formatMatchSummaryScoreDelta(
+                    p,
+                    facts.match_summary.match_type,
+                  );
+
+                  return (
+                    <div
+                      key={`summary-seat-${p.seat}`}
+                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border transition ${
+                        isMe
+                          ? 'bg-cyan-500/12 border-cyan-400/55 ring-1 ring-cyan-400/20'
+                          : isFirst
+                            ? 'bg-amber-400/10 border-amber-400/40'
+                            : 'bg-slate-900/80 border-slate-800/90'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`inline-flex items-center justify-center gap-0.5 min-w-[2.45rem] px-1.5 py-0.5 rounded-lg text-[10.5px] font-black tabular-nums shrink-0 ${
+                            isFirst
+                              ? 'bg-amber-400/20 text-amber-200 border border-amber-400/45'
+                              : isMe
+                                ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-300/45'
+                                : 'bg-slate-800/90 text-slate-300 border border-slate-700/80'
+                          }`}
+                        >
+                          {isFirst && <Crown className="w-3 h-3 text-amber-300 shrink-0" />}
+                          <span>{p.final_rank ? `${p.final_rank}위` : '-'}</span>
+                        </span>
+
+                        <span
+                          className={`text-xs font-bold truncate ${
+                            isMe
+                              ? 'text-cyan-100'
+                              : isFirst
+                                ? 'text-amber-100'
+                                : 'text-slate-200'
+                          }`}
+                        >
+                          {p.nickname}
+                        </span>
+
+                        {isMe && (
+                          <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded-full bg-cyan-400/20 border border-cyan-300/60 text-cyan-200 leading-none shrink-0">
+                            나
+                          </span>
+                        )}
+                      </div>
+
+                      {scoreDelta && (
+                        <span
+                          className={`inline-flex items-center justify-end min-w-[4.25rem] px-2 py-0.5 rounded-lg border font-mono text-[11px] font-extrabold tabular-nums whitespace-nowrap shrink-0 ${
+                            scoreDelta.tone === 'positive'
+                              ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
+                              : scoreDelta.tone === 'negative'
+                                ? 'bg-rose-500/12 border-rose-400/40 text-rose-300'
+                                : 'bg-slate-800/90 border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          {scoreDelta.label}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
-
-          {/* Fallback Notice Banner + 100% Free Retry Button (when `status === 'fallback'`) */}
-          {isFallback && (
-            <div className="rounded-2xl bg-amber-950/45 border border-amber-400/45 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex items-start gap-2 min-w-0">
-                <AlertCircle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-                <p className="text-[11.5px] font-semibold text-amber-100 leading-snug">
-                  AI 심판이 잠시 바빠서 속보 요약으로 먼저 보여드려요.
-                </p>
-              </div>
-              {canRetry && (
-                <button
-                  type="button"
-                  disabled={isRetrying}
-                  onClick={() => void handleFreeRetry()}
-                  className="shrink-0 min-h-[38px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-cyan-300 hover:from-amber-300 hover:to-cyan-200 text-slate-950 active:scale-[0.98] disabled:opacity-50 touch-manipulation transition flex flex-col items-center justify-center leading-tight shadow-md shadow-amber-950/40"
-                >
-                  <span className="inline-flex items-center gap-1 text-[11px] font-black">
-                    <RefreshCw className={`w-3 h-3 ${isRetrying ? 'animate-spin' : ''}`} />
-                    <span>{isRetrying ? '다시 부르는 중...' : '무료로 AI 심판 다시 부르기'}</span>
-                  </span>
-                  <span className="text-[9.5px] font-extrabold text-slate-800">티켓 차감 없음</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {actionError && (
-            <div className="rounded-xl bg-rose-950/70 border border-rose-500/45 px-3 py-2 text-xs font-semibold text-rose-200">
-              {actionError}
-            </div>
-          )}
 
           {/* Highlight Navigation Tabs (기본 3개 + 초특급 보너스 1개) */}
           {highlights.length > 0 && (
@@ -1021,22 +1191,6 @@ export function GodEyeReportModal({
                     <span>❄️ 얼음심장 저격 성공!</span>
                   </div>
                 )}
-
-                {isGenerating ? (
-                  <div className="space-y-1.5 pt-1">
-                    <div className="h-4 w-2/3 rounded bg-slate-800 animate-pulse" />
-                    <div className="h-3.5 w-full rounded bg-slate-800/70 animate-pulse" />
-                  </div>
-                ) : activeAiHighlight ? (
-                  <div className="space-y-1 pt-0.5">
-                    <h4 className="text-sm sm:text-base font-black text-slate-50 leading-snug">
-                      {activeAiHighlight.witty_title}
-                    </h4>
-                    <p className="text-xs font-semibold text-cyan-200/95 leading-relaxed">
-                      “{activeAiHighlight.spoiler_teaser}”
-                    </p>
-                  </div>
-                ) : null}
 
                 {/* Fact Board: Community Cards + Key Actions Timeline */}
                 <div className="pt-2 border-t border-slate-800/80 space-y-2.5">
@@ -1150,154 +1304,182 @@ export function GodEyeReportModal({
                 </div>
               )}
 
-              {/* Anti-Spoiler Referee Commentary Box + Leda Voice Narration Controls */}
-              <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950/35 to-slate-950 border border-indigo-400/40 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-black text-indigo-200 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                      <span>심판 중계 해설</span>
-                    </span>
+              {/* Bottom Section: AI God's Eye Deep Commentary & TTS (loading -> ready; silently hidden on final failure/timeout) */}
+              {deepReportViewState !== 'hidden' && (
+                <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950/35 to-slate-950 border border-indigo-400/40 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-black text-indigo-200 flex items-center gap-1.5">
+                        <span>🎙️ AI 신의 시선</span>
+                      </span>
 
-                    {/* Live Speaking Equalizer Wave */}
-                    {isThisSpeaking && (
-                      <span
-                        aria-label="심판 음성 재생 중"
-                        className="inline-flex items-end gap-[2.5px] h-3.5 px-1.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/50"
+                      {/* Live Speaking Equalizer Wave */}
+                      {isThisSpeaking && (
+                        <span
+                          aria-label="심판 음성 재생 중"
+                          className="inline-flex items-end gap-[2.5px] h-3.5 px-1.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/50"
+                        >
+                          <span
+                            className="w-[2.5px] h-2.5 rounded-full bg-cyan-300 god-eye-wave-bar"
+                            style={{ animationDelay: '0ms' }}
+                          />
+                          <span
+                            className="w-[2.5px] h-3 rounded-full bg-amber-300 god-eye-wave-bar"
+                            style={{ animationDelay: '160ms' }}
+                          />
+                          <span
+                            className="w-[2.5px] h-2 rounded-full bg-cyan-300 god-eye-wave-bar"
+                            style={{ animationDelay: '320ms' }}
+                          />
+                          <span
+                            className="w-[2.5px] h-2.5 rounded-full bg-emerald-300 god-eye-wave-bar"
+                            style={{ animationDelay: '480ms' }}
+                          />
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Right side: Voice Controls & MVP Reaction (only when deep report is ready) */}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {isDeepReportReady && !isCommentaryLocked && activeHighlightId && (
+                        <>
+                          {voiceEnabled && isAudioStillPreparing && !activeReadyAudioSrc && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/45 text-[10px] font-extrabold text-cyan-200 animate-pulse">
+                              <Mic className="w-3 h-3 text-cyan-300 shrink-0" />
+                              <span>🎙️ 심판 음성 준비 중...</span>
+                            </span>
+                          )}
+
+                          {isThisSpeaking && (
+                            <button
+                              type="button"
+                              onClick={handlePauseAudio}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/95 hover:bg-slate-700 border border-cyan-400/50 text-[10px] font-extrabold text-cyan-200 active:scale-95 touch-manipulation transition"
+                            >
+                              <Pause className="w-3 h-3" />
+                              <span>일시정지</span>
+                            </button>
+                          )}
+
+                          {isThisPaused && (
+                            <button
+                              type="button"
+                              onClick={() => void handleResumeAudio()}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-[10px] font-extrabold text-cyan-100 active:scale-95 touch-manipulation transition"
+                            >
+                              <Play className="w-3 h-3" />
+                              <span>이어 듣기</span>
+                            </button>
+                          )}
+
+                          {activeAudioCacheKey && activeAnyAudioSrc && !isThisAutoplayBlocked && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleReplayActiveHighlight(activeAudioCacheKey, activeSignedUrl)
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-[10px] font-extrabold text-slate-200 active:scale-95 touch-manipulation transition"
+                            >
+                              <RotateCcw className="w-3 h-3 text-amber-300" />
+                              <span>다시 듣기</span>
+                            </button>
+                          )}
+                        </>
+                      )}
+
+                      {isDeepReportReady && !isCommentaryLocked && activeAiHighlight && (
+                        <span className="animate-lp-pop inline-flex items-center px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400/25 to-fuchsia-500/25 border border-amber-400/60 text-[10.5px] font-black text-amber-200">
+                          {formatGodEyeDisplayText(activeAiHighlight.mvp_reaction)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Quiet 1-Click Fallback Pill ONLY when Browser Autoplay Raises NotAllowedError */}
+                  {isDeepReportReady &&
+                    !isCommentaryLocked &&
+                    activeAudioCacheKey &&
+                    isThisAutoplayBlocked &&
+                    activeAnyAudioSrc && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleReplayActiveHighlight(activeAudioCacheKey, activeSignedUrl)
+                        }
+                        className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-500/20 to-indigo-500/25 hover:from-cyan-500/30 hover:to-indigo-500/35 border border-cyan-400/60 text-xs font-extrabold text-cyan-100 flex items-center justify-center gap-1.5 active:scale-[0.99] touch-manipulation transition"
                       >
-                        <span
-                          className="w-[2.5px] h-2.5 rounded-full bg-cyan-300 god-eye-wave-bar"
-                          style={{ animationDelay: '0ms' }}
-                        />
-                        <span
-                          className="w-[2.5px] h-3 rounded-full bg-amber-300 god-eye-wave-bar"
-                          style={{ animationDelay: '160ms' }}
-                        />
-                        <span
-                          className="w-[2.5px] h-2 rounded-full bg-cyan-300 god-eye-wave-bar"
-                          style={{ animationDelay: '320ms' }}
-                        />
-                        <span
-                          className="w-[2.5px] h-2.5 rounded-full bg-emerald-300 god-eye-wave-bar"
-                          style={{ animationDelay: '480ms' }}
-                        />
-                      </span>
+                        <Volume2 className="w-4 h-4 text-cyan-300 shrink-0" />
+                        <span>🔊 탭해서 심판 음성 듣기</span>
+                      </button>
                     )}
-                  </div>
 
-                  {/* Right side: Voice Controls OR MVP Reaction */}
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {!isGenerating && !isCommentaryLocked && activeHighlightId && (
-                      <>
-                        {voiceEnabled && isAudioStillPreparing && !activeReadyAudioSrc && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/45 text-[10px] font-extrabold text-cyan-200 animate-pulse">
-                            <Mic className="w-3 h-3 text-cyan-300 shrink-0" />
-                            <span>🎙️ 심판 음성 준비 중...</span>
+                  {isDeepReportLoading ? (
+                    <div className="rounded-xl bg-slate-950/65 border border-indigo-400/25 px-3.5 py-4 flex flex-col items-center justify-center gap-2.5 text-center">
+                      <div className="inline-flex items-center gap-2 text-cyan-200">
+                        <Loader2 className="w-4 h-4 animate-spin text-cyan-300 shrink-0" />
+                        <span
+                          key={`loading-msg-${loadingStepIdx}`}
+                          className="text-xs sm:text-[13px] font-extrabold text-cyan-100 animate-god-eye-loading-fade"
+                        >
+                          {activeLoadingMessage}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5" aria-hidden="true">
+                        {DEEP_REPORT_LOADING_MESSAGES.map((_, idx) => (
+                          <span
+                            key={`loading-dot-${idx}`}
+                            className={`h-1.5 rounded-full transition-all duration-300 ${
+                              idx === loadingStepIdx
+                                ? 'w-4 bg-cyan-300'
+                                : 'w-1.5 bg-slate-700'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ) : isCommentaryLocked ? (
+                    <div className="space-y-2">
+                      {activeAiHighlight?.spoiler_teaser && (
+                        <p className="text-xs font-semibold text-cyan-200/95 leading-relaxed">
+                          “{formatGodEyeDisplayText(activeAiHighlight.spoiler_teaser)}”
+                        </p>
+                      )}
+                      <div className="relative rounded-xl overflow-hidden bg-slate-950/85 border border-cyan-500/35 p-3.5">
+                        {/* Blurred dummy text — never exposes real spoiler text in screen DOM before reveal! */}
+                        <div
+                          aria-hidden="true"
+                          className="blur-md select-none pointer-events-none space-y-1.5 opacity-45"
+                        >
+                          <p className="text-xs text-slate-300">
+                            숨겨진 패의 정체가 공개되는 순간 테이블을 뒤집어 놓은 결정적 한 방의
+                            비하인드 해설이 펼쳐집니다.
+                          </p>
+                          <p className="text-xs text-slate-400">
+                            과연 배짱 승부였을까요, 아니면 눈물의 큰 패 접기였을까요?
+                          </p>
+                        </div>
+
+                        {/* Lock Overlay */}
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-slate-950/55 px-3 text-center">
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900/95 border border-cyan-400/55 text-[11px] font-extrabold text-cyan-100 shadow-lg">
+                            <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                            <span>숨겨진 카드를 쪼여 확인하면 심판 해설이 열립니다</span>
                           </span>
-                        )}
-
-                        {isThisSpeaking && (
-                          <button
-                            type="button"
-                            onClick={handlePauseAudio}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/95 hover:bg-slate-700 border border-cyan-400/50 text-[10px] font-extrabold text-cyan-200 active:scale-95 touch-manipulation transition"
-                          >
-                            <Pause className="w-3 h-3" />
-                            <span>일시정지</span>
-                          </button>
-                        )}
-
-                        {isThisPaused && (
-                          <button
-                            type="button"
-                            onClick={() => void handleResumeAudio()}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-[10px] font-extrabold text-cyan-100 active:scale-95 touch-manipulation transition"
-                          >
-                            <Play className="w-3 h-3" />
-                            <span>이어 듣기</span>
-                          </button>
-                        )}
-
-                        {activeAnyAudioSrc && !isThisAutoplayBlocked && (
-                          <button
-                            type="button"
-                            onClick={() => handleReplayActiveHighlight(activeHighlightId)}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-[10px] font-extrabold text-slate-200 active:scale-95 touch-manipulation transition"
-                          >
-                            <RotateCcw className="w-3 h-3 text-amber-300" />
-                            <span>다시 듣기</span>
-                          </button>
-                        )}
-                      </>
-                    )}
-
-                    {!isGenerating && !isCommentaryLocked && activeAiHighlight && (
-                      <span className="animate-lp-pop inline-flex items-center px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400/25 to-fuchsia-500/25 border border-amber-400/60 text-[10.5px] font-black text-amber-200">
-                        {activeAiHighlight.mvp_reaction}
-                      </span>
-                    )}
-                  </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : activeAiHighlight ? (
+                    <div className="animate-god-eye-unblur space-y-1.5">
+                      <h4 className="text-sm sm:text-[15px] font-black text-amber-200 leading-snug">
+                        {formatGodEyeDisplayText(activeAiHighlight.witty_title)}
+                      </h4>
+                      <p className="text-xs sm:text-[13.5px] text-slate-100 leading-relaxed font-medium">
+                        {formatGodEyeDisplayText(activeAiHighlight.commentary)}
+                      </p>
+                    </div>
+                  ) : null}
                 </div>
-
-                {/* Quiet 1-Click Fallback Pill ONLY when Browser Autoplay Raises NotAllowedError */}
-                {!isGenerating &&
-                  !isCommentaryLocked &&
-                  activeHighlightId &&
-                  isThisAutoplayBlocked &&
-                  activeAnyAudioSrc && (
-                    <button
-                      type="button"
-                      onClick={() => handleReplayActiveHighlight(activeHighlightId)}
-                      className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-500/20 to-indigo-500/25 hover:from-cyan-500/30 hover:to-indigo-500/35 border border-cyan-400/60 text-xs font-extrabold text-cyan-100 flex items-center justify-center gap-1.5 active:scale-[0.99] touch-manipulation transition"
-                    >
-                      <Volume2 className="w-4 h-4 text-cyan-300 shrink-0" />
-                      <span>🔊 탭해서 심판 음성 듣기</span>
-                    </button>
-                  )}
-
-                {isGenerating ? (
-                  <div className="space-y-2 py-1">
-                    <p className="text-[11px] font-bold text-cyan-300/90">
-                      AI 심판이 이 장면의 승부 포인트를 정리하고 있어요...
-                    </p>
-                    <div className="h-3.5 w-full rounded bg-slate-800/80 animate-pulse" />
-                    <div className="h-3.5 w-5/6 rounded bg-slate-800/70 animate-pulse" />
-                    <div className="h-3.5 w-2/3 rounded bg-slate-800/60 animate-pulse" />
-                  </div>
-                ) : isCommentaryLocked ? (
-                  <div className="relative rounded-xl overflow-hidden bg-slate-950/85 border border-cyan-500/35 p-3.5">
-                    {/* Blurred dummy text — never exposes real spoiler text in screen DOM before reveal! */}
-                    <div
-                      aria-hidden="true"
-                      className="blur-md select-none pointer-events-none space-y-1.5 opacity-45"
-                    >
-                      <p className="text-xs text-slate-300">
-                        숨겨진 패의 정체가 공개되는 순간 테이블을 뒤집어 놓은 결정적 한 방의
-                        비하인드 해설이 펼쳐집니다.
-                      </p>
-                      <p className="text-xs text-slate-400">
-                        과연 배짱 승부였을까요, 아니면 눈물의 큰 패 접기였을까요?
-                      </p>
-                    </div>
-
-                    {/* Lock Overlay */}
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-slate-950/55 px-3 text-center">
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900/95 border border-cyan-400/55 text-[11px] font-extrabold text-cyan-100 shadow-lg">
-                        <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                        <span>숨겨진 카드를 쪼여 확인하면 심판 해설이 열립니다</span>
-                      </span>
-                    </div>
-                  </div>
-                ) : activeAiHighlight ? (
-                  <div className="animate-god-eye-unblur space-y-2">
-                    <p className="text-xs sm:text-[13.5px] text-slate-100 leading-relaxed font-medium">
-                      {activeAiHighlight.commentary}
-                    </p>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-400">해설 데이터를 준비 중입니다.</p>
-                )}
-              </div>
+              )}
             </section>
           )}
         </div>

@@ -111,7 +111,7 @@ export function BadgeCollectionModal({
 
   const handleToggleEquip = async (badgeId: string) => {
     if (!myProfile) {
-      setFeedbackError('닉네임을 설정하고 공식 랭크전을 플레이하면 훈장을 장착할 수 있습니다.');
+      setFeedbackError('닉네임을 설정하고 랭크전을 플레이하면 훈장을 장착할 수 있습니다.');
       return;
     }
     setFeedbackError(null);
@@ -262,7 +262,7 @@ export function BadgeCollectionModal({
                   <span className="text-amber-300 font-mono">{tickets}장</span>
                 </div>
                 <div className="text-[10px] text-slate-400 truncate">
-                  공식 랭크 일일 첫 1위 시 +1장 지급 (최대 10장 보관)
+                  랭크전 일일 첫 1위 시 +1장
                 </div>
               </div>
             </div>
@@ -524,7 +524,7 @@ export function BadgeCollectionModal({
                           <span className="text-[10px] text-slate-400">
                             {hasWeeklyHistory
                               ? '기간 만료 · 다음 주간 결산 Top 100 재진입 시 재활성화'
-                              : `현재 조건: 공식 랭크 ${Math.min(myProfile?.games_played ?? 0, 10)}/10판 · 1,100 LP 이상`}
+                              : `현재 조건: 랭크전 ${Math.min(myProfile?.games_played ?? 0, 10)}/10판 · 1,100 LP 이상`}
                           </span>
                         ) : (
                           <span className="text-[10px] text-amber-300/90 font-semibold">
@@ -618,9 +618,7 @@ export function BadgeCollectionModal({
 
           <div className="pt-1 text-center text-[10.5px] text-slate-500 flex items-center justify-center gap-1">
             <Award className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              모든 훈장 진행도와 누적 횟수는 공식 랭크전 종료 시 서버 검증 후 일괄 반영됩니다.
-            </span>
+            <span>랭크전 종료 시 자동 반영</span>
           </div>
         </div>
       </div>

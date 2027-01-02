@@ -23,7 +23,7 @@ import type {
 } from './types.ts';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ZOMBIE_LOCK_MS = 45_000;
+const ZOMBIE_LOCK_MS = 35_000;
 const AUDIO_ZOMBIE_LOCK_MS = 45_000;
 const AUDIO_SIGNED_URL_EXPIRES_SEC = 3600;
 const MAX_FREE_RETRIES = 3;
@@ -624,6 +624,146 @@ async function refundIfCharged(
   return true;
 }
 
+/**
+ * Non-fatal legacy replay hydration:
+ * For older cached reports whose `facts_json.match_summary.players` lack `chip_delta`
+ * (friendly matches) or `user_id`, enriches those fields on-the-fly from `players`
+ * and `match_hand_logs` if still retained (zero DB migration, never fails the request).
+ */
+async function hydrateLegacySummaryPlayers(
+  adminClient: SupabaseClient,
+  factsJson: GodEyeFactsJson,
+): Promise<GodEyeFactsJson> {
+  const players = factsJson?.match_summary?.players;
+  const roomId = factsJson?.match_summary?.room_id;
+  if (!roomId || !Array.isArray(players) || players.length === 0) {
+    return factsJson;
+  }
+
+  const needsChipDelta =
+    factsJson.match_summary.match_type === 'friendly' &&
+    players.some((p) => typeof p.chip_delta !== 'number');
+  const needsUserId = players.some((p) => !p.is_bot && !p.user_id);
+
+  if (!needsChipDelta && !needsUserId) {
+    return factsJson;
+  }
+
+  try {
+    const [playersRes, firstLogRes, lastLogRes] = await Promise.all([
+      adminClient
+        .from('players')
+        .select('user_id, seat_index, is_bot, chips, lp_delta')
+        .eq('room_id', roomId),
+      needsChipDelta
+        ? adminClient
+            .from('match_hand_logs')
+            .select('hand_no, players_snapshot')
+            .eq('room_id', roomId)
+            .order('hand_no', { ascending: true })
+            .limit(1)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      needsChipDelta
+        ? adminClient
+            .from('match_hand_logs')
+            .select('hand_no, players_snapshot')
+            .eq('room_id', roomId)
+            .order('hand_no', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+
+    const playerRowBySeat = new Map<
+      number,
+      { user_id: string | null; is_bot: boolean; chips: number | null; lp_delta: number | null }
+    >();
+    if (!playersRes.error && Array.isArray(playersRes.data)) {
+      for (const row of playersRes.data as Array<{
+        user_id: string | null;
+        seat_index: number;
+        is_bot: boolean;
+        chips: number | null;
+        lp_delta: number | null;
+      }>) {
+        if (typeof row.seat_index === 'number') {
+          playerRowBySeat.set(row.seat_index, row);
+        }
+      }
+    }
+
+    const firstStartingBySeat = new Map<number, number>();
+    const firstSnap = (firstLogRes.data as { players_snapshot?: Array<{ seat?: number; starting_chips?: number }> } | null)
+      ?.players_snapshot;
+    if (Array.isArray(firstSnap)) {
+      for (const sp of firstSnap) {
+        if (
+          typeof sp.seat === 'number' &&
+          typeof sp.starting_chips === 'number' &&
+          Number.isFinite(sp.starting_chips)
+        ) {
+          firstStartingBySeat.set(sp.seat, Math.round(sp.starting_chips));
+        }
+      }
+    }
+
+    const lastEndingBySeat = new Map<number, number>();
+    const lastSnap = (lastLogRes.data as { players_snapshot?: Array<{ seat?: number; ending_chips?: number }> } | null)
+      ?.players_snapshot;
+    if (Array.isArray(lastSnap)) {
+      for (const sp of lastSnap) {
+        if (
+          typeof sp.seat === 'number' &&
+          typeof sp.ending_chips === 'number' &&
+          Number.isFinite(sp.ending_chips)
+        ) {
+          lastEndingBySeat.set(sp.seat, Math.round(sp.ending_chips));
+        }
+      }
+    }
+
+    const hydratedPlayers = players.map((p) => {
+      const dbRow = playerRowBySeat.get(p.seat);
+      const userId = p.is_bot ? null : (p.user_id ?? dbRow?.user_id ?? null);
+      const startingChips =
+        typeof p.starting_chips === 'number' && Number.isFinite(p.starting_chips)
+          ? Math.round(p.starting_chips)
+          : (firstStartingBySeat.get(p.seat) ?? null);
+      const finalChips =
+        typeof p.final_chips === 'number' && Number.isFinite(p.final_chips)
+          ? Math.round(p.final_chips)
+          : typeof dbRow?.chips === 'number' && Number.isFinite(dbRow.chips)
+            ? Math.round(dbRow.chips)
+            : (lastEndingBySeat.get(p.seat) ?? null);
+      const chipDelta =
+        typeof p.chip_delta === 'number' && Number.isFinite(p.chip_delta)
+          ? Math.round(p.chip_delta)
+          : startingChips !== null && finalChips !== null
+            ? finalChips - startingChips
+            : null;
+
+      return {
+        ...p,
+        user_id: userId,
+        starting_chips: startingChips,
+        final_chips: finalChips,
+        chip_delta: chipDelta,
+      };
+    });
+
+    return {
+      ...factsJson,
+      match_summary: {
+        ...factsJson.match_summary,
+        players: hydratedPlayers,
+      },
+    };
+  } catch {
+    return factsJson;
+  }
+}
+
 async function formatReportPayload(
   adminClient: SupabaseClient,
   report: HydratedReportRow,
@@ -648,10 +788,12 @@ async function formatReportPayload(
     }
   }
 
+  const hydratedFacts = await hydrateLegacySummaryPlayers(adminClient, report.facts_json);
+
   const base: Record<string, unknown> = {
     ok: true,
     status: report.status,
-    facts_json: report.facts_json,
+    facts_json: hydratedFacts,
     ai_json: report.status === 'generating' ? null : report.ai_json,
     retry_count: retryCount,
     can_retry: report.status === 'fallback' && retryCount < MAX_FREE_RETRIES,
@@ -950,7 +1092,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           .maybeSingle(),
         adminClient
           .from('players')
-          .select('user_id, seat_index, nickname, is_bot, finish_rank, lp_delta')
+          .select('user_id, seat_index, nickname, is_bot, chips, finish_rank, lp_delta')
           .eq('room_id', roomId)
           .order('seat_index', { ascending: true }),
         adminClient

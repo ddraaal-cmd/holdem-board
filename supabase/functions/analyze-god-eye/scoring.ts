@@ -867,6 +867,30 @@ export function buildGodEyeFactsJson(input: BuildGodEyeFactsInput): GodEyeFactsJ
     ...item.candidate.factWithoutId,
   }));
 
+  // Compute exact per-seat starting/final chips & net chip delta from chronological hand logs + final player rows
+  const chronologicalLogs = [...handLogs].sort((a, b) => a.hand_no - b.hand_no);
+  const firstStartingBySeat = new Map<number, number>();
+  const lastEndingBySeat = new Map<number, number>();
+  for (const log of chronologicalLogs) {
+    const snap = Array.isArray(log.players_snapshot) ? log.players_snapshot : [];
+    for (const sp of snap) {
+      if (typeof sp.seat !== 'number') continue;
+      if (
+        !firstStartingBySeat.has(sp.seat) &&
+        typeof sp.starting_chips === 'number' &&
+        Number.isFinite(sp.starting_chips)
+      ) {
+        firstStartingBySeat.set(sp.seat, Math.round(sp.starting_chips));
+      }
+      if (typeof sp.ending_chips === 'number' && Number.isFinite(sp.ending_chips)) {
+        lastEndingBySeat.set(sp.seat, Math.round(sp.ending_chips));
+      }
+    }
+  }
+
+  const toFiniteInt = (val: unknown): number | null =>
+    typeof val === 'number' && Number.isFinite(val) ? Math.round(val) : null;
+
   const sortedStandings = [...players]
     .sort((a, b) => {
       const ra = a.finish_rank ?? 999;
@@ -874,13 +898,31 @@ export function buildGodEyeFactsJson(input: BuildGodEyeFactsInput): GodEyeFactsJ
       if (ra !== rb) return ra - rb;
       return a.seat_index - b.seat_index;
     })
-    .map((p) => ({
-      seat: p.seat_index,
-      nickname: normalizeTelemetryNickname(p.nickname),
-      is_bot: Boolean(p.is_bot),
-      final_rank: p.finish_rank,
-      lp_delta: matchType === 'ranked' ? p.lp_delta : null,
-    }));
+    .map((p) => {
+      const startingChips =
+        toFiniteInt(p.starting_chips) ?? firstStartingBySeat.get(p.seat_index) ?? null;
+      const finalChips =
+        toFiniteInt(p.chips) ?? lastEndingBySeat.get(p.seat_index) ?? null;
+      const explicitDelta = toFiniteInt(p.chip_delta);
+      const chipDelta =
+        explicitDelta !== null
+          ? explicitDelta
+          : startingChips !== null && finalChips !== null
+            ? finalChips - startingChips
+            : null;
+
+      return {
+        seat: p.seat_index,
+        user_id: p.is_bot ? null : (p.user_id ?? null),
+        nickname: normalizeTelemetryNickname(p.nickname),
+        is_bot: Boolean(p.is_bot),
+        final_rank: p.finish_rank,
+        lp_delta: matchType === 'ranked' ? p.lp_delta : null,
+        starting_chips: startingChips,
+        final_chips: finalChips,
+        chip_delta: chipDelta,
+      };
+    });
 
   return {
     match_summary: {

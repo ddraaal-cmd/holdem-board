@@ -51,10 +51,19 @@ export interface RecentMatchSummary {
 
 export interface GodEyeMatchSummaryPlayer {
   seat: number;
+  user_id?: string | null;
   nickname: string;
   is_bot: boolean;
   final_rank: number | null;
   lp_delta: number | null;
+  starting_chips?: number | null;
+  final_chips?: number | null;
+  chip_delta?: number | null;
+  /** Optional legacy/camelCase fallback fields for defensive client reads */
+  lpDelta?: number | null;
+  chipDelta?: number | null;
+  startingChips?: number | null;
+  finalChips?: number | null;
 }
 
 export interface GodEyeMatchSummary {
@@ -63,6 +72,7 @@ export interface GodEyeMatchSummary {
   total_hands: number;
   valid_hands: number;
   biggest_pot_hand_no: number | null;
+  focus_player?: { seat: number; nickname: string } | null;
   players: GodEyeMatchSummaryPlayer[];
 }
 

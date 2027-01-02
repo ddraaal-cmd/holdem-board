@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -26,9 +26,17 @@ import type {
   RoomPlayerPublicMeta,
 } from '../types/game';
 import { buildRankedBotPublicMeta } from '../lib/botEngine';
+import {
+  type ActiveSeatBubble,
+  findSeatBubbleForPlayer,
+} from '../lib/friendlyChat';
 import { evaluateHand } from '../lib/poker';
 import { getBlindInfoFromRoom, getRoleSeats, STREET_LABELS } from '../lib/pokerEngine';
 import { computeExpectedForfeitRank, isPlayerSpectatingEliminated } from '../lib/rankedLp';
+import {
+  buildShowdownHighlightState,
+  formatCompactHandName,
+} from '../lib/showdownSequence';
 import {
   formatTurnTimerLabel,
   getFriendlyTurnTimerMeta,
@@ -39,6 +47,7 @@ import {
   loadDeckColorMode,
   saveDeckColorMode,
 } from '../lib/uiPrefs';
+import { useShowdownSequence } from '../hooks/useShowdownSequence';
 import {
   playActionSoundByText,
   playDealCommunity,
@@ -62,6 +71,7 @@ import { IceHeartArmedPill } from './IceHeartHud';
 import { OnlineShowdownPanel } from './OnlineShowdownPanel';
 import { PlayerBadgePopover } from './PlayerBadgePopover';
 import { PlayingCard, type PlayingCardHighlight } from './PlayingCard';
+import { SeatSpeechBubble } from './SeatSpeechBubble';
 import { ShowdownPanel } from './ShowdownPanel';
 import { SoundToggleButton } from './SoundToggleButton';
 import { TierEmblem } from './TierEmblem';
@@ -79,6 +89,8 @@ interface PokerTableProps {
   isHost: boolean;
   isBusy: boolean;
   isRealtimeConnected: boolean;
+  activeChatBubbles?: Readonly<Record<string, ActiveSeatBubble>>;
+  chatHeaderButton?: ReactNode;
   error: string | null;
   onAction: (action: ActionType, raiseTo?: number) => Promise<void>;
   onResolveShowdown: (winnerIds: string[]) => Promise<void>;
@@ -104,6 +116,8 @@ export function PokerTable({
   isHost,
   isBusy,
   isRealtimeConnected,
+  activeChatBubbles,
+  chatHeaderButton,
   error,
   onAction,
   onResolveShowdown,
@@ -231,41 +245,34 @@ export function PokerTable({
   const myHoleRow = me ? holeCardsByPlayerId[me.id] : undefined;
   const myHoleCards = myHoleRow?.cards ?? [];
 
-  // Showdown best-five highlight state (only active on online showdown settlement)
-  const showdownHighlight = useMemo(() => {
-    if (
-      !isOnlineMode ||
-      !currentSettlement ||
-      currentSettlement.settlement_type !== 'showdown' ||
-      currentSettlement.result_json.potResults.length === 0
-    ) {
-      return {
-        isActive: false,
-        winnerIds: new Set<string>(),
-        bestFiveCards: new Set<string>(),
-      };
-    }
+  // Staged online showdown choreography: runout -> revealing -> suspense -> settled
+  const showdownSeq = useShowdownSequence({
+    room,
+    players,
+    holeCardsByPlayerId,
+    currentSettlement,
+    serverClockOffsetMs,
+    me,
+  });
 
-    const result = currentSettlement.result_json;
-    const pot = result.potResults[selectedPotIndex] ?? result.potResults[0];
-    const winnerIds = new Set<string>(pot.winnerUserIds);
-    const bestFiveCards = new Set<string>();
-
-    for (const c of result.contenders) {
-      const contenderKey = c.playerId ?? c.userId;
-      if (winnerIds.has(contenderKey) || winnerIds.has(c.userId)) {
-        for (const code of c.bestFive) {
-          bestFiveCards.add(code);
-        }
-      }
-    }
-
-    return {
-      isActive: bestFiveCards.size > 0,
-      winnerIds,
-      bestFiveCards,
-    };
-  }, [isOnlineMode, currentSettlement, selectedPotIndex]);
+  // Showdown best-five highlight state (strictly gated on `showdownSeq.stage === 'settled'`)
+  const showdownHighlight = useMemo(
+    () =>
+      isOnlineMode
+        ? buildShowdownHighlightState(
+            currentSettlement,
+            selectedPotIndex,
+            communityCards,
+            showdownSeq.stage,
+          )
+        : {
+            isActive: false,
+            winnerIds: new Set<string>(),
+            boardBestFive: new Set<string>(),
+            bestFiveByPlayerId: new Map<string, Set<string>>(),
+          },
+    [isOnlineMode, currentSettlement, selectedPotIndex, communityCards, showdownSeq.stage],
+  );
 
   const settlementHandNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -286,10 +293,11 @@ export function PokerTable({
 
   const getSettlementHandName = (player: Player): string | undefined => {
     if (!isOnlineMode) return undefined;
-    return (
+    if (!showdownSeq.isPlayerHandBadgeVisible(player)) return undefined;
+    const raw =
       settlementHandNameById.get(player.id) ??
-      (player.user_id !== null ? settlementHandNameById.get(player.user_id) : undefined)
-    );
+      (player.user_id !== null ? settlementHandNameById.get(player.user_id) : undefined);
+    return raw ? formatCompactHandName(raw) : undefined;
   };
 
   // Real-time live hand rank hint for my own cards (Flop ~ River, read-only evaluateHand)
@@ -533,11 +541,17 @@ export function PokerTable({
     version: number;
     handNumber: number;
     pot: number;
+    street: Room['street'];
+    currentTurnSeat: number | null;
+    lastActionText: string;
   }>({
     roomId: room.id,
     version: room.version,
     handNumber: room.hand_number,
     pot: room.pot,
+    street: room.street,
+    currentTurnSeat: room.current_turn_seat,
+    lastActionText: room.last_action_text,
   });
 
   useEffect(() => {
@@ -548,13 +562,24 @@ export function PokerTable({
         version: room.version,
         handNumber: room.hand_number,
         pot: room.pot,
+        street: room.street,
+        currentTurnSeat: room.current_turn_seat,
+        lastActionText: room.last_action_text,
       };
       return;
     }
 
     if (room.version > prev.version) {
       if (room.hand_number === prev.handNumber) {
-        playActionSoundByText(room.last_action_text);
+        const hasNewActionSignal =
+          Boolean(room.last_action_text) &&
+          (room.last_action_text !== prev.lastActionText ||
+            room.pot !== prev.pot ||
+            room.street !== prev.street ||
+            room.current_turn_seat !== prev.currentTurnSeat);
+        if (hasNewActionSignal) {
+          playActionSoundByText(room.last_action_text);
+        }
       } else if (
         !isOnlineMode &&
         room.hand_number > prev.handNumber &&
@@ -570,19 +595,36 @@ export function PokerTable({
       version: room.version,
       handNumber: room.hand_number,
       pot: room.pot,
+      street: room.street,
+      currentTurnSeat: room.current_turn_seat,
+      lastActionText: room.last_action_text,
     };
-  }, [room.id, room.version, room.hand_number, room.pot, room.last_action_text, isOnlineMode]);
+  }, [
+    room.id,
+    room.version,
+    room.hand_number,
+    room.pot,
+    room.street,
+    room.current_turn_seat,
+    room.last_action_text,
+    isOnlineMode,
+  ]);
 
   const prevSettlementKeyRef = useRef<string | null>(
     currentSettlement ? `${currentSettlement.room_id}:${currentSettlement.hand_number}` : null,
   );
 
+  // Play pot-win sound strictly AFTER showdown sequence reaches 'settled' (no audio spoiler during reveal/suspense)
   useEffect(() => {
-    const nextKey = currentSettlement
-      ? `${currentSettlement.room_id}:${currentSettlement.hand_number}`
-      : null;
+    if (!isOnlineMode || !currentSettlement) {
+      prevSettlementKeyRef.current = null;
+      return;
+    }
+    if (showdownSeq.stage !== 'settled') return;
 
-    if (nextKey && nextKey !== prevSettlementKeyRef.current && isOnlineMode && me && currentSettlement) {
+    const nextKey = `${currentSettlement.room_id}:${currentSettlement.hand_number}`;
+    if (nextKey !== prevSettlementKeyRef.current && me) {
+      prevSettlementKeyRef.current = nextKey;
       const payouts = currentSettlement.result_json.payouts ?? {};
       const myPayout =
         (payouts[me.id] ?? 0) + (me.user_id && me.user_id !== me.id ? (payouts[me.user_id] ?? 0) : 0);
@@ -590,9 +632,7 @@ export function PokerTable({
         playPotWin();
       }
     }
-
-    prevSettlementKeyRef.current = nextKey;
-  }, [currentSettlement, isOnlineMode, me?.id, me?.user_id]);
+  }, [currentSettlement, showdownSeq.stage, isOnlineMode, me?.id, me?.user_id]);
 
   // Trigger server-side handle_turn_timeout once 0.5s grace passes after deadline
   useEffect(() => {
@@ -650,13 +690,25 @@ export function PokerTable({
   const compactBlindText = blind.isMaxLevel
     ? `${blind.sb}/${blind.bb} · MAX`
     : `${blind.sb}/${blind.bb} · 다음 업 ${blind.handsRemaining}핸드`;
+  const roomBadgeKind = getRoomBadgeKind(room.game_mode, room.is_ranked);
+  const roomBadgeStyle =
+    roomBadgeKind === 'ranked'
+      ? 'bg-amber-400/20 border border-amber-400/50 text-amber-300'
+      : roomBadgeKind === 'friendly'
+        ? 'bg-slate-800/95 border border-slate-600/75 text-slate-300'
+        : 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300';
   const fullBlindTooltip = blind.isMaxLevel
     ? `최고 블라인드 ${blind.sb}/${blind.bb} 유지`
     : `다음 블라인드(${blind.nextBlind?.sb}/${blind.nextBlind?.bb})까지 ${blind.handsRemaining}핸드 (${blind.handInLevel}/${blind.handsPerLevel})`;
 
   const getPlayerCardHighlight = (player: Player, cardCode: string): PlayingCardHighlight => {
     if (!showdownHighlight.isActive) return 'none';
-    if (isPlayerHighlightedWinner(player) && showdownHighlight.bestFiveCards.has(cardCode)) {
+    const winnerBestFive =
+      showdownHighlight.bestFiveByPlayerId.get(player.id) ??
+      (player.user_id !== null
+        ? showdownHighlight.bestFiveByPlayerId.get(player.user_id)
+        : undefined);
+    if (winnerBestFive && winnerBestFive.has(cardCode)) {
       return 'winner';
     }
     return 'dimmed';
@@ -664,11 +716,15 @@ export function PokerTable({
 
   const getBoardCardHighlight = (cardCode: string): PlayingCardHighlight => {
     if (!showdownHighlight.isActive) return 'none';
-    return showdownHighlight.bestFiveCards.has(cardCode) ? 'winner' : 'dimmed';
+    return showdownHighlight.boardBestFive.has(cardCode) ? 'winner' : 'dimmed';
   };
 
-  // During settled showdown, reveal hero cards automatically so best-5 highlight is clear
-  const effectiveMyCardsHidden = isMyCardsHidden && !showdownHighlight.isActive;
+  // Auto-reveal hero cards once hero's showdown hand opens or settles so best-5 highlight is clear
+  const isHeroShowdownRevealed =
+    Boolean(me) &&
+    (showdownHighlight.isActive ||
+      (room.street === 'showdown' && me !== null && showdownSeq.isPlayerHandBadgeVisible(me)));
+  const effectiveMyCardsHidden = isMyCardsHidden && !isHeroShowdownRevealed;
 
   // In online mode, Zone 2 displays OPPONENTS in a clockwise 6-Max Arch (my seat is pinned in Zone 3 Hero Dock!).
   // In offline mode (no Hero Dock), Zone 2 displays all seated players in a clean flat grid as in Phase 1.
@@ -704,20 +760,42 @@ export function PokerTable({
         ? 'grid-cols-3'
         : 'grid-cols-2';
 
-  const renderSeatCard = (p: Player, variant: 'normal' | 'slim') => {
+  const renderSeatCard = (
+    p: Player,
+    variant: 'normal' | 'slim',
+    bubbleAnchor: { placement: 'below' | 'above'; align: 'left' | 'center' | 'right' } = {
+      placement: 'below',
+      align: 'center',
+    },
+  ) => {
     const isTurn = room.current_turn_seat === p.seat_index && room.street !== 'showdown';
     const isMe = me?.id === p.id;
+    const seatBubble = activeChatBubbles
+      ? findSeatBubbleForPlayer(p, activeChatBubbles)
+      : null;
     const isRoomHost = !p.is_bot && p.user_id === room.host_user_id;
     const isDealer = roles.dealerSeat === p.seat_index && !p.is_eliminated;
     const isSb = roles.sbSeat === p.seat_index && !p.is_eliminated;
     const isBb = roles.bbSeat === p.seat_index && !p.is_eliminated;
     const isHighlightedWinnerSeat = isPlayerHighlightedWinner(p);
+    const isRevealFocusedSeat =
+      isOnlineMode &&
+      showdownSeq.stage === 'revealing' &&
+      showdownSeq.focusedRevealPlayerId === p.id;
+    const isPendingShowdownContender =
+      isOnlineMode &&
+      room.street === 'showdown' &&
+      showdownSeq.stage !== 'settled' &&
+      showdownSeq.isShowdownContender(p);
+    const isEliminatedVisually = p.is_eliminated && !isPendingShowdownContender;
 
     let cardStyle = 'bg-slate-900/85 border-slate-800';
-    if (p.is_eliminated && !isHighlightedWinnerSeat) {
+    if (isEliminatedVisually && !isHighlightedWinnerSeat) {
       cardStyle = 'bg-slate-950/60 border-slate-800/50 opacity-50';
     } else if (isHighlightedWinnerSeat) {
       cardStyle = 'bg-emerald-950/80 border-amber-400/85 shadow-sm shadow-amber-950/50';
+    } else if (isRevealFocusedSeat) {
+      cardStyle = 'bg-sky-950/60 border-sky-300/90 ring-1 ring-sky-300/75 showdown-reveal-focus';
     } else if (isTurn) {
       cardStyle = 'bg-emerald-950/85 border-amber-400 active-turn-ring';
     } else if (p.is_folded) {
@@ -729,7 +807,8 @@ export function PokerTable({
     }
 
     const holeRow = holeCardsByPlayerId[p.id];
-    const showSeatHoleCards = isOnlineMode && (!p.is_eliminated || holeRow?.is_revealed === true);
+    const showSeatHoleCards =
+      isOnlineMode && (!isEliminatedVisually || holeRow?.is_revealed === true);
     const seatCardSize = variant === 'slim' ? 'xs' : 'sm';
     const showdownHandName = getSettlementHandName(p);
     const isRankedRoom = isOnlineMode && room.is_ranked;
@@ -762,12 +841,14 @@ export function PokerTable({
     };
     const serverNowMs = Date.now() + serverClockOffsetMs;
 
-    const statusBadge = p.is_eliminated ? (
+    const statusBadge = isEliminatedVisually ? (
       <span className="font-bold text-slate-400">
         탈락{p.finish_rank ? `(${p.finish_rank}위)` : ''}
       </span>
     ) : isHighlightedWinnerSeat ? (
       <span className="font-extrabold text-amber-300">WIN</span>
+    ) : isPendingShowdownContender ? (
+      <span className="font-bold text-sky-300">쇼다운</span>
     ) : isOnlineMode && p.has_left ? (
       <span className="font-bold px-1 py-0.2 rounded bg-rose-500/20 text-rose-300">이탈</span>
     ) : isOnlineMode && p.is_sitting_out ? (
@@ -804,8 +885,9 @@ export function PokerTable({
     const holeCardPair = showSeatHoleCards ? (
       <div className="flex items-center gap-0.5 shrink-0">
         {(() => {
-          const canReveal = holeRow && holeRow.cards.length === 2 && holeRow.is_revealed;
-          if (canReveal) {
+          const canReveal = showdownSeq.isPlayerCardsVisuallyRevealed(p, holeRow);
+          const shouldFlip = showdownSeq.shouldAnimateCardFlip(p.id);
+          if (canReveal && holeRow) {
             return holeRow.cards.map((code, idx) => (
               <PlayingCard
                 key={`${p.id}-${room.hand_number}-${idx}-${code}`}
@@ -814,8 +896,8 @@ export function PokerTable({
                 size={seatCardSize}
                 deckColorMode={deckColorMode}
                 highlight={getPlayerCardHighlight(p, code)}
-                animate="flip"
-                animationDelayMs={idx * 65}
+                animate={shouldFlip ? 'flip' : 'none'}
+                animationDelayMs={shouldFlip ? idx * 65 : 0}
               />
             ));
           }
@@ -858,8 +940,16 @@ export function PokerTable({
       return (
         <div
           key={p.id}
-          className={`relative rounded-xl border px-1.5 py-1.5 transition-all ${cardStyle}`}
+          className={`relative rounded-xl border px-1.5 py-1.5 transition-all ${
+            seatBubble ? 'z-20' : isRevealFocusedSeat ? 'z-10' : ''
+          } ${cardStyle}`}
         >
+          <SeatSpeechBubble
+            bubble={seatBubble}
+            placement={bubbleAnchor.placement}
+            align={bubbleAnchor.align}
+            isMine={isMe}
+          />
           {/* Line 1: TierEmblem (Online Human & Ranked Seat, NO exact LP) + Name + Friendly AI Badge + Role Badges */}
           <div className="flex items-center justify-between gap-0.5">
             {canOpenSeatProfile ? (
@@ -933,13 +1023,15 @@ export function PokerTable({
             {holeCardPair}
           </div>
 
-          {/* Line 3: Full-Width Status / Showdown Hand Name */}
+          {/* Line 3: Full-Width Status / Showdown Mini Hand-Rank Badge */}
           <div className="mt-1 flex items-center justify-between gap-1 text-[10px] leading-none">
             <div className="truncate">{statusBadge}</div>
             {showdownHandName && (
               <span
-                className={`text-[9px] font-bold truncate ${
-                  isHighlightedWinnerSeat ? 'text-amber-300' : 'text-slate-400'
+                className={`px-1 py-0.5 rounded border text-[8.5px] font-extrabold leading-none truncate max-w-[78%] ${
+                  isHighlightedWinnerSeat
+                    ? 'bg-amber-400/20 border-amber-400/70 text-amber-200'
+                    : 'bg-sky-950/85 border-sky-400/45 text-sky-200'
                 }`}
               >
                 {showdownHandName}
@@ -955,8 +1047,16 @@ export function PokerTable({
     return (
       <div
         key={p.id}
-        className={`relative rounded-xl border px-2 py-1.5 transition-all ${cardStyle}`}
+        className={`relative rounded-xl border px-2 py-1.5 transition-all ${
+          seatBubble ? 'z-20' : isRevealFocusedSeat ? 'z-10' : ''
+        } ${cardStyle}`}
       >
+        <SeatSpeechBubble
+          bubble={seatBubble}
+          placement={bubbleAnchor.placement}
+          align={bubbleAnchor.align}
+          isMine={isMe}
+        />
         {/* Line 1: TierEmblem (Online Human & Ranked Seat, NO exact LP) + Name + Friendly AI Badge + Role Badges */}
         <div className="flex items-center justify-between gap-1">
           {canOpenSeatProfile ? (
@@ -1049,14 +1149,18 @@ export function PokerTable({
           {holeCardPair}
         </div>
 
-        {/* Line 3 (Showdown ONLY): Completed Hand Name */}
+        {/* Line 3 (Showdown ONLY): Mini Hand-Rank Badge */}
         {showdownHandName && (
-          <div
-            className={`mt-1 pt-0.5 border-t border-slate-800/70 text-right text-[10px] font-bold truncate ${
-              isHighlightedWinnerSeat ? 'text-amber-300' : 'text-slate-400'
-            }`}
-          >
-            {showdownHandName}
+          <div className="mt-1 pt-0.5 border-t border-slate-800/70 flex justify-end">
+            <span
+              className={`px-1.5 py-0.5 rounded-md border text-[9.5px] font-extrabold leading-none truncate max-w-full ${
+                isHighlightedWinnerSeat
+                  ? 'bg-amber-400/20 border-amber-400/70 text-amber-200'
+                  : 'bg-sky-950/85 border-sky-400/45 text-sky-200'
+              }`}
+            >
+              {showdownHandName}
+            </span>
           </div>
         )}
 
@@ -1075,15 +1179,25 @@ export function PokerTable({
     const isBb = roles.bbSeat === me.seat_index && !me.is_eliminated;
     const isMyWin = isPlayerHighlightedWinner(me);
 
+    const isHeroPendingShowdown =
+      isOnlineMode &&
+      room.street === 'showdown' &&
+      showdownSeq.stage !== 'settled' &&
+      showdownSeq.isShowdownContender(me);
+    const isHeroEliminatedVisually = me.is_eliminated && !isHeroPendingShowdown;
+
     const myShowdownHandName = getSettlementHandName(me);
-    const displayHandName = showdownHighlight.isActive
+    const displayHandName = myShowdownHandName
       ? myShowdownHandName
-      : !effectiveMyCardsHidden
-        ? liveMyHand?.name ?? null
+      : !effectiveMyCardsHidden && liveMyHand?.name
+        ? formatCompactHandName(liveMyHand.name)
         : null;
 
     const hasHoleCards = myHoleCards.length === 2;
     const myPublicMeta = me.user_id ? roomPlayerMetaByUserId[me.user_id] ?? null : null;
+    const heroBubble = activeChatBubbles
+      ? findSeatBubbleForPlayer(me, activeChatBubbles)
+      : null;
     const heroServerNowMs = Date.now() + serverClockOffsetMs;
     const openMyPopover = () => {
       if (!me.user_id) return;
@@ -1149,7 +1263,14 @@ export function PokerTable({
         </button>
 
         {/* Right: My Name/Roles, Chips, Bet, Live Hand Rank & Privacy Peek */}
-        <div className="flex-1 min-w-0 flex flex-col justify-between gap-1">
+        <div className="relative flex-1 min-w-0 flex flex-col justify-between gap-1">
+          <SeatSpeechBubble
+            bubble={heroBubble}
+            placement="above"
+            align="left"
+            isMine
+            className="mb-1"
+          />
           {/* Top line: TierEmblem + Identity + Role Chips + Chips (NO exact LP!) */}
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1 min-w-0">
@@ -1224,7 +1345,7 @@ export function PokerTable({
           {/* Bottom line: Live Hand Rank / Status + Privacy Peek Button */}
           <div className="flex items-center justify-between gap-1.5">
             <div className="min-w-0">
-              {me.is_eliminated ? (
+              {isHeroEliminatedVisually ? (
                 <span className="text-[11px] font-bold text-slate-400">
                   탈락 {me.finish_rank ? `(${me.finish_rank}위)` : ''}
                 </span>
@@ -1287,42 +1408,28 @@ export function PokerTable({
       {/* ZONE 1: Ultra-Compact Single-Row Top Header (shrink-0)              */}
       {/*         Room code & copy UI are strictly hidden during active play  */}
       {/* =================================================================== */}
-      <header className="shrink-0 z-20 bg-[#07111a]/95 backdrop-blur-md border-b border-emerald-900/50 px-2.5 py-1.5 space-y-1">
+      <header className="shrink-0 z-20 overflow-visible bg-[#07111a]/95 backdrop-blur-md border-b border-emerald-900/50 px-2.5 pt-2 pb-1.5 space-y-1">
         <div className="flex items-center justify-between gap-1.5">
           {/* Compact Blind & Remaining-Hands Counter + Unified Mode Pill */}
           <div
             title={fullBlindTooltip}
-            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] sm:text-[11px] font-semibold min-w-0 ${
+            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] sm:text-[11px] font-semibold shrink-0 ${
               blind.isFinalTurbo
                 ? 'bg-amber-950/75 border-amber-500/60 text-amber-100'
                 : 'bg-emerald-950/80 border-emerald-700/50 text-emerald-200'
             }`}
           >
-            <span className="truncate font-mono sm:font-sans">
+            <span className="whitespace-nowrap shrink-0 tabular-nums">
               <span className="hidden sm:inline">블라인드 </span>
               {compactBlindText}
             </span>
-            {blind.isFinalTurbo && (
-              <span className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full bg-gradient-to-r from-amber-500/25 to-orange-500/25 border border-amber-400/65 text-[9.5px] font-extrabold text-amber-200 whitespace-nowrap shrink-0">
-                🔥 파이널 터보 · 5핸드 업
-              </span>
-            )}
-            {(() => {
-              const badgeKind = getRoomBadgeKind(room.game_mode, room.is_ranked);
-              const badgeStyle =
-                badgeKind === 'ranked'
-                  ? 'bg-amber-400/20 border border-amber-400/50 text-amber-300'
-                  : badgeKind === 'friendly'
-                    ? 'bg-slate-800/95 border border-slate-600/75 text-slate-300'
-                    : 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300';
-              return (
-                <span
-                  className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded whitespace-nowrap shrink-0 ${badgeStyle}`}
-                >
-                  {MODE_LABELS[badgeKind]}
-                </span>
-              );
-            })()}
+            <span
+              className={`${
+                isOnlineMode ? 'hidden sm:inline-block' : 'inline-block'
+              } text-[9px] font-extrabold px-1.5 py-0.2 rounded whitespace-nowrap shrink-0 ${roomBadgeStyle}`}
+            >
+              {MODE_LABELS[roomBadgeKind]}
+            </span>
             {isTimedOnlineRoom && effectiveTurnTimerLabel && (
               <span
                 title={
@@ -1338,8 +1445,8 @@ export function PokerTable({
             )}
           </div>
 
-          {/* Right Utility Controls: Hand Rankings (Both Modes) + 4-Color (Online ONLY) + Sync + Leave */}
-          <div className="flex items-center gap-1 shrink-0">
+          {/* Right Utility Controls: Hand Rankings (Both Modes) + 4-Color (Online ONLY) + Chat (Friendly ONLY) + Sync + Leave */}
+          <div className="flex items-center gap-1 shrink-0 overflow-visible">
             <button
               type="button"
               onClick={() => setIsRankingsOpen(true)}
@@ -1364,6 +1471,7 @@ export function PokerTable({
                 <span>{deckColorMode === '4color' ? '4색' : '2색'}</span>
               </button>
             )}
+            {chatHeaderButton}
             <SoundToggleButton variant="icon" />
             <button
               type="button"
@@ -1388,10 +1496,10 @@ export function PokerTable({
           </div>
         </div>
 
-        {/* Mobile-only compact top info strip: Turn Timer Setting (+ Final Turbo when active) */}
-        {(blind.isFinalTurbo || (isTimedOnlineRoom && effectiveTurnTimerLabel)) && (
+        {/* Mobile-only compact top info strip: Turn Timer Setting + Mode Pill */}
+        {isOnlineMode && (
           <div className="sm:hidden flex items-center justify-between gap-2">
-            {isTimedOnlineRoom && effectiveTurnTimerLabel && (
+            {isTimedOnlineRoom && effectiveTurnTimerLabel ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-400/45 text-[10px] font-extrabold text-amber-200 whitespace-nowrap shrink-0">
                 <Timer className="w-3 h-3 text-amber-300 shrink-0" />
                 <span>
@@ -1399,17 +1507,14 @@ export function PokerTable({
                   {friendlyTurnTimerMeta ? ` · ${friendlyTurnTimerMeta.tag}` : ''}
                 </span>
               </span>
+            ) : (
+              <span />
             )}
-            {blind.isFinalTurbo && (
-              <div className="flex-1 flex items-center justify-between gap-1.5 px-2 py-0.5 rounded-lg bg-gradient-to-r from-amber-500/20 via-orange-500/15 to-amber-500/20 border border-amber-400/55 text-[10px] font-extrabold text-amber-200 min-w-0">
-                <span className="whitespace-nowrap truncate">🔥 파이널 터보 · 5핸드 업</span>
-                <span className="font-mono text-amber-100/90 whitespace-nowrap shrink-0">
-                  {blind.isMaxLevel
-                    ? `MAX ${blind.sb}/${blind.bb}`
-                    : `${blind.handsRemaining}핸드`}
-                </span>
-              </div>
-            )}
+            <span
+              className={`text-[9.5px] font-extrabold px-2 py-0.5 rounded-lg whitespace-nowrap shrink-0 ${roomBadgeStyle}`}
+            >
+              {MODE_LABELS[roomBadgeKind]}
+            </span>
           </div>
         )}
       </header>
@@ -1417,7 +1522,7 @@ export function PokerTable({
       {/* =================================================================== */}
       {/* ZONE 2: Center Table (Opponents Grid + Pinned Pot & Board)          */}
       {/* =================================================================== */}
-      <main className="flex-1 min-h-0 flex flex-col justify-between px-2.5 py-1.5 gap-1.5">
+      <main className="relative z-10 flex-1 min-h-0 flex flex-col justify-between px-2.5 py-1.5 gap-1.5">
         {/* Online Mode ONLY: Sole active survivor AFK TKO countdown strip */}
         {isOnlineMode && soloForfeitHandsRemaining !== null && (
           <div className="shrink-0 rounded-xl bg-amber-500/15 border border-amber-400/50 px-2.5 py-1 text-[11px] font-bold text-amber-200 flex items-center justify-center gap-1.5 text-center shadow-sm shadow-amber-950/40">
@@ -1442,7 +1547,18 @@ export function PokerTable({
         )}
 
         {/* Opponent Seats Area: Online 6-Max Arch (Top 3 + Left/Right Mid 2) vs Offline Flat Grid */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain flex flex-col justify-center">
+        <div className="relative min-h-0 flex-1 flex flex-col">
+          {/* Floating Final Turbo Pill — detached from top header into top-left table margin */}
+          {blind.isFinalTurbo && (
+            <div
+              aria-label="파이널 터보 모드 활성화"
+              className="pointer-events-none select-none absolute top-1 left-0.5 z-[5] inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border border-amber-400/65 text-[10px] font-extrabold text-amber-200 shadow-md shadow-black/55 backdrop-blur-sm whitespace-nowrap"
+            >
+              <span>🔥 파이널 터보 · 5핸드 업</span>
+            </div>
+          )}
+
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain flex flex-col justify-center">
           {isOnlineMode && me ? (
             <div className="space-y-1.5">
               {/* Top Arch Row (1 / 2 / 3 seats symmetrically centered) */}
@@ -1456,16 +1572,34 @@ export function PokerTable({
                         : 'grid grid-cols-3 gap-1.5'
                   }
                 >
-                  {onlineArchLayout.topRow.map((p) =>
-                    renderSeatCard(p, onlineArchLayout.topRow.length >= 3 ? 'slim' : 'normal'),
-                  )}
+                  {onlineArchLayout.topRow.map((p, idx) => {
+                    const rowLen = onlineArchLayout.topRow.length;
+                    const align: 'left' | 'center' | 'right' =
+                      rowLen === 1
+                        ? 'center'
+                        : idx === 0
+                          ? 'left'
+                          : idx === rowLen - 1
+                            ? 'right'
+                            : 'center';
+                    return renderSeatCard(
+                      p,
+                      rowLen >= 3 ? 'slim' : 'normal',
+                      { placement: 'below', align },
+                    );
+                  })}
                 </div>
               )}
 
               {/* Middle Left & Right Flank Row (for 4~6 player balanced arch above community board) */}
               {onlineArchLayout.midFlanks.length > 0 && (
                 <div className="grid grid-cols-2 gap-3.5">
-                  {onlineArchLayout.midFlanks.map((p) => renderSeatCard(p, 'normal'))}
+                  {onlineArchLayout.midFlanks.map((p, idx) =>
+                    renderSeatCard(p, 'normal', {
+                      placement: 'above',
+                      align: idx === 0 ? 'left' : 'right',
+                    }),
+                  )}
                 </div>
               )}
             </div>
@@ -1476,6 +1610,7 @@ export function PokerTable({
               )}
             </div>
           )}
+          </div>
         </div>
 
         {/* Center Pot & Community Cards Showcase (shrink-0 — ALWAYS visible above Zone 3) */}
@@ -1508,7 +1643,13 @@ export function PokerTable({
                 )}
               </div>
               <div className="text-[10px] text-slate-300/90 mt-0.5 truncate">
-                {room.last_action_text || '베팅 진행 중'}
+                {isOnlineMode && room.street === 'showdown' && showdownSeq.stage !== 'settled'
+                  ? showdownSeq.stage === 'runout'
+                    ? `올인 런아웃 진행 중 (${communityCards.length}/5)`
+                    : showdownSeq.stage === 'suspense'
+                      ? '승자 판정 중...'
+                      : '쇼다운 패 공개 중...'
+                  : room.last_action_text || '베팅 진행 중'}
               </div>
             </div>
 
@@ -1562,8 +1703,10 @@ export function PokerTable({
               room={room}
               players={players}
               settlement={currentSettlement}
-              serverClockOffsetMs={serverClockOffsetMs}
-              deckColorMode={deckColorMode}
+              showdownStage={showdownSeq.stage}
+              settledEnteredAtMs={showdownSeq.settledEnteredAtMs}
+              revealedCount={showdownSeq.revealedCount}
+              totalContenders={showdownSeq.totalContenders}
               selectedPotIndex={selectedPotIndex}
               onSelectPotIndex={setSelectedPotIndex}
               isHost={isHost}

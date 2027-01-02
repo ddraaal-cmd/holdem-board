@@ -21,10 +21,18 @@ export interface EnsureAudioRunningOptions {
 const ZOMBIE_CLOCK_STALL_MS = 250;
 const POST_RESUME_VERIFY_MS = 160;
 
+/** Minimum per-sound-type cooldown (ms) preventing stacked clicks + Realtime sync double playback. */
+export const ACTION_SOUND_THROTTLE_MS = 80;
+/** ±5% pitch/filter micro-variation to eliminate mechanical ear fatigue over long sessions. */
+export const ACTION_SOUND_VARIATION_PCT = 0.05;
+/** Output low-pass cutoff (Hz) on clay chip hits to soften ear-fatiguing upper frequencies. */
+export const CHIP_OUTPUT_LOWPASS_HZ = 2600;
+
 const listeners = new Set<SoundListener>();
 let soundEnabledState: boolean = readInitialSoundEnabled();
 let sharedAudioCtx: AudioContext | null = null;
 let cachedNoiseBuffer: AudioBuffer | null = null;
+const lastPlayedAtByType = new Map<string, number>();
 let unlockListenersInstalled = false;
 let uninstallListenersFn: (() => void) | null = null;
 let needsAudioRecovery = false;
@@ -183,6 +191,7 @@ export function __resetSoundStoreForTest(): void {
   closeAudioContextSafely(sharedAudioCtx);
   sharedAudioCtx = null;
   cachedNoiseBuffer = null;
+  lastPlayedAtByType.clear();
   needsAudioRecovery = false;
   wasDocumentHidden = false;
   lastObservedTime = -1;
@@ -631,6 +640,38 @@ function getWhiteNoiseBuffer(ctx: AudioContext): AudioBuffer {
   return buffer;
 }
 
+function disconnectNodesSafely(...nodes: Array<AudioNode | null | undefined>): void {
+  for (const node of nodes) {
+    if (!node) continue;
+    try {
+      if (typeof node.disconnect === 'function') {
+        node.disconnect();
+      }
+    } catch {
+      // Ignore already-disconnected errors
+    }
+  }
+}
+
+/**
+ * Per-sound-type cooldown guard (default 80ms) to block duplicate playback
+ * when UI actions overlap with Realtime / server state sync updates.
+ */
+function shouldThrottleSound(soundKey: string, cooldownMs = ACTION_SOUND_THROTTLE_MS): boolean {
+  const nowMs = getNowMs();
+  const prevMs = lastPlayedAtByType.get(soundKey);
+  if (prevMs !== undefined && nowMs - prevMs < cooldownMs) {
+    return true;
+  }
+  lastPlayedAtByType.set(soundKey, nowMs);
+  return false;
+}
+
+/** Returns a uniform multiplier in `[1 - spread, 1 + spread]` (default ±5% = `[0.95, 1.05]`). */
+function randomVariationFactor(spread = ACTION_SOUND_VARIATION_PCT): number {
+  return 1 + (Math.random() * 2 - 1) * spread;
+}
+
 // ----------------------------------------------------------------------------
 // Primitive Synthesizers (Tactile Poker Acoustics — Zero External Files)
 // ----------------------------------------------------------------------------
@@ -646,10 +687,19 @@ function scheduleNoiseBurst(
     q?: number;
     peakGain: number;
     attack?: number;
+    playbackRate?: number;
+    outputLowpassHz?: number;
   },
 ): void {
   const src = ctx.createBufferSource();
   src.buffer = getWhiteNoiseBuffer(ctx);
+  if (
+    opts.playbackRate !== undefined &&
+    src.playbackRate &&
+    typeof src.playbackRate.setValueAtTime === 'function'
+  ) {
+    src.playbackRate.setValueAtTime(opts.playbackRate, startTime);
+  }
 
   const filter = ctx.createBiquadFilter();
   filter.type = opts.filterType;
@@ -668,9 +718,24 @@ function scheduleNoiseBurst(
   gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, opts.peakGain), startTime + attack);
   gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
+  let lowpass: BiquadFilterNode | null = null;
   src.connect(filter);
-  filter.connect(gain);
+  if (opts.outputLowpassHz !== undefined) {
+    lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.setValueAtTime(opts.outputLowpassHz, startTime);
+    lowpass.Q.setValueAtTime(0.7, startTime);
+    filter.connect(lowpass);
+    lowpass.connect(gain);
+  } else {
+    filter.connect(gain);
+  }
   gain.connect(ctx.destination);
+
+  src.onended = () => {
+    src.onended = null;
+    disconnectNodesSafely(src, filter, lowpass, gain);
+  };
 
   src.start(startTime);
   src.stop(startTime + duration + 0.015);
@@ -686,6 +751,7 @@ function scheduleTone(
     freqEnd?: number;
     peakGain: number;
     attack?: number;
+    outputLowpassHz?: number;
   },
 ): void {
   const osc = ctx.createOscillator();
@@ -702,42 +768,74 @@ function scheduleTone(
   gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, opts.peakGain), startTime + attack);
   gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
-  osc.connect(gain);
+  let lowpass: BiquadFilterNode | null = null;
+  if (opts.outputLowpassHz !== undefined) {
+    lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.setValueAtTime(opts.outputLowpassHz, startTime);
+    lowpass.Q.setValueAtTime(0.7, startTime);
+    osc.connect(lowpass);
+    lowpass.connect(gain);
+  } else {
+    osc.connect(gain);
+  }
   gain.connect(ctx.destination);
+
+  osc.onended = () => {
+    osc.onended = null;
+    disconnectNodesSafely(osc, lowpass, gain);
+  };
 
   osc.start(startTime);
   osc.stop(startTime + duration + 0.015);
 }
 
-/** Single ceramic/clay poker chip click transient */
-function scheduleChipClink(
+/**
+ * Single dry clay poker chip impact on a felt mat:
+ * - Primary body: reusable white-noise buffer -> bandpass -> 2.6kHz output low-pass -> exponential decay
+ * - Tactile low-end weight: ultra-short (15~20ms) pitchless low thump pulse (zero tonal "beep"!)
+ * - Applies ±5% micro-randomization to center frequency & noise playbackRate to prevent ear fatigue
+ */
+function scheduleClayChipHit(
   ctx: AudioContext,
   startTime: number,
-  pitchMult = 1,
-  gainMult = 1,
+  opts: {
+    duration: number;
+    centerFreqHz: number;
+    endFreqHz: number;
+    q: number;
+    noiseGain: number;
+    basePlaybackRate?: number;
+    bodyDuration: number;
+    bodyFreqStart: number;
+    bodyFreqEnd: number;
+    bodyGain: number;
+    outputLowpassHz?: number;
+  },
 ): void {
-  // Crisp ceramic click burst
-  scheduleNoiseBurst(ctx, startTime, 0.032, {
+  const variation = randomVariationFactor(ACTION_SOUND_VARIATION_PCT);
+  const lowpassHz = opts.outputLowpassHz ?? CHIP_OUTPUT_LOWPASS_HZ;
+
+  // Dry clay chip transient via reusable white noise + bandpass + 2.6kHz lowpass cut
+  scheduleNoiseBurst(ctx, startTime, opts.duration, {
     filterType: 'bandpass',
-    freqStart: 4400 * pitchMult,
-    freqEnd: 3200 * pitchMult,
-    q: 4.5,
-    peakGain: 0.11 * gainMult,
+    freqStart: opts.centerFreqHz * variation,
+    freqEnd: opts.endFreqHz * variation,
+    q: opts.q,
+    peakGain: opts.noiseGain,
     attack: 0.002,
+    playbackRate: (opts.basePlaybackRate ?? 1.0) * variation,
+    outputLowpassHz: lowpassHz,
   });
-  // Dual ceramic ring partials
-  scheduleTone(ctx, startTime, 0.042, {
-    type: 'triangle',
-    freqStart: 3950 * pitchMult,
-    freqEnd: 3450 * pitchMult,
-    peakGain: 0.048 * gainMult,
-    attack: 0.002,
-  });
-  scheduleTone(ctx, startTime, 0.028, {
+
+  // Ultra-short (15~20ms) pitchless low felt-mat impact for realistic clay weight
+  scheduleTone(ctx, startTime, opts.bodyDuration, {
     type: 'sine',
-    freqStart: 5650 * pitchMult,
-    peakGain: 0.028 * gainMult,
-    attack: 0.002,
+    freqStart: opts.bodyFreqStart * variation,
+    freqEnd: opts.bodyFreqEnd,
+    peakGain: opts.bodyGain,
+    attack: 0.0018,
+    outputLowpassHz: lowpassHz,
   });
 }
 
@@ -865,110 +963,186 @@ export function playDealCommunity(street: 'flop' | 'turn' | 'river'): void {
   }
 }
 
-/** 3A. Bet / Call ceramic chip click (2 micro-clinks) */
-export function playChipBet(): void {
+/**
+ * 3A. Call: crisp, dry single clay chip hit ("탁")
+ * - Single hit only (no double-tap), 40ms decay, 1.55kHz (±5%) bandpass, 2.6kHz low-pass cut
+ */
+export function playChipCall(): void {
   if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    scheduleChipClink(ctx, now, 0.98, 0.95);
-    scheduleChipClink(ctx, now + 0.036, 1.07, 0.8);
+    if (shouldThrottleSound('call')) return;
+
+    scheduleClayChipHit(ctx, ctx.currentTime, {
+      duration: 0.04,
+      centerFreqHz: 1550,
+      endFreqHz: 1120,
+      q: 2.0,
+      noiseGain: 0.125,
+      basePlaybackRate: 1.0,
+      bodyDuration: 0.016,
+      bodyFreqStart: 165,
+      bodyFreqEnd: 72,
+      bodyGain: 0.042,
+      outputLowpassHz: CHIP_OUTPUT_LOWPASS_HZ,
+    });
   } catch {
     // ignore
   }
 }
 
-/** 3B. Raise ceramic chip cascade (4 crisp staggered clicks) */
+/** Backwards-compatible alias for Call chip sound (`playChipCall`) */
+export function playChipBet(): void {
+  playChipCall();
+}
+
+/**
+ * 3B. Bet / Raise: deeper, weightier single clay chip thud ("툭")
+ * - Single hit only (no double-tap/cascade), 60ms decay, 1.08kHz (±5%) bandpass, 2.6kHz low-pass cut
+ */
 export function playChipRaise(): void {
   if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    scheduleChipClink(ctx, now, 0.94, 0.9);
-    scheduleChipClink(ctx, now + 0.038, 1.02, 0.98);
-    scheduleChipClink(ctx, now + 0.074, 1.11, 1.0);
-    scheduleChipClink(ctx, now + 0.114, 1.18, 0.85);
+    if (shouldThrottleSound('raise')) return;
+
+    scheduleClayChipHit(ctx, ctx.currentTime, {
+      duration: 0.06,
+      centerFreqHz: 1080,
+      endFreqHz: 760,
+      q: 1.85,
+      noiseGain: 0.148,
+      basePlaybackRate: 0.96,
+      bodyDuration: 0.018,
+      bodyFreqStart: 132,
+      bodyFreqEnd: 58,
+      bodyGain: 0.064,
+      outputLowpassHz: CHIP_OUTPUT_LOWPASS_HZ,
+    });
   } catch {
     // ignore
   }
 }
 
-/** 4. Check: double wooden table finger knock ("톡-톡", ~110ms apart) */
+/**
+ * 4. Check: soft single low felt-table tap ("톡")
+ * - Replaces the old 110ms double-knock with a single warm, non-fatiguing tap
+ */
 export function playCheck(): void {
   if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
+    if (shouldThrottleSound('check')) return;
+
     const now = ctx.currentTime;
+    const variation = randomVariationFactor(ACTION_SOUND_VARIATION_PCT);
 
-    const knock = (t: number, pitch: number, gain: number) => {
-      scheduleTone(ctx, t, 0.055, {
-        type: 'triangle',
-        freqStart: 225 * pitch,
-        freqEnd: 92 * pitch,
-        peakGain: 0.125 * gain,
-        attack: 0.003,
-      });
-      scheduleNoiseBurst(ctx, t, 0.022, {
-        filterType: 'bandpass',
-        freqStart: 780 * pitch,
-        q: 2.2,
-        peakGain: 0.07 * gain,
-        attack: 0.002,
-      });
-    };
-
-    knock(now, 1.0, 1.0);
-    knock(now + 0.11, 1.08, 0.92);
+    // Subtle soft finger-on-felt texture
+    scheduleNoiseBurst(ctx, now, 0.026, {
+      filterType: 'bandpass',
+      freqStart: 680 * variation,
+      freqEnd: 420 * variation,
+      q: 1.5,
+      peakGain: 0.062,
+      attack: 0.002,
+      playbackRate: variation,
+      outputLowpassHz: 2200,
+    });
+    // Short pitchless muted wood/felt tap body (20ms)
+    scheduleTone(ctx, now, 0.02, {
+      type: 'sine',
+      freqStart: 145 * variation,
+      freqEnd: 62,
+      peakGain: 0.075,
+      attack: 0.002,
+      outputLowpassHz: 2200,
+    });
   } catch {
     // ignore
   }
 }
 
-/** 5. Fold: smooth low-pass card slide to muck ("스윽") */
+/** 5. Fold: smooth low-pass card brush to muck ("스윽") */
 export function playFold(): void {
   if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    scheduleNoiseBurst(ctx, now, 0.145, {
+    if (shouldThrottleSound('fold')) return;
+
+    const variation = randomVariationFactor(ACTION_SOUND_VARIATION_PCT);
+    scheduleNoiseBurst(ctx, ctx.currentTime, 0.135, {
       filterType: 'lowpass',
-      freqStart: 1200,
-      freqEnd: 260,
-      q: 0.9,
-      peakGain: 0.095,
-      attack: 0.022,
+      freqStart: 1120 * variation,
+      freqEnd: 240,
+      q: 0.8,
+      peakGain: 0.082,
+      attack: 0.02,
+      playbackRate: variation,
+      outputLowpassHz: CHIP_OUTPUT_LOWPASS_HZ,
     });
   } catch {
     // ignore
   }
 }
 
-/** 6. All-In: cascading chip stack push + deep felt impact */
+/**
+ * 6. All-In: weighty multi-chip clay stack push on felt
+ * - Preserves dramatic contrast for rare all-in moments using unified clay-chip noise texture
+ *   (zero piercing high-frequency electronic oscillators, 2.6kHz output low-pass cut)
+ */
 export function playAllIn(): void {
   if (!soundEnabledState) return;
   try {
     const ctx = getPlayableContext();
     if (!ctx) return;
+    if (shouldThrottleSound('allin')) return;
+
     const now = ctx.currentTime;
 
-    // Deep felt bass impact
-    scheduleTone(ctx, now, 0.23, {
+    // Felt stack slide + deep low thump
+    scheduleNoiseBurst(ctx, now, 0.175, {
+      filterType: 'lowpass',
+      freqStart: 640,
+      freqEnd: 220,
+      q: 0.9,
+      peakGain: 0.075,
+      attack: 0.015,
+      outputLowpassHz: CHIP_OUTPUT_LOWPASS_HZ,
+    });
+    scheduleTone(ctx, now, 0.15, {
       type: 'sine',
-      freqStart: 118,
-      freqEnd: 46,
-      peakGain: 0.16,
-      attack: 0.006,
+      freqStart: 108,
+      freqEnd: 44,
+      peakGain: 0.115,
+      attack: 0.005,
+      outputLowpassHz: CHIP_OUTPUT_LOWPASS_HZ,
     });
-    // Cascading stack clinks
-    const offsets = [0.015, 0.052, 0.088, 0.125, 0.165];
-    const pitches = [0.92, 1.0, 1.08, 1.15, 1.24];
-    offsets.forEach((off, idx) => {
-      scheduleChipClink(ctx, now + off, pitches[idx], 0.95);
-    });
+
+    // Staggered heavy clay-chip stack tumble (4 cohesive dry clay hits)
+    const layers = [
+      { off: 0.016, freq: 1020, dur: 0.058, gain: 0.135 },
+      { off: 0.056, freq: 1160, dur: 0.054, gain: 0.125 },
+      { off: 0.098, freq: 1290, dur: 0.048, gain: 0.115 },
+      { off: 0.142, freq: 1410, dur: 0.044, gain: 0.1 },
+    ];
+    for (const layer of layers) {
+      scheduleClayChipHit(ctx, now + layer.off, {
+        duration: layer.dur,
+        centerFreqHz: layer.freq,
+        endFreqHz: layer.freq * 0.72,
+        q: 1.9,
+        noiseGain: layer.gain,
+        bodyDuration: 0.017,
+        bodyFreqStart: 125,
+        bodyFreqEnd: 56,
+        bodyGain: 0.05,
+        outputLowpassHz: CHIP_OUTPUT_LOWPASS_HZ,
+      });
+    }
   } catch {
     // ignore
   }
@@ -998,7 +1172,7 @@ export function playMyTurn(): void {
   }
 }
 
-/** 8A. Pot Win: ceramic chip sweep + warm major chord */
+/** 8A. Pot Win: soft clay chip sweep + warm major chord */
 export function playPotWin(): void {
   if (!soundEnabledState) return;
   try {
@@ -1006,15 +1180,31 @@ export function playPotWin(): void {
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    scheduleChipClink(ctx, now, 0.95, 0.65);
-    scheduleChipClink(ctx, now + 0.045, 1.05, 0.72);
-    scheduleChipClink(ctx, now + 0.092, 1.15, 0.75);
-    scheduleChipClink(ctx, now + 0.14, 1.22, 0.62);
+    const sweep = [
+      { off: 0.0, freq: 1260, gain: 0.082 },
+      { off: 0.048, freq: 1390, gain: 0.088 },
+      { off: 0.098, freq: 1510, gain: 0.09 },
+      { off: 0.148, freq: 1620, gain: 0.076 },
+    ];
+    for (const s of sweep) {
+      scheduleClayChipHit(ctx, now + s.off, {
+        duration: 0.04,
+        centerFreqHz: s.freq,
+        endFreqHz: s.freq * 0.74,
+        q: 1.9,
+        noiseGain: s.gain,
+        bodyDuration: 0.015,
+        bodyFreqStart: 145,
+        bodyFreqEnd: 68,
+        bodyGain: 0.028,
+        outputLowpassHz: CHIP_OUTPUT_LOWPASS_HZ,
+      });
+    }
 
     // Subtle warm C-major shimmer
-    scheduleTone(ctx, now + 0.06, 0.34, { type: 'sine', freqStart: 523.25, peakGain: 0.048, attack: 0.02 });
-    scheduleTone(ctx, now + 0.11, 0.32, { type: 'sine', freqStart: 659.25, peakGain: 0.045, attack: 0.02 });
-    scheduleTone(ctx, now + 0.16, 0.34, { type: 'sine', freqStart: 783.99, peakGain: 0.05, attack: 0.02 });
+    scheduleTone(ctx, now + 0.06, 0.34, { type: 'sine', freqStart: 523.25, peakGain: 0.044, attack: 0.02 });
+    scheduleTone(ctx, now + 0.11, 0.32, { type: 'sine', freqStart: 659.25, peakGain: 0.042, attack: 0.02 });
+    scheduleTone(ctx, now + 0.16, 0.34, { type: 'sine', freqStart: 783.99, peakGain: 0.046, attack: 0.02 });
   } catch {
     // ignore
   }
@@ -1062,7 +1252,7 @@ export function classifyActionSound(lastActionText: string | null | undefined): 
   if (lead.includes('올인')) return 'allin';
   if (lead.includes('폴드')) return 'fold';
   if (lead.includes('체크')) return 'check';
-  if (lead.includes('레이즈') || lead.includes(' 벳 ')) return 'raise';
+  if (lead.includes('레이즈') || lead.includes(' 벳 ') || lead.includes('베팅')) return 'raise';
   if (lead.includes('콜')) return 'bet';
   return null;
 }
@@ -1112,6 +1302,32 @@ export function playBadgeUnlock(): void {
         peakGain: 0.018,
         attack: 0.012,
       });
+    });
+  } catch {
+    // ignore
+  }
+}
+
+/** 9. Friendly Chat incoming pop: short, soft bubble tone (strictly gated by global sound) */
+export function playChatPop(): void {
+  if (!soundEnabledState) return;
+  try {
+    const ctx = getPlayableContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    scheduleTone(ctx, now, 0.068, {
+      type: 'sine',
+      freqStart: 540,
+      freqEnd: 820,
+      peakGain: 0.055,
+      attack: 0.006,
+    });
+    scheduleTone(ctx, now + 0.014, 0.048, {
+      type: 'sine',
+      freqStart: 1080,
+      freqEnd: 1320,
+      peakGain: 0.02,
+      attack: 0.005,
     });
   } catch {
     // ignore

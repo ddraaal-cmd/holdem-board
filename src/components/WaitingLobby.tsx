@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Bot,
   Check,
@@ -32,6 +32,7 @@ interface WaitingLobbyProps {
   isHost: boolean;
   isBusy: boolean;
   error: string | null;
+  chatHeaderButton?: ReactNode;
   onUpdateTurnTimer: (seconds: FriendlyTurnTimerSeconds) => Promise<void>;
   onAddBot: () => Promise<void>;
   onRemoveBot: (playerId: string) => Promise<void>;
@@ -46,6 +47,7 @@ export function WaitingLobby({
   isHost,
   isBusy,
   error,
+  chatHeaderButton,
   onUpdateTurnTimer,
   onAddBot,
   onRemoveBot,
@@ -74,13 +76,12 @@ export function WaitingLobby({
   const maxPlayers = room.game_mode === 'online' ? 6 : 8;
   const canStart = players.length >= 2 && players.length <= maxPlayers;
   const isRoomFull = players.length >= maxPlayers;
-  const botCount = players.filter((p) => p.is_bot).length;
 
   return (
     <div className="min-h-dvh flex flex-col max-w-md md:max-w-xl mx-auto px-4 pt-5 pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-8">
       {/* Top Bar */}
-      <div className="flex items-center justify-between mb-5">
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2 mb-5">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-wrap">
           <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
           <span className="text-sm font-semibold text-slate-200">대기실</span>
           {(() => {
@@ -104,7 +105,8 @@ export function WaitingLobby({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 overflow-visible">
+          {chatHeaderButton}
           <SoundToggleButton variant="icon" />
           <button
             type="button"
@@ -120,19 +122,8 @@ export function WaitingLobby({
       {/* Room Code Card (Private Waiting Room ONLY — strictly hidden in ranked & playing screens) */}
       {showRoomCodeCard && (
         <div className="rounded-3xl bg-gradient-to-b from-emerald-950/75 to-slate-900/90 border border-emerald-700/50 p-5 text-center shadow-xl mb-4">
-          <div className="flex items-center justify-center gap-2 flex-wrap">
-            <span className="text-xs font-medium text-emerald-300/90 uppercase tracking-wider">
-              방 코드 공유
-            </span>
-            {isFriendlyOnline && effectiveTurnTimerLabel && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-[10.5px] font-extrabold text-amber-200">
-                <Timer className="w-3 h-3 text-amber-300 shrink-0" />
-                <span>
-                  {effectiveTurnTimerLabel}
-                  {friendlyTimerMeta ? ` · ${friendlyTimerMeta.tag}` : ''}
-                </span>
-              </span>
-            )}
+          <div className="text-xs font-medium text-emerald-300/90 uppercase tracking-wider">
+            방 코드 공유
           </div>
           <div className="mt-2 text-4xl font-mono font-extrabold tracking-[0.25em] text-amber-300">
             {room.code}
@@ -184,56 +175,45 @@ export function WaitingLobby({
               <Timer className="w-4 h-4 text-amber-300 shrink-0" />
               <span>턴 제한 시간</span>
             </div>
-            <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-amber-200">
-              {effectiveTurnTimerLabel}
-              {friendlyTimerMeta ? ` (${friendlyTimerMeta.tag})` : ''}
-            </span>
+            {!isHost && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-amber-200">
+                {effectiveTurnTimerLabel}
+                {friendlyTimerMeta ? ` (${friendlyTimerMeta.tag})` : ''} · 방장 설정
+              </span>
+            )}
           </div>
 
-          {isHost ? (
-            <>
-              <div
-                className="grid grid-cols-3 gap-2"
-                role="radiogroup"
-                aria-label="대기실 친선전 턴 제한 시간 설정"
-              >
-                {FRIENDLY_TURN_TIMER_OPTION_META.map((opt) => {
-                  const isSelected = effectiveTurnTimer === opt.seconds;
-                  return (
-                    <button
-                      key={opt.seconds}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      disabled={isBusy}
-                      onClick={() => {
-                        if (!isSelected) {
-                          void onUpdateTurnTimer(opt.seconds);
-                        }
-                      }}
-                      className={`min-h-[42px] px-2 py-2 rounded-2xl border text-xs font-extrabold whitespace-nowrap active:scale-[0.98] disabled:opacity-50 touch-manipulation transition ${
-                        isSelected
-                          ? 'bg-emerald-500/20 border-emerald-400/75 text-emerald-100 shadow-sm shadow-emerald-950/60'
-                          : 'bg-slate-950/75 border-slate-700/80 text-slate-300 hover:border-slate-500'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-slate-400 leading-snug">
-                방장만 게임 시작 전 변경할 수 있으며 모든 참가자에게 즉시 동기화됩니다. AI 봇은 제한 시간과 무관하게 바로 행동합니다.
-              </p>
-            </>
-          ) : (
-            <p className="text-xs text-slate-400 leading-snug">
-              현재 방 설정은{' '}
-              <strong className="text-amber-200 font-bold">
-                {friendlyTimerMeta?.label ?? effectiveTurnTimerLabel}
-              </strong>
-              입니다. 방장이 게임 시작 전 변경할 수 있습니다.
-            </p>
+          {isHost && (
+            <div
+              className="grid grid-cols-3 gap-2"
+              role="radiogroup"
+              aria-label="대기실 친선전 턴 제한 시간 설정"
+            >
+              {FRIENDLY_TURN_TIMER_OPTION_META.map((opt) => {
+                const isSelected = effectiveTurnTimer === opt.seconds;
+                return (
+                  <button
+                    key={opt.seconds}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    disabled={isBusy}
+                    onClick={() => {
+                      if (!isSelected) {
+                        void onUpdateTurnTimer(opt.seconds);
+                      }
+                    }}
+                    className={`min-h-[42px] px-2 py-2 rounded-2xl border text-xs font-extrabold whitespace-nowrap active:scale-[0.98] disabled:opacity-50 touch-manipulation transition ${
+                      isSelected
+                        ? 'bg-emerald-500/20 border-emerald-400/75 text-emerald-100 shadow-sm shadow-emerald-950/60'
+                        : 'bg-slate-950/75 border-slate-700/80 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
@@ -269,13 +249,9 @@ export function WaitingLobby({
 
         {/* Solo Host Onboarding Hint (Private Friendly Online Room ONLY, 1 player) */}
         {isFriendlyOnline && players.length === 1 && (
-          <div className="mb-3 rounded-2xl bg-gradient-to-r from-sky-950/75 to-emerald-950/60 border border-sky-400/45 px-3.5 py-3 flex items-start gap-2.5 text-xs text-sky-100 leading-relaxed">
-            <Sparkles className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-            <span>
-              친구 없이도 바로 연습 가능 ·{' '}
-              <strong className="text-sky-200 font-extrabold">[+ AI 봇 초대]</strong>로 빈자리를
-              채워 시작해 보세요!
-            </span>
+          <div className="mb-3 rounded-2xl bg-gradient-to-r from-sky-950/75 to-emerald-950/60 border border-sky-400/45 px-3 py-2.5 flex items-center gap-2 text-xs text-sky-100">
+            <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>AI 봇을 초대해 혼자 바로 연습할 수 있어요.</span>
           </div>
         )}
 
@@ -345,22 +321,10 @@ export function WaitingLobby({
           })}
         </div>
 
-        {/* Remaining Seats Hint when Friendly Online Room has Bots & Open Seats */}
-        {isFriendlyOnline && players.length >= 2 && !isRoomFull && (
-          <div className="mt-2.5 text-[11px] font-medium text-sky-300/90 px-1">
-            최대 6인까지 친구 또는 AI 봇 초대 가능
-            {botCount > 0 ? ` (현재 AI 봇 ${botCount}명)` : ''}
-          </div>
-        )}
-
-        <div className="mt-4 rounded-2xl bg-slate-950/60 border border-slate-800/70 p-3 text-xs text-slate-400 space-y-1">
-          <div>• 시작 칩: 1,000 · 시작 블라인드: 5 / 10</div>
-          <div>• 매 8핸드 완료마다 블라인드 자동 상승 (최대 100 / 200)</div>
-          <div>• 2인부터 시작 가능 (헤즈업 블라인드 반전 규칙 자동 적용)</div>
+        <div className="mt-4 rounded-2xl bg-slate-950/60 border border-slate-800/70 px-3 py-2.5 text-[11px] text-slate-400 space-y-1">
+          <div>• 블라인드 5/10 시작 · 매 8핸드 상승 (최대 100/200)</div>
           {room.game_mode === 'online' && effectiveTurnTimer !== null && (
-            <div className="text-amber-300/90">
-              • 턴 제한 {effectiveTurnTimer}초 · 2회 연속 초과 시 자동 자리 비움
-            </div>
+            <div className="text-amber-300/90">• 턴 2회 연속 초과 시 자동 자리 비움</div>
           )}
         </div>
       </div>

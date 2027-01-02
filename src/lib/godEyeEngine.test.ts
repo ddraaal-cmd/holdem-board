@@ -23,12 +23,22 @@ import {
   buildGoogleTtsRequestBody,
   buildHighlightNarrationText,
   decodeBase64ToUint8Array,
+  fixPokerBatchimParticles,
+  formatGodEyeDisplayText,
   getUtcMonthStartIso,
+  hashGodEyeText,
+  mergeShortTtsChunks,
   normalizeTextForKoreanTTS,
   numberToKoreanSino,
+  preprocessNicknameForTTS,
   synthesizeAndCacheReportAudio,
   type TtsAdminClientLike,
 } from '../../supabase/functions/analyze-god-eye/tts.ts';
+import {
+  formatGodEyeDisplayText as clientFormatGodEyeDisplayText,
+  hashGodEyeText as clientHashGodEyeText,
+  makeGodEyeAudioCacheKey,
+} from './godEyeText';
 import type {
   GodEyeAiJson,
   MatchHandLogDbRow,
@@ -215,6 +225,16 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
       nickname: '주성이',
       final_rank: 1,
       lp_delta: 28,
+      starting_chips: 1000,
+      final_chips: 2160,
+      chip_delta: 1160,
+    });
+    expect(factsA.match_summary.players[1]).toMatchObject({
+      nickname: '한강샤크',
+      final_rank: 2,
+      starting_chips: 1000,
+      final_chips: 300,
+      chip_delta: -700,
     });
 
     // Selects base 3 (`is_bonus: false`) + 4th super-special bonus (`is_bonus: true`)
@@ -293,8 +313,10 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     expect(SYSTEM_INSTRUCTION).toContain('포지션 약어 금지');
     expect(SYSTEM_INSTRUCTION).toContain('봇 언급 금지');
     expect(SYSTEM_INSTRUCTION).toContain('spoiler_teaser');
-    expect(SYSTEM_INSTRUCTION).toContain('팔 사 패');
+    expect(SYSTEM_INSTRUCTION).toContain('에잇 포 패');
     expect(SYSTEM_INSTRUCTION).toContain('에이스 텐');
+    expect(SYSTEM_INSTRUCTION).toContain('한국어 받침 조사 정확성');
+    expect(SYSTEM_INSTRUCTION).toContain('단독 감탄사');
 
     // 4. Rule-based fallback commentary passes strict caster-speech audit
     const fb = buildRuleBasedFallbackAiJson(facts, 'RATE_LIMITED');
@@ -490,7 +512,7 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
         witty_title: '🔥 7-2 배짱 뻥카',
         commentary: '주성이가 판돈 2,040칩을 끝까지 밀어붙여 가져갔습니다.',
       }),
-    ).toBe('칠 이 배짱 뻥카. 주성이가 판돈 이천사십 칩을 끝까지 밀어붙여 가져갔습니다.');
+    ).toBe('세븐 투 배짱 뻥카. 주성이가 판돈 이천사십 칩을 끝까지 밀어붙여 가져갔습니다.');
 
     // 2. Request body strictly omits `pitch` and uses plain `input.text` + Leda voice
     const reqBody = buildGoogleTtsRequestBody('테스트 대본입니다.');
@@ -621,10 +643,12 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
       }) as typeof fetch,
     });
 
+    const expectedH1Hash = hashGodEyeText(buildHighlightNarrationText(sampleAiJson.highlights[0]));
+    const expectedH3Hash = hashGodEyeText(buildHighlightNarrationText(sampleAiJson.highlights[2]));
     expect(partialRes.audio_status).toBe('ready');
     expect(partialRes.audio_paths).toEqual({
-      h1: `${ROOM_ID}/h1.mp3`,
-      h3: `${ROOM_ID}/h3.mp3`,
+      h1: `${ROOM_ID}/h1_${expectedH1Hash}.mp3`,
+      h3: `${ROOM_ID}/h3_${expectedH3Hash}.mp3`,
     });
     expect(partialMock.uploaded).toHaveLength(2);
     expect(partialMock.uploaded.every((u) => u.bucket === TTS_BUCKET_NAME && u.upsert === true && u.contentType === 'audio/mpeg')).toBe(true);
@@ -641,21 +665,21 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     expect(numberToKoreanSino(10500)).toBe('만 오백');
     expect(numberToKoreanSino(120000)).toBe('십이만');
 
-    // 2. All 10 mandatory end-to-end verification sentences
+    // 2. All 10 mandatory end-to-end verification sentences (with unified English poker card ranks)
     expect(
       normalizeTextForKoreanTTS('주성이2 님이 10-9로 10과 9 투페어를 맞추며 사고를 쳤습니다!'),
-    ).toBe('주성이2 님이 텐 구 패로, 텐과 구 투페어를 맞추며 사고를 쳤습니다!');
+    ).toBe('주성이2 님이 텐 나인 패로, 텐과 구 투페어를 맞추며 사고를 쳤습니다!');
 
     expect(normalizeTextForKoreanTTS('패 8-4로 판돈 2,040칩을 가져갑니다!')).toBe(
-      '패 팔 사로, 판돈 이천사십 칩을 가져갑니다!',
+      '패 에잇 포로, 판돈 이천사십 칩을 가져갑니다!',
     );
 
     expect(normalizeTextForKoreanTTS('8-3으로 체크-레이즈 올-인을 밀어붙였습니다!')).toBe(
-      '팔 삼 패로, 체크 레이즈 올인을 밀어붙였습니다!',
+      '에잇 쓰리 패로, 체크 레이즈 올인을 밀어붙였습니다!',
     );
 
     expect(normalizeTextForKoreanTTS('플랍 10-9-4 보드에서 2/3 팟을 베팅합니다.')).toBe(
-      '플랍 텐 구 사 보드에서 삼 분의 이 팟을 베팅합니다.',
+      '플랍 텐 나인 포 보드에서 삼 분의 이 팟을 베팅합니다.',
     );
 
     expect(
@@ -663,15 +687,15 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     ).toBe('블라인드 오십 대 백, 일 대 일 헤즈업 상황에서 이천칠백삼십오 칩을 걸었습니다.');
 
     expect(normalizeTextForKoreanTTS('포커왕99 님이 99 포켓으로 3-벳 12배를 때렸습니다.')).toBe(
-      '포커왕99 님이 구 구 포켓으로 쓰리벳 열두 배를 때렸습니다.',
+      '포커왕99 님이 나인 나인 포켓으로 쓰리벳 열두 배를 때렸습니다.',
     );
 
     expect(normalizeTextForKoreanTTS('72o로 500칩 → 2,000칩 역전극을 만들었네요!')).toBe(
-      '칠 이 오프수딧으로 오백 칩에서 이천 칩으로 역전극을 만들었네요!',
+      '세븐 투 오프수딧으로 오백 칩에서 이천 칩으로 역전극을 만들었네요!',
     );
 
     expect(normalizeTextForKoreanTTS('에이스-10과 잭-8의 맞대결, 남은 카드는 2장!')).toBe(
-      '에이스 텐과 잭 팔의 맞대결, 남은 카드는 두 장!',
+      '에이스 텐과 잭 에잇의 맞대결, 남은 카드는 두 장!',
     );
 
     expect(normalizeTextForKoreanTTS('3번 핸드에서 2.5배 레이즈, 3명이 콜했습니다.')).toBe(
@@ -679,15 +703,15 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     );
 
     expect(normalizeTextForKoreanTTS('K-7 님이 K-7-2 보드에서 C-벳을 던집니다.')).toBe(
-      'K-7 님이 킹 칠 이 보드에서 씨벳을 던집니다.',
+      'K-7 님이 킹 세븐 투 보드에서 씨벳을 던집니다.',
     );
 
     // 3. Additional edge cases: pockets, shorthands, arrow dedup, batchim harmony, stray hyphens -> space
     expect(normalizeTextForKoreanTTS('AA로 진입하고 KK 포켓과 88로 올인, 99을 들고')).toBe(
-      '에이스 포켓으로 진입하고 킹 킹 포켓과 팔 팔로 올인, 구 구를 들고',
+      '에이스 포켓으로 진입하고 킹 킹 포켓과 에잇 에잇으로 올인, 나인 나인을 들고',
     );
     expect(normalizeTextForKoreanTTS('AKs T9s J8o A-K-Q-J 10-9을 끝.')).toBe(
-      '에이스 킹 수딧 텐 구 수딧 잭 팔 오프수딧 에이스 킹 퀸 잭 텐 구 패를, 끝.',
+      '에이스 킹 수딧 텐 나인 수딧 잭 에잇 오프수딧 에이스 킹 퀸 잭 텐 나인 패를, 끝.',
     );
     expect(normalizeTextForKoreanTTS('500칩 → 2,000칩으로 1/2 팟 3/4 지분 200/400 2:1')).toBe(
       '오백 칩에서 이천 칩으로 이 분의 일 팟 사 분의 삼 지분 이백 대 사백 이 대 일',
@@ -697,8 +721,8 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
     ).toBe('세 배 레이즈 오십 퍼센트, 이십 비비 대 백 엘피, 엠브이피 에이아이');
 
     // 4. Gemini prompt explicitly forbids hyphens/slashes/colons in card/board/blind/matchup text
-    expect(SYSTEM_INSTRUCTION).toContain('텐 구 패');
-    expect(SYSTEM_INSTRUCTION).toContain('킹 칠 이 보드');
+    expect(SYSTEM_INSTRUCTION).toContain('텐 나인 패');
+    expect(SYSTEM_INSTRUCTION).toContain('킹 세븐 투 보드');
     expect(SYSTEM_INSTRUCTION).toContain('오십 대 백 블라인드');
     expect(SYSTEM_INSTRUCTION).toContain('일 대 일 대결');
   });
@@ -933,7 +957,8 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
         })) as typeof fetch,
     });
     expect(ttsRes.audio_status).toBe('ready');
-    expect(uploadedPaths[0]).toBe(`${ROOM_ID}/u-alice/h1.mp3`);
+    const aliceH1Hash = hashGodEyeText(buildHighlightNarrationText(repaired.highlights[0]));
+    expect(uploadedPaths[0]).toBe(`${ROOM_ID}/u-alice/h1_${aliceH1Hash}.mp3`);
   });
 
   it('Step 4-6: normalizes compound Korean poker hand names (풀 하우스, 포 카드, 로열/스트레이트 플러시) while keeping masked nicknames untouched', () => {
@@ -954,5 +979,122 @@ describe('Step 4-2: Deterministic Highlight Scoring, Rule-Based Fallback & Gemin
         '킹 포카드로 올인! 로열플러시와 스트레이트플러시, 로열스트레이트플러시까지!',
       ),
     ).toBe('킹 포 카드로 올인! 로열 플러시와 스트레이트 플러시, 로열 스트레이트 플러시까지!');
+  });
+
+  it('separates displayText vs ttsText: nickname tags/jamo/symbols, batchim safety net, exclamation strip, poker pronunciation & text-hash audio cache keys', () => {
+    // 1. User sample inputs: side-by-side displayText vs ttsText
+    expect(formatGodEyeDisplayText('ㅇㅇ#5235')).toBe('ㅇㅇ#5235');
+    expect(normalizeTextForKoreanTTS('ㅇㅇ#5235')).toBe('이응이응');
+
+    expect(formatGodEyeDisplayText('ㅇㅇ#5235님이 간을 보는 베팅로 압박했습니다.')).toBe(
+      'ㅇㅇ#5235님이 간을 보는 베팅으로 압박했습니다.',
+    );
+    expect(normalizeTextForKoreanTTS('ㅇㅇ#5235님이 간을 보는 베팅로 압박했습니다.')).toBe(
+      '이응이응님이 간을 보는 베팅으로 압박했습니다.',
+    );
+
+    expect(formatGodEyeDisplayText('베팅로')).toBe('베팅으로');
+    expect(normalizeTextForKoreanTTS('베팅로')).toBe('베팅으로');
+
+    expect(formatGodEyeDisplayText('와!')).toBe('와!');
+    expect(normalizeTextForKoreanTTS('와!')).toBe('');
+    expect(normalizeTextForKoreanTTS('와! 대단한 승부네요!!')).toBe('대단한 승부네요');
+
+    expect(formatGodEyeDisplayText('10-9패로')).toBe('10-9패로');
+    expect(normalizeTextForKoreanTTS('10-9패로')).toBe('텐 나인 패로');
+    expect(normalizeTextForKoreanTTS('10-9패로 올인했습니다.')).toBe('텐 나인 패로 올인했습니다.');
+
+    expect(formatGodEyeDisplayText('BB')).toBe('BB');
+    expect(normalizeTextForKoreanTTS('BB')).toBe('비비');
+
+    // 2. Nickname TTS preprocessing edge cases (tags, jamo, symbols)
+    expect(preprocessNicknameForTTS('ㅇㅇ#5235')).toBe('이응이응');
+    expect(preprocessNicknameForTTS('ㅋㅋ#9999')).toBe('키읔키읔');
+    expect(preprocessNicknameForTTS('ㄱㄱ')).toBe('기역기역');
+    expect(preprocessNicknameForTTS('ㅎㅇ')).toBe('히읗이응');
+    expect(preprocessNicknameForTTS('***#1234')).toBe('플레이어');
+    expect(preprocessNicknameForTTS('?!')).toBe('플레이어');
+    expect(normalizeTextForKoreanTTS('ㅋㅋ#1234 님과 ㄱㄱ님, ㅎㅇ 님, ***#9999 님이 맞붙었습니다.')).toBe(
+      '키읔키읔 님과 기역기역님, 히읗이응 님, 플레이어 님이 맞붙었습니다.',
+    );
+    // Does NOT strip Hand #3 (space before `#3`)
+    expect(normalizeTextForKoreanTTS('Hand #3에서 승부가 갈렸습니다.')).toBe(
+      'Hand 삼에서 승부가 갈렸습니다.',
+    );
+
+    // 3. Batchim safety net across all 12 requested poker terms + zero false positives
+    expect(
+      fixPokerBatchimParticles(
+        '베팅로 올인로 턴로 프리플랍로 플랍로 팟로 칩로 스택로 블러핑로 쇼다운로 액션로 포지션로 마무리.',
+      ),
+    ).toBe(
+      '베팅으로 올인으로 턴으로 프리플랍으로 플랍으로 팟으로 칩으로 스택으로 블러핑으로 쇼다운으로 액션으로 포지션으로 마무리.',
+    );
+    expect(fixPokerBatchimParticles('베팅로직과 액션로그, 프로 선수, 솔로 플레이, 칩로 님')).toBe(
+      '베팅로직과 액션로그, 프로 선수, 솔로 플레이, 칩로 님',
+    );
+    // Fallback commentary must NEVER emit `간을 보는 베팅로` or leading `와, `
+    const smallBetLogs = makeSampleHandLogs().map((h) =>
+      h.hand_no === 2
+        ? {
+            ...h,
+            actions_timeline: [
+              { street: 'river' as const, seat: 0, action: 'bet' as const, amount: 20, pot_before: 200, pot_ratio_pct: 10, is_all_in: false },
+              { street: 'river' as const, seat: 1, action: 'fold' as const, amount: 0, pot_before: 220, pot_ratio_pct: 0, is_all_in: false },
+            ],
+          }
+        : h,
+    );
+    const smallBetFacts = buildGodEyeFactsJson({
+      roomId: ROOM_ID,
+      matchType: 'ranked',
+      handLogs: smallBetLogs,
+      players: STANDINGS,
+    });
+    const smallBetFb = buildRuleBasedFallbackAiJson(smallBetFacts, 'UNAVAILABLE');
+    const bluffFact = smallBetFacts.highlights.find((h) => h.category_code === 'BLUFF_SHOCK')!;
+    const bluffFb = smallBetFb.highlights.find((h) => h.highlight_id === bluffFact.highlight_id)!;
+    expect(bluffFb.commentary).not.toContain('베팅로');
+    expect(bluffFb.commentary).not.toMatch(/^와[,!]/);
+    expect(bluffFb.commentary).toContain('간을 보는 베팅으로');
+
+    // 4. Exclamation stripping, `~`/`!!`/`...` normalization, <10-char chunk merge & poker dictionary
+    expect(normalizeTextForKoreanTTS('우와! 헉! 믿기지 않는 역전승...~ 정말 대단합니다!!')).toBe(
+      '믿기지 않는 역전승, 정말 대단합니다',
+    );
+    expect(normalizeTextForKoreanTTS('와중에 오늘 아쉽게 크게 졌지만 다음 판을 노립니다.')).toBe(
+      '와중에 오늘 아쉽게 크게 졌지만 다음 판을 노립니다.',
+    );
+    expect(mergeShortTtsChunks(['대박!', '주성이가 완벽하게 역전했습니다.'])).toEqual([
+      '대박, 주성이가 완벽하게 역전했습니다.',
+    ]);
+    expect(
+      buildHighlightNarrationText({
+        witty_title: '올인 승부!',
+        commentary: '남은 칩을 전부 걸어 판돈을 챙겼습니다.',
+      }),
+    ).toBe('올인 승부, 남은 칩을 전부 걸어 판돈을 챙겼습니다.');
+
+    expect(normalizeTextForKoreanTTS('A-K와 10-9, A-K패로 맞붙었습니다.')).toBe(
+      '에이스 킹과 텐 나인, 에이스 킹 패로 맞붙었습니다.',
+    );
+    expect(
+      normalizeTextForKoreanTTS('UTG에서 3-bet, BTN이 C-bet 후 SB와 BB가 All-in! Pot이 200LP로 커졌습니다.'),
+    ).toBe('언더더건에서 쓰리벳, 버튼이 씨벳 후 에스비와 비비가 올인! 팟이 이백 엘피로 커졌습니다.');
+    // Word-boundary safety: ordinary English words containing BB/SB/Pot/LP must NOT be corrupted
+    expect(normalizeTextForKoreanTTS('Spot Potato USB HELP HOBBY')).toBe(
+      'Spot Potato USB HELP HOBBY',
+    );
+
+    // 5. Client/server text hash & display formatter parity + collision-free cache key
+    expect(clientHashGodEyeText('같은 해설 텍스트')).toBe(hashGodEyeText('같은 해설 텍스트'));
+    expect(clientFormatGodEyeDisplayText('ㅇㅇ#5235님이 베팅로 압박')).toBe(
+      formatGodEyeDisplayText('ㅇㅇ#5235님이 베팅로 압박'),
+    );
+    const keyA = makeGodEyeAudioCacheKey('room-A', 'h1', '첫 번째 경기 해설');
+    const keyB = makeGodEyeAudioCacheKey('room-B', 'h1', '두 번째 경기 해설');
+    const keyARetry = makeGodEyeAudioCacheKey('room-A', 'h1', '재시도된 첫 번째 경기 해설');
+    expect(keyA).not.toBe(keyB);
+    expect(keyA).not.toBe(keyARetry);
   });
 });

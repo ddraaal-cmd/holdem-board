@@ -9,9 +9,12 @@ import {
 } from './components/AccountLinkModal';
 import { EntryScreen } from './components/EntryScreen';
 import { FinalStandings } from './components/FinalStandings';
+import { FriendlyChatHeaderButton } from './components/FriendlyChatButton';
+import { FriendlyChatOverlay } from './components/FriendlyChatOverlay';
 import { IceHeartSuccessToast } from './components/IceHeartHud';
 import { PokerTable } from './components/PokerTable';
 import { WaitingLobby } from './components/WaitingLobby';
+import { useFriendlyChat } from './hooks/useFriendlyChat';
 import { useHoldemRoom } from './hooks/useHoldemRoom';
 
 export function App() {
@@ -72,6 +75,12 @@ export function App() {
     leaveRoom,
     refreshRoom,
   } = useHoldemRoom();
+
+  const friendlyChat = useFriendlyChat({ room, players, me });
+  const humanPlayerCount = useMemo(
+    () => players.filter((p) => !p.is_bot).length,
+    [players],
+  );
 
   const [accountLinkModal, setAccountLinkModal] = useState<{
     isOpen: boolean;
@@ -197,6 +206,15 @@ export function App() {
       isHost={isHost}
       isBusy={isBusy}
       error={error}
+      chatHeaderButton={
+        <FriendlyChatHeaderButton
+          isEnabled={friendlyChat.isEnabled}
+          isOpen={friendlyChat.isOpen}
+          unreadCount={friendlyChat.unreadCount}
+          onClick={friendlyChat.toggleChat}
+          variant="compact"
+        />
+      }
       onUpdateTurnTimer={updateFriendlyTurnTimer}
       onAddBot={addBot}
       onRemoveBot={removeBot}
@@ -214,6 +232,15 @@ export function App() {
       isHost={isHost}
       isBusy={isBusy}
       error={error}
+      chatHeaderButton={
+        <FriendlyChatHeaderButton
+          isEnabled={friendlyChat.isEnabled}
+          isOpen={friendlyChat.isOpen}
+          unreadCount={friendlyChat.unreadCount}
+          onClick={friendlyChat.toggleChat}
+          variant="pill"
+        />
+      }
       onEquipBadge={equipBadge}
       onOpenAccountLink={() => openAccountLinkModal('link')}
       onReturnToWaitingRoom={returnToWaitingRoom}
@@ -234,6 +261,16 @@ export function App() {
       isHost={isHost}
       isBusy={isBusy}
       isRealtimeConnected={isRealtimeConnected}
+      activeChatBubbles={friendlyChat.isEnabled ? friendlyChat.activeBubbles : undefined}
+      chatHeaderButton={
+        <FriendlyChatHeaderButton
+          isEnabled={friendlyChat.isEnabled}
+          isOpen={friendlyChat.isOpen}
+          unreadCount={friendlyChat.unreadCount}
+          onClick={friendlyChat.toggleChat}
+          variant="compact"
+        />
+      }
       error={error}
       onAction={performAction}
       onResolveShowdown={resolveShowdown}
@@ -250,6 +287,7 @@ export function App() {
   return (
     <>
       {mainView}
+      <FriendlyChatOverlay chat={friendlyChat} humanCount={humanPlayerCount} />
       {globalAuthOverlays}
     </>
   );

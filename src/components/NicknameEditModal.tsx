@@ -201,15 +201,11 @@ export function NicknameEditModal({
           </div>
         )}
 
-        {/* First-time Free Setup Notice */}
-        {!isLockedByActiveGame && !isLockedByCooldown && isFirstSetup && (
+        {/* First-time Setup Notice (only for non-guest 7-day lock constraint) */}
+        {!isLockedByActiveGame && !isLockedByCooldown && isFirstSetup && !(isGuest && !myProfile) && (
           <div className="rounded-2xl bg-slate-950/75 border border-emerald-700/45 px-3 py-2 flex items-center gap-2 text-[11px] text-emerald-200">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>
-              {isGuest && !myProfile
-                ? '중복 걱정 없이 #태그와 함께 1초 만에 입장할 수 있어요.'
-                : '최초 1회 즉시 설정 가능 · 저장 후 7일간 변경이 제한됩니다.'}
-            </span>
+            <span>최초 1회 즉시 설정 가능 · 저장 후 7일간 변경이 제한됩니다.</span>
           </div>
         )}
 
@@ -250,8 +246,7 @@ export function NicknameEditModal({
             />
             {isGuest ? (
               <p className="mt-1.5 text-[11px] text-slate-400 leading-snug">
-                게스트는 닉네임 뒤에 #태그가 붙으며, 카카오/구글 연동 시 태그가 사라지고 고유
-                닉네임을 평생 소유합니다.
+                게스트는 #태그가 자동 부여됩니다. (소셜 연동 시 제거)
               </p>
             ) : (
               <p className="mt-1.5 text-[11px] text-slate-400 leading-snug">

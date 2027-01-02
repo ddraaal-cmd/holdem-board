@@ -18,8 +18,20 @@ import {
   getSharedGodEyeAudio,
   isAutoPlayBlockedError,
   shouldAutoPlayHighlightAudio,
+  stopGodEyeAudio,
   unlockGodEyeAudio,
 } from '../utils/godEyeAudio';
+import {
+  DEEP_REPORT_LOADING_INTERVAL_MS,
+  DEEP_REPORT_LOADING_MESSAGES,
+  DEEP_REPORT_WAIT_TIMEOUT_MS,
+  buildHighlightTextSignature,
+  buildInstantMatchFlashSummary,
+  findMyMatchSummaryPlayer,
+  formatMatchSummaryScoreDelta,
+  makeGodEyeAudioCacheKey,
+  resolveDeepReportViewState,
+} from './godEyeText';
 
 describe('Step 4-3: AI God Eye Frontend State, Card Peeling & Quota Helpers', () => {
   const fullQuota: GodEyeQuota = {
@@ -350,6 +362,13 @@ describe('Step 4-3: AI God Eye Frontend State, Card Peeling & Quota Helpers', ()
       expect(audio.src).toBe('https://signed.example/h1.mp3');
       expect(pauseCalls).toBe(pauseBefore);
       expect(playCalls).toBe(playBefore);
+
+      // stopGodEyeAudio with clearSource immediately pauses, rewinds, and clears src
+      audio.currentTime = 4.2;
+      stopGodEyeAudio(audio as unknown as HTMLAudioElement, { clearSource: true });
+      expect(audio.paused).toBe(true);
+      expect(audio.currentTime).toBe(0);
+      expect(audio.src).toBe('');
     } finally {
       Object.defineProperty(globalThis, 'Audio', {
         value: prevAudio,
@@ -357,5 +376,233 @@ describe('Step 4-3: AI God Eye Frontend State, Card Peeling & Quota Helpers', ()
         writable: true,
       });
     }
+  });
+
+  it('keys audio cache strictly by roomId + highlightId + displayed text hash so switching replays never cross-plays another match', () => {
+    const sigA = buildHighlightTextSignature({
+      witty_title: '경기 A 명장면',
+      commentary: 'ㅇㅇ#5235님이 간을 보는 베팅로 승리했습니다.',
+    });
+    const sigB = buildHighlightTextSignature({
+      witty_title: '경기 B 명장면',
+      commentary: '다른 경기의 해설입니다.',
+    });
+
+    const keyA = makeGodEyeAudioCacheKey('room-A', 'h1', sigA);
+    const keyB = makeGodEyeAudioCacheKey('room-B', 'h1', sigB);
+    const keySameSlotDiffText = makeGodEyeAudioCacheKey('room-A', 'h1', sigB);
+
+    expect(keyA).toBeTruthy();
+    expect(keyB).toBeTruthy();
+    expect(keyA).not.toBe(keyB);
+    expect(keyA).not.toBe(keySameSlotDiffText);
+    // Display signature keeps original nickname while applying batchim safety net
+    expect(sigA).toContain('ㅇㅇ#5235님');
+    expect(sigA).toContain('베팅으로');
+  });
+
+  it('implements two-section UX state machine, 30s timeout, 3.5s rotating loader & anti-spoiler instant flash summaries', () => {
+    // 1. Timeout and 3.5s rotating message constants
+    expect(DEEP_REPORT_WAIT_TIMEOUT_MS).toBe(30_000);
+    expect(DEEP_REPORT_LOADING_INTERVAL_MS).toBe(3_500);
+    expect(DEEP_REPORT_LOADING_MESSAGES).toEqual([
+      '핸드 흐름을 복기하는 중...',
+      '결정적 승부처를 분석하는 중...',
+      'AI 심판이 중계 멘트를 정리하는 중...',
+      '최종 리포트를 다듬는 중...',
+    ]);
+
+    const readyAi = {
+      match_headline: '명승부',
+      match_one_liner: '짜릿한 경기였습니다.',
+      highlights: [
+        {
+          highlight_id: 'h1',
+          witty_title: '대담한 블러프',
+          spoiler_teaser: '과연 어떤 패였을까요?',
+          commentary: '승부수를 던졌습니다.',
+          mvp_reaction: '강심장 승부',
+        },
+      ],
+    };
+
+    // 2. Deep report view state transitions: loading -> ready, or silent hidden on fallback/timeout/error
+    expect(
+      resolveDeepReportViewState({
+        status: 'generating',
+        ai: null,
+        hasActiveAiHighlight: false,
+        timedOut: false,
+        failed: false,
+      }),
+    ).toBe('loading');
+
+    expect(
+      resolveDeepReportViewState({
+        status: 'ready',
+        ai: readyAi,
+        hasActiveAiHighlight: true,
+        timedOut: false,
+        failed: false,
+      }),
+    ).toBe('ready');
+
+    expect(
+      resolveDeepReportViewState({
+        status: 'fallback',
+        ai: { ...readyAi, is_fallback: true },
+        hasActiveAiHighlight: true,
+        timedOut: false,
+        failed: false,
+      }),
+    ).toBe('hidden');
+
+    expect(
+      resolveDeepReportViewState({
+        status: 'generating',
+        ai: null,
+        hasActiveAiHighlight: false,
+        timedOut: true,
+        failed: false,
+      }),
+    ).toBe('hidden');
+
+    expect(
+      resolveDeepReportViewState({
+        status: 'generating',
+        ai: null,
+        hasActiveAiHighlight: false,
+        timedOut: false,
+        failed: true,
+      }),
+    ).toBe('hidden');
+
+    // 3. Top match summary branches cleanly by viewer's final rank (1st / 2nd / 3rd+ / spectator)
+    const sampleHighlight = {
+      highlight_id: 'h1',
+      hand_no: 4,
+      category_code: 'BLUFF_SHOCK' as const,
+      drama_score: 92,
+      pot_size: 420,
+      big_blind: 10,
+      pot_in_bb: 42,
+      is_showdown: false,
+      board_cards: ['As', 'Kd', '9c', '4h', 'Jh'],
+      hero: {
+        seat: 0,
+        nickname: 'ㅇㅇ#5235',
+        is_bot: false,
+        table_pos: 'BTN',
+        hole_cards: ['7s', '2d'],
+        final_hand_name: '하이카드 (A)',
+        chip_delta: 210,
+      },
+      villain: null,
+      peel_targets: [],
+      key_actions: [],
+      winners: [{ seat: 0, nickname: 'ㅇㅇ#5235' }],
+      ice_heart_snipe_seats: [],
+    };
+
+    const rankedFacts = {
+      match_summary: {
+        room_id: 'room-1',
+        match_type: 'ranked' as const,
+        total_hands: 8,
+        valid_hands: 7,
+        biggest_pot_hand_no: 4,
+        players: [
+          { seat: 0, user_id: 'u-first', nickname: 'ㅇㅇ#5235', is_bot: false, final_rank: 1, lp_delta: 24 },
+          { seat: 1, user_id: 'u-second', nickname: '한강샤크', is_bot: false, final_rank: 2, lp_delta: 0 },
+          { seat: 2, user_id: 'u-third', nickname: '여의도직장인', is_bot: false, final_rank: 3, lp_delta: -15 },
+        ],
+      },
+      highlights: [sampleHighlight],
+    };
+
+    // 1st place (winner)
+    const firstSummary = buildInstantMatchFlashSummary(rankedFacts, { myUserId: 'u-first' });
+    expect(firstSummary.mySeat).toBe(0);
+    expect(firstSummary.myRank).toBe(1);
+    expect(firstSummary.headline).toBe('최종 우승 달성! 손에 땀 쥔 공식 랭크전 명승부');
+    expect(firstSummary.oneLiner).toBe(
+      '치열한 7핸드 접전 끝에 최종 우승을 차지했습니다! 420칩이 걸린 Hand #4 승부가 결정적이었네요.',
+    );
+
+    // 2nd place (runner-up)
+    const secondSummary = buildInstantMatchFlashSummary(rankedFacts, { myUserId: 'u-second' });
+    expect(secondSummary.mySeat).toBe(1);
+    expect(secondSummary.myRank).toBe(2);
+    expect(secondSummary.headline).toBe('아쉬운 준우승! 마지막까지 팽팽했던 명승부');
+    expect(secondSummary.oneLiner).toBe(
+      '우승 문턱에서 아쉽게 2위로 마무리했습니다. ㅇㅇ#5235 님과의 마지막 승부가 팽팽했던 명승부였습니다.',
+    );
+
+    // 3rd place or lower
+    const thirdSummary = buildInstantMatchFlashSummary(rankedFacts, { myUserId: 'u-third' });
+    expect(thirdSummary.mySeat).toBe(2);
+    expect(thirdSummary.myRank).toBe(3);
+    expect(thirdSummary.headline).toBe('최종 3위 마무리 · 공식 랭크전 복기');
+    expect(thirdSummary.oneLiner).toBe(
+      '최종 3위로 경기를 마쳤습니다. 승부처였던 Hand #4(420칩) 흐름을 아래에서 복기해 보세요.',
+    );
+
+    // Spectator / unauthenticated / non-participant -> falls back to 1st-place winner tone
+    const spectatorSummary = buildInstantMatchFlashSummary(rankedFacts, null);
+    expect(spectatorSummary.mySeat).toBeNull();
+    expect(spectatorSummary.headline).toBe('ㅇㅇ#5235 님 우승! 손에 땀 쥔 명승부');
+    expect(spectatorSummary.oneLiner).toBe(
+      'ㅇㅇ#5235 님이 치열한 7핸드 접전 끝에 최고의 자리에 앉았네요! 특히 420칩이 걸린 Hand #4 승부가 흐름을 가른 명승부였습니다.',
+    );
+    expect(findMyMatchSummaryPlayer(rankedFacts, { myUserId: 'u-not-in-match' })).toBeNull();
+
+    // 4. Mode-specific score deltas (ranked LP & friendly chip net delta) + legacy fallback safety
+    expect(formatMatchSummaryScoreDelta(rankedFacts.match_summary.players[0], 'ranked')).toEqual({
+      value: 24,
+      label: '+24 LP',
+      tone: 'positive',
+    });
+    expect(formatMatchSummaryScoreDelta(rankedFacts.match_summary.players[1], 'ranked')).toEqual({
+      value: 0,
+      label: '0 LP',
+      tone: 'neutral',
+    });
+    expect(formatMatchSummaryScoreDelta(rankedFacts.match_summary.players[2], 'ranked')).toEqual({
+      value: -15,
+      label: '-15 LP',
+      tone: 'negative',
+    });
+    expect(
+      formatMatchSummaryScoreDelta(
+        { seat: 0, nickname: '구버전', is_bot: false, final_rank: 1, lp_delta: null },
+        'ranked',
+      ),
+    ).toBeNull();
+
+    // Friendly match: explicit chip_delta, starting/final chips derivation, and legacy missing-field safety
+    expect(
+      formatMatchSummaryScoreDelta(
+        { seat: 0, nickname: '우승자', is_bot: false, final_rank: 1, lp_delta: null, chip_delta: 1200 },
+        'friendly',
+      ),
+    ).toEqual({ value: 1200, label: '+1,200', tone: 'positive' });
+    expect(
+      formatMatchSummaryScoreDelta(
+        { seat: 1, nickname: '준우승', is_bot: false, final_rank: 2, lp_delta: null, starting_chips: 1000, final_chips: 500 },
+        'friendly',
+      ),
+    ).toEqual({ value: -500, label: '-500', tone: 'negative' });
+    expect(
+      formatMatchSummaryScoreDelta(
+        { seat: 2, nickname: '본전', is_bot: false, final_rank: 3, lp_delta: null, startingChips: 1000, finalChips: 1000 },
+        'friendly',
+      ),
+    ).toEqual({ value: 0, label: '0', tone: 'neutral' });
+    expect(
+      formatMatchSummaryScoreDelta(
+        { seat: 3, nickname: '과거리플레이', is_bot: false, final_rank: 4, lp_delta: null },
+        'friendly',
+      ),
+    ).toBeNull();
   });
 });

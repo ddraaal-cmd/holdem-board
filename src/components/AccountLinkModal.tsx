@@ -143,11 +143,11 @@ export function AccountLinkModal({
               >
                 {isLinkMode ? '계정 연동 · 기록 영구 저장' : '기존 기록 불러오기'}
               </h2>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {isLinkMode
-                  ? '3초 연동으로 지금 기록을 평생 내 것으로'
-                  : '이미 연동한 소셜 계정으로 이어하기'}
-              </p>
+              {!isLinkMode && (
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  이미 연동한 소셜 계정으로 이어하기
+                </p>
+              )}
             </div>
           </div>
 
@@ -162,8 +162,8 @@ export function AccountLinkModal({
           </button>
         </div>
 
-        {/* 3-Line Benefits Summary (Link Mode) OR Sign-in Description */}
-        {isLinkMode ? (
+        {/* 3-Line Benefits Summary (Link Mode ONLY — Sign-in buttons are self-explanatory) */}
+        {isLinkMode && (
           <div className="rounded-2xl bg-slate-950/80 border border-emerald-700/45 p-3.5 space-y-2 text-xs text-slate-200">
             <div className="flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -181,11 +181,6 @@ export function AccountLinkModal({
               <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
               <span className="font-semibold leading-snug">③ 폰·PC 어디서든 이어하기</span>
             </div>
-          </div>
-        ) : (
-          <div className="rounded-2xl bg-slate-950/80 border border-slate-700/70 p-3.5 text-xs text-slate-300 leading-relaxed">
-            이전에 카카오 또는 구글로 연동해 둔 계정이 있다면 아래에서 로그인해 LP, 공식 훈장,
-            고유 닉네임을 그대로 불러올 수 있습니다.
           </div>
         )}
 
@@ -461,9 +456,6 @@ export function LinkedNicknameConflictModal({
           </div>
 
           <div className="space-y-1.5">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-[10.5px] font-extrabold text-emerald-200">
-              고정 멤버 승격 완료
-            </span>
             <h2
               id="linked-nickname-conflict-title"
               className="text-base font-black text-amber-200 leading-snug"

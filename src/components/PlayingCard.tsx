@@ -125,9 +125,9 @@ export function PlayingCard({
 
   const highlightClass =
     highlight === 'winner'
-      ? 'ring-2 ring-amber-400 shadow-[0_0_18px_rgba(251,191,36,0.65)] -translate-y-1.5 z-10'
+      ? 'border-amber-300 ring-2 ring-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.75)] -translate-y-1.5 z-10'
       : highlight === 'dimmed'
-        ? 'opacity-45 saturate-75 brightness-90'
+        ? 'opacity-40 saturate-75 brightness-90'
         : '';
 
   const animStyle = animationDelayMs > 0 ? { animationDelay: `${animationDelayMs}ms` } : undefined;
